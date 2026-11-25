@@ -32,14 +32,8 @@ jobs:
           done
       - name: Test
         run: scripts/test.sh -race ./...
-        env:
-          HARNESS_TEST_MEMORY: 4G
-          HARNESS_TEST_TASKS: 300
       - name: Test the dev builds (test login, fake provider, runner against local stand-ins)
         run: scripts/test.sh -race -tags dev ./cmd/... ./internal/...
-        env:
-          HARNESS_TEST_MEMORY: 4G
-          HARNESS_TEST_TASKS: 300
       - name: Production binaries hold no dev code
         run: |
           go build -trimpath -o "$RUNNER_TEMP/study" ./cmd/study

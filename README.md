@@ -306,5 +306,5 @@ npm --prefix web run compile && npm --prefix web test && npm --prefix web run li
 - **실제 대시보드와 실제 공모전 사이트**: 러너를 실제 대시보드에 붙여 본 적이 없다. 계약 문서의 검사를 그대로 하는 로컬 대역과 로컬 페이지 서버로만 돌렸다.
 - **Google 로그인**: 실제 Google로 해 본 적이 없다(OAuth 클라이언트 없음). 흐름은 Google을 흉내 낸 테스트 서버로 확인했다.
 - **배포된 환경**: systemd 유닛과 타이머는 `systemd-analyze verify`로 문법만 확인했고 ser8에서 띄워 본 적이 없다. 특히 Claude CLI가 러너 유닛의 격리 옵션 아래에서 도는지는 모른다(`docs/deploy.md`의 첫 실행 확인). `scripts/deploy.ps1`은 실행해 보지 못했다(이 기기에 PowerShell이 없다).
-- **테스트 한도의 cgroup 방식**: 이 기기에는 systemd 사용자 관리자가 떠 있지 않아 `scripts/test.sh`의 rlimit 방식만 써 봤다. scope 방식은 CI에서 처음 돈다.
+- **테스트 한도에 실제로 걸리는 경우**: `scripts/test.sh`의 scope(cgroup) 방식은 CI의 runner에서만 돌았고(이 기기에는 systemd 사용자 관리자가 떠 있지 않아 rlimit 방식으로 돌렸다), 그 한도에 걸려 죽는 상황은 일부러 만들어 보지 않았다. rlimit 방식의 태스크 한도는 이 기기에서 `sleep` 400개를 띄워 보아 한도 근처(133개)에서 막히는 것을 확인했다.
 - **브라우저**: 화면은 Chromium에서만 끝까지 눌러 봤다(데스크톱 폭과 390px 폭).

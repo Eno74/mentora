@@ -60,8 +60,20 @@ fi
 run=(timeout --kill-after=5 "$seconds" go test -timeout 2m -p 2 "$@")
 if systemd-run --user --scope --quiet -p TasksMax=16 -- true 2> /dev/null; then
   echo "test.sh: limits: systemd scope, MemoryMax=$memory without swap, TasksMax=$tasks, ${seconds}s" >&2
+  # The inner shell runs the tests and then reads from the scope's cgroup how
+  # close the run came to its limits.
+  # shellcheck disable=SC2016
   systemd-run --user --scope --quiet --collect \
-    -p MemoryMax="$memory" -p MemorySwapMax=0 -p TasksMax="$tasks" -- "${run[@]}"
+    -p MemoryMax="$memory" -p MemorySwapMax=0 -p TasksMax="$tasks" -- \
+    bash -c '
+      "$@"
+      status=$?
+      group=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)
+      if [ -r "$group/memory.peak" ] && [ -r "$group/pids.peak" ]; then
+        echo "test.sh: the run used at most $(numfmt --to=iec < "$group/memory.peak") of memory and $(cat "$group/pids.peak") tasks" >&2
+      fi
+      exit "$status"
+    ' test.sh "${run[@]}"
   status=$?
 else
   race=no
