@@ -110,6 +110,9 @@ type wireAssistant struct {
 }
 
 func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	if err := llm.RefuseImages(p.name, req); err != nil {
+		return nil, err
+	}
 	var messages []any
 	if req.System != "" {
 		messages = append(messages, wireMessage{Role: p.ep.systemRole, Content: &req.System})

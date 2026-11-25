@@ -1,9 +1,11 @@
 package extract
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"strconv"
@@ -14,29 +16,41 @@ import (
 	"github.com/ledongthuc/pdf"
 )
 
-// RunWorkerIfRequested turns the process into a PDF worker when it was started
-// as one, and never returns in that case. Every executable that calls PDF must
-// call this first thing in main (tests: in TestMain), before it reads its
-// configuration or opens anything.
-func RunWorkerIfRequested() {
-	if len(os.Args) < 2 || os.Args[1] != workerArg {
+// A process whose environment carries workerEnv is a worker: it parses the one
+// document on its standard input, prints the result and exits.
+//
+// That is decided here, while the package is initialized, so it holds for
+// every executable that is able to start a worker (each of them links this
+// package) and takes effect before the executable's own main function, flags
+// or tests. No executable has to remember to opt in. One that had to, and did
+// not, was a test binary: started as a worker it ran its tests instead, and
+// every one of those tests started more workers.
+func init() {
+	if os.Getenv(workerEnv) == "" {
 		return
 	}
-	os.Exit(workerMain(os.Args[2:]))
+	os.Exit(workerMain(os.Args[1:]))
 }
+
+// maxWorkerInput is the most the worker reads from its input. Callers cap
+// files far below this.
+const maxWorkerInput = 64 << 20
 
 func workerMain(args []string) int {
 	limitResources()
-	if len(args) != 2 {
+	if len(args) != 3 {
 		return 2
 	}
-	maxPages, err1 := strconv.Atoi(args[0])
-	maxChars, err2 := strconv.Atoi(args[1])
-	info, err3 := os.Stdin.Stat()
-	if err1 != nil || err2 != nil || err3 != nil || !info.Mode().IsRegular() {
+	maxPages, err1 := strconv.Atoi(args[1])
+	maxChars, err2 := strconv.Atoi(args[2])
+	if err1 != nil || err2 != nil {
 		return 2
 	}
-	out := readPDF(os.Stdin, info.Size(), maxPages, maxChars)
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxWorkerInput+1))
+	if err != nil || len(data) > maxWorkerInput {
+		return 2
+	}
+	out := read(Kind(args[0]), data, maxPages, maxChars)
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		return 1
 	}
@@ -48,23 +62,44 @@ var (
 	errTooMuchText  = errors.New("too much text")
 )
 
-// readPDF parses the document. The parser reports malformed input by
-// panicking, so every failure is turned into an error code here.
-func readPDF(f *os.File, size int64, maxPages, maxChars int) (out workerOutput) {
+// read parses one document. The parsers report malformed input by panicking
+// or by error; either way the outcome is an error code, never a crash.
+func read(kind Kind, data []byte, maxPages, maxChars int) (out workerOutput) {
+	fail := func(err error) workerOutput {
+		switch {
+		case errors.Is(err, errTooManyPages):
+			return workerOutput{Error: "too_many_pages"}
+		case errors.Is(err, errTooMuchText):
+			return workerOutput{Error: "too_much_text"}
+		}
+		return workerOutput{Error: "unreadable"}
+	}
 	defer func() {
 		if r := recover(); r != nil {
-			out = workerOutput{Error: "unreadable"}
-			if err, ok := r.(error); ok {
-				switch {
-				case errors.Is(err, errTooManyPages):
-					out.Error = "too_many_pages"
-				case errors.Is(err, errTooMuchText):
-					out.Error = "too_much_text"
-				}
-			}
+			err, _ := r.(error)
+			out = fail(err)
 		}
 	}()
-	doc, err := pdf.NewReader(f, size)
+	text := &textWriter{left: maxChars}
+	var err error
+	switch kind {
+	case KindPDF:
+		return readPDF(data, maxPages, text)
+	case KindHWP:
+		err = readHWP(data, text)
+	case KindHWPX:
+		err = readHWPX(data, text)
+	default:
+		return workerOutput{Error: "unreadable"}
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return workerOutput{Text: strings.TrimSpace(text.b.String())}
+}
+
+func readPDF(data []byte, maxPages int, text *textWriter) workerOutput {
+	doc, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return workerOutput{Error: "unreadable"}
 	}
@@ -73,7 +108,6 @@ func readPDF(f *os.File, size int64, maxPages, maxChars int) (out workerOutput) 
 	if len(w.pages) == 0 {
 		return workerOutput{Error: "unreadable"}
 	}
-	text := &textWriter{left: maxChars}
 	textPages := 0
 	for i, p := range w.pages {
 		text.raw(fmt.Sprintf("--- page %d ---\n", i+1))

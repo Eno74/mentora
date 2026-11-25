@@ -1,0 +1,76 @@
+# /etc/systemd/system/contest-runner.service
+#
+# One pass of the contest runner: ask the dashboard which contests wait for a
+# brief, write the briefs, report its state, exit. contest-runner.timer starts
+# it. It runs as its own user and sees nothing of the dashboard or of the study
+# service: not their home directories, not their databases, not their
+# environment files. Install steps: docs/deploy.md.
+
+[Unit]
+Description=contest-runner: contest briefs for the dashboard (harness)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=contest
+Group=contest
+WorkingDirectory=/home/contest/harness-contest
+# Secrets come from this file only. It belongs to root (mode 600) and lies
+# outside the runner's home: systemd reads it before it drops to the runner's
+# user, so neither the runner nor the Claude CLI it starts can open the file.
+# scripts/deploy.ps1 never reads or copies it.
+EnvironmentFile=/etc/harness/contest-runner.env
+ExecStart=/home/contest/harness-contest/contest-runner-linux-amd64
+# One run handles at most three contests of at most 20 minutes each.
+TimeoutStartSec=75min
+# When the run ends, everything it started ends with it, whatever happened.
+KillMode=control-group
+
+# Files: the runner's own home, where the Claude CLI keeps its login and the
+# runner its state. The directory with the binary is read-only, and the keys
+# that may log in as this user are out of reach. Every other home directory,
+# /home/dashboard and /home/study included, is not there.
+ProtectHome=tmpfs
+BindPaths=/home/contest
+BindReadOnlyPaths=/home/contest/harness-contest
+BindPaths=/home/contest/harness-contest/state
+InaccessiblePaths=-/home/contest/.ssh
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077
+
+# Network: the public internet only (announcement pages, the Claude service,
+# DeepSeek, the dashboard by its public name). Private ranges are refused in
+# the kernel, so no bug in the runner and nothing a page says can reach the
+# dashboard's tailnet address (100.88.225.5, in the CGNAT range Tailscale
+# uses) or the LAN. To use the tailnet address for the dashboard instead of
+# its public name, add: IPAddressAllow=100.88.225.5
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+# The run as a whole, the Claude CLI and the document parser included, cannot
+# take more than this from the machine.
+MemoryMax=2G
+MemorySwapMax=0
+TasksMax=200
+CPUQuota=200%
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# Not set, unlike in study.service: MemoryDenyWriteExecute and a
+# SystemCallFilter. The Claude CLI is a JavaScript runtime with a JIT compiler,
+# and this unit has never been started with it; see docs/deploy.md.
