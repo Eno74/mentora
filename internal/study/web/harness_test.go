@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"harness/internal/agent"
-	"harness/internal/extract"
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/llm/providers"
@@ -30,12 +29,6 @@ import (
 	"harness/internal/study"
 	"harness/internal/study/store"
 )
-
-// The test binary doubles as the PDF worker, the way the server binary does.
-func TestMain(m *testing.M) {
-	extract.RunWorkerIfRequested()
-	os.Exit(m.Run())
-}
 
 const testOrigin = "https://study.test"
 

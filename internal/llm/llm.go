@@ -37,10 +37,30 @@ type Message struct {
 	Text        string
 	ToolCalls   []ToolCall
 	ToolResults []ToolResult
+	// Images accompany a user turn. Only a provider that reads pictures takes
+	// them; the others refuse the request rather than drop them unseen.
+	Images []Image
 	// Wire is the producing provider's own encoding of an assistant turn. The
 	// same provider replays it so fields it must get back unchanged (signed
 	// reasoning blocks) survive the round trip. Other code must not read it.
 	Wire json.RawMessage
+}
+
+// Image is a picture given to a model that can read one.
+type Image struct {
+	MediaType string // image/png, image/jpeg, image/gif or image/webp
+	Data      []byte
+}
+
+// RefuseImages returns the error a text-only provider answers with when a
+// request carries pictures.
+func RefuseImages(provider string, req Request) error {
+	for _, m := range req.Messages {
+		if len(m.Images) > 0 {
+			return &Error{Provider: provider, Kind: KindInvalid, Code: "images_not_supported"}
+		}
+	}
+	return nil
 }
 
 // Tool is a tool definition offered to the model. Schema is a JSON Schema object.

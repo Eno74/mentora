@@ -8,6 +8,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -17,14 +18,31 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go vet -tags dev ./...
-      - run: go test -race ./...
-      - name: Test the dev build (test login, fake provider)
-        run: go test -race -tags dev ./cmd/... ./internal/study/...
-      - name: Production binary holds no dev code
+      # Tests run only through scripts/test.sh, which puts hard limits on
+      # memory, processes and time around them (the script says why). With a
+      # user service manager the limits are a cgroup's; without one the script
+      # falls back to rlimits and says so in its first line of output.
+      - name: Start a user service manager for the test limits
+        run: |
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 20); do
+            if [ -S "/run/user/$(id -u)/bus" ]; then break; fi
+            sleep 0.5
+          done
+      - name: Test
+        run: scripts/test.sh -race ./...
+      - name: Test the dev builds (test login, fake provider, runner against local stand-ins)
+        run: scripts/test.sh -race -tags dev ./cmd/... ./internal/...
+      - name: Production binaries hold no dev code
         run: |
           go build -trimpath -o "$RUNNER_TEMP/study" ./cmd/study
+          go build -trimpath -o "$RUNNER_TEMP/contest-runner" ./cmd/contest-runner
           if grep -a -q "api/dev/login" "$RUNNER_TEMP/study"; then
-            echo "the production binary contains the dev login route"; exit 1
+            echo "the production study binary contains the dev login route"; exit 1
+          fi
+          if grep -a -q "CONTEST_DEV_" "$RUNNER_TEMP/contest-runner"; then
+            echo "the production contest-runner binary contains the dev switches"; exit 1
           fi
           if go list -deps ./cmd/... | grep -q "harness/internal/llm/fake"; then
             echo "a production binary links the fake provider"; exit 1

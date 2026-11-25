@@ -1,21 +1,31 @@
-# Builds the study page and the Linux server, copies them to ser8 and restarts
-# the systemd unit. Secrets stay on ser8 (the unit's EnvironmentFile); this
-# script never reads or copies server.env, the master key or the data directory.
+# Builds one of the two programs for Linux, copies it to ser8 and puts it in
+# place. Secrets stay on ser8 (the unit's EnvironmentFile); this script never
+# reads or copies an environment file, the master key or a data directory.
 #
-# It builds WITHOUT the "dev" tag. A dev build (test login, fake provider) must
-# never be deployed; the script also refuses a binary that contains the dev
-# login route.
+#   -Target study           (default) the study server and its page; restarts study.service
+#   -Target contest-runner  the contest runner; contest-runner.timer starts the new binary at its next run
 #
-# Remote layout, matching deploy/study.service (WorkingDirectory is $RemoteDir):
+# It builds WITHOUT the "dev" tag. A dev build (test login, fake provider,
+# fake backend, loopback fetching) must never be deployed; the script also
+# refuses a binary that contains a dev-only name.
+#
+# Remote layout of study, matching deploy/study.service (WorkingDirectory is $RemoteDir):
 #   $RemoteDir/$Binary        server binary (ExecStart)
 #   $RemoteDir/web/dist/      built page (STUDY_WEB_DIR)
 #   $RemoteDir/data/          study.db and uploaded files, untouched by deploys
 #   $RemoteDir/server.env     secrets (EnvironmentFile), untouched by deploys
+#
+# Remote layout of contest-runner, matching deploy/contest-runner.service:
+#   $RemoteDir/$Binary        runner binary (ExecStart)
+#   $RemoteDir/state/         run history and lock, untouched by deploys
+#   /etc/harness/contest-runner.env   secrets (EnvironmentFile, root only), untouched by deploys
 [CmdletBinding()]
 param(
-    [string]$SshHost = 'study@ser8',
-    [string]$RemoteDir = '/home/study/harness-study',
-    [string]$Binary = 'study-linux-amd64',
+    [ValidateSet('study', 'contest-runner')]
+    [string]$Target = 'study',
+    [string]$SshHost,
+    [string]$RemoteDir,
+    [string]$Binary,
     [string]$Unit = 'study',
     [string]$GoArch = 'amd64'
 )
@@ -23,7 +33,16 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
-$stage = Join-Path ([IO.Path]::GetTempPath()) "study-deploy-$PID"
+$stage = Join-Path ([IO.Path]::GetTempPath()) "harness-deploy-$PID"
+
+$targets = @{
+    'study'          = @{ SshHost = 'study@ser8'; RemoteDir = '/home/study/harness-study'; Binary = 'study-linux-amd64'; DevName = 'api/dev/login' }
+    'contest-runner' = @{ SshHost = 'contest@ser8'; RemoteDir = '/home/contest/harness-contest'; Binary = 'contest-runner-linux-amd64'; DevName = 'CONTEST_DEV_' }
+}
+$defaults = $targets[$Target]
+if (-not $SshHost) { $SshHost = $defaults.SshHost }
+if (-not $RemoteDir) { $RemoteDir = $defaults.RemoteDir }
+if (-not $Binary) { $Binary = $defaults.Binary }
 
 function Invoke-Checked([string]$Name, [scriptblock]$Command) {
     & $Command
@@ -33,23 +52,34 @@ function Invoke-Checked([string]$Name, [scriptblock]$Command) {
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
 
-    Invoke-Checked 'web build' { npm --prefix (Join-Path $root 'web') run build }
+    if ($Target -eq 'study') {
+        Invoke-Checked 'web build' { npm --prefix (Join-Path $root 'web') run build }
+    }
 
-    $built = Join-Path $stage 'study'
+    $built = Join-Path $stage $Target
     $env:GOOS = 'linux'; $env:GOARCH = $GoArch; $env:CGO_ENABLED = '0'
     try {
         Push-Location $root
-        Invoke-Checked 'go build' { go build -trimpath -o $built ./cmd/study }
+        Invoke-Checked 'go build' { go build -trimpath -o $built "./cmd/$Target" }
     } finally {
         Pop-Location
         Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED
     }
-    if (Select-String -Path $built -Pattern 'api/dev/login' -SimpleMatch -Quiet) {
-        throw 'this binary contains the dev login route; build without -tags dev'
+    if (Select-String -Path $built -Pattern $defaults.DevName -SimpleMatch -Quiet) {
+        throw "this binary contains dev-only code ($($defaults.DevName)); build without -tags dev"
     }
 
-    # Upload next to the live files, then swap in one remote step so a failed
+    # Upload next to the live file, then swap in one remote step so a failed
     # upload leaves the running version intact.
+    if ($Target -eq 'contest-runner') {
+        Invoke-Checked 'prepare remote' { ssh $SshHost "mkdir -p $RemoteDir/state && rm -f $RemoteDir/$Binary.new" }
+        Invoke-Checked 'upload runner' { scp $built "${SshHost}:$RemoteDir/$Binary.new" }
+        # A run in progress keeps the old binary; the timer's next run starts the new one.
+        Invoke-Checked 'swap' { ssh $SshHost "cd $RemoteDir && chmod +x $Binary.new && mv -f $Binary.new $Binary" }
+        Write-Host "deployed to ${SshHost}:$RemoteDir (contest-runner.timer starts it at its next run)"
+        return
+    }
+
     Invoke-Checked 'prepare remote' { ssh $SshHost "mkdir -p $RemoteDir/web && rm -rf $RemoteDir/$Binary.new $RemoteDir/web/dist.new" }
     Invoke-Checked 'upload server' { scp $built "${SshHost}:$RemoteDir/$Binary.new" }
     Invoke-Checked 'upload web' { scp -r (Join-Path $root 'web/dist') "${SshHost}:$RemoteDir/web/dist.new" }

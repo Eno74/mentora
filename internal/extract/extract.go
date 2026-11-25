@@ -17,6 +17,12 @@ type Kind string
 const (
 	KindPDF  Kind = "pdf"
 	KindText Kind = "text" // plain text or Markdown, UTF-8
+	KindHWP  Kind = "hwp"  // Hangul Word Processor 5 (compound file)
+	KindHWPX Kind = "hwpx" // Hangul Word Processor, zipped XML
+	KindHTML Kind = "html"
+	// KindImage is a picture in a format a vision model takes. This package
+	// does not read images; it only tells them apart.
+	KindImage Kind = "image"
 )
 
 var (
@@ -64,6 +70,40 @@ func Sniff(head []byte) (Kind, bool) {
 		}
 	}
 	return KindText, true
+}
+
+// SniffWeb reports what a resource fetched from the web is, by its first
+// bytes, with the media type when it is an image. Unlike Sniff it knows the
+// formats a web page links to; an upload is still judged by Sniff alone.
+func SniffWeb(head []byte) (kind Kind, mediaType string, ok bool) {
+	switch {
+	case bytes.HasPrefix(head, []byte("%PDF-")):
+		return KindPDF, "", true
+	case bytes.HasPrefix(head, cfbMagic):
+		return KindHWP, "", true
+	case bytes.HasPrefix(head, []byte("PK\x03\x04")):
+		return KindHWPX, "", true
+	case bytes.HasPrefix(head, []byte("\x89PNG\r\n\x1a\n")):
+		return KindImage, "image/png", true
+	case bytes.HasPrefix(head, []byte("\xFF\xD8\xFF")):
+		return KindImage, "image/jpeg", true
+	case bytes.HasPrefix(head, []byte("GIF87a")), bytes.HasPrefix(head, []byte("GIF89a")):
+		return KindImage, "image/gif", true
+	case len(head) >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "WEBP":
+		return KindImage, "image/webp", true
+	}
+	// Markup is recognized before any character decoding: tags are ASCII in
+	// every encoding a web page uses (EUC-KR pages are common in Korea).
+	sample := bytes.ToLower(head[:min(len(head), 2048)])
+	for _, mark := range []string{"<!doctype html", "<html", "<head", "<body", "<meta ", "<title", "<div", "<table", "<script"} {
+		if bytes.Contains(sample, []byte(mark)) {
+			return KindHTML, "", true
+		}
+	}
+	if kind, ok := Sniff(head); ok {
+		return kind, "", true
+	}
+	return "", "", false
 }
 
 // Text reads a plain-text or Markdown file: UTF-8 (a byte-order mark is

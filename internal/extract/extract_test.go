@@ -4,18 +4,78 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"harness/internal/child"
 	"harness/internal/extract/pdftest"
 )
 
-// The test binary doubles as the PDF worker, the way the server binary does.
-func TestMain(m *testing.M) {
-	RunWorkerIfRequested()
-	os.Exit(m.Run())
+// markerEnv names a file that the marker test below writes. Only
+// TestProcessStartedAsAWorkerNeverRunsTheTests sets it, and only for a child.
+const markerEnv = "EXTRACT_TEST_MARKER"
+
+// Not a test of anything by itself: it leaves a mark where the test suite
+// runs, so that the next test can tell that it did not.
+func TestMarkerOfARunningTestSuite(t *testing.T) {
+	if path := os.Getenv(markerEnv); path != "" {
+		if err := os.WriteFile(path, []byte("the tests ran"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// This test binary, started the way a worker is started, must be a worker and
+// nothing else: it must not get as far as running a test. A test binary that
+// did run its tests in that situation started more workers from them, and
+// each of those did the same. There is no TestMain here on purpose: the
+// decision is made by the package, for every executable that links it.
+func TestProcessStartedAsAWorkerNeverRunsTheTests(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "marker")
+	// Arguments a worker refuses and a test binary accepts: a process that got
+	// as far as its tests would run the marker test and end well.
+	run := func(env ...string) ([]byte, error) {
+		return child.Output(context.Background(), child.Spec{
+			Path:      exe,
+			Args:      []string{"-test.run=^TestMarkerOfARunningTestSuite$"},
+			Env:       append(env, markerEnv+"="+marker),
+			MaxStdout: 1 << 20,
+			Timeout:   30 * time.Second,
+		})
+	}
+	out, err := run(workerEnv + "=1")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(out) != 0 {
+		t.Errorf("err=%v output=%q, want a worker refusing its arguments (exit status 2, no output)", err, out)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the process ran the test suite")
+	}
+	// The control: without the mark the same command does run the marker test,
+	// so the check above is able to fail.
+	if out, err := run(); err != nil {
+		t.Fatalf("control run: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("control run: the marker test did not run")
+	}
+}
+
+// The second lock. A process that carries the worker mark and still reaches
+// the extraction code starts nothing, so workers can never form a chain.
+func TestProcessWithTheWorkerMarkStartsNoWorker(t *testing.T) {
+	t.Setenv(workerEnv, "1")
+	_, err := Bytes(context.Background(), KindPDF, pdftest.Text("A page of the lecture handout."), testLimits)
+	if !errors.Is(err, errInsideWorker) {
+		t.Fatalf("err=%v, want the refusal", err)
+	}
 }
 
 var testLimits = Limits{MaxPages: 10, MaxChars: 5000, Timeout: 30 * time.Second}

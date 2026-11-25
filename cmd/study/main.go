@@ -15,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"harness/internal/extract"
 	"harness/internal/queue"
 	"harness/internal/secretbox"
 	"harness/internal/sqlitedb"
@@ -25,9 +24,9 @@ import (
 )
 
 func main() {
-	// A process started to parse one PDF does that and exits here, before any
-	// configuration or secret is read.
-	extract.RunWorkerIfRequested()
+	// A process started to parse one PDF never gets here: it does that and
+	// exits while internal/extract is initialized, before any configuration or
+	// secret is read.
 	if err := run(); err != nil {
 		log.Fatalf("study: %v", err)
 	}
