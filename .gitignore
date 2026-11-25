@@ -1,0 +1,14 @@
+.idea/
+.env
+*.env
+!*.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+/data/
+/bin/
+web/node_modules/
+web/dist/
+web/.env
+web/.env.*

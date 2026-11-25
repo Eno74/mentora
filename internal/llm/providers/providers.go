@@ -1,0 +1,84 @@
+// Package providers is the list of model providers a user or the operator may
+// pick by name. It is the only place that builds a real provider.
+package providers
+
+import (
+	"fmt"
+	"net/http"
+
+	"harness/internal/llm"
+	"harness/internal/llm/anthropic"
+	"harness/internal/llm/openai"
+)
+
+// Info describes one provider for a settings screen and for planning.
+type Info struct {
+	Name         string
+	Label        string
+	DefaultModel string
+	// windows holds the context window, in tokens, of the models whose size was
+	// read from the provider's documentation.
+	windows map[string]int
+}
+
+// unknownWindow is assumed for a model ID that is not in a provider's table. It
+// is small on purpose: planning for too little splits the input into more
+// parts, planning for too much makes the provider reject the request.
+const unknownWindow = 128_000
+
+// Windows as documented on 2026-11-25: DeepSeek "Models & Pricing" (1M for both
+// models), Anthropic "Models overview" (1M), OpenRouter's model list for the
+// OpenAI and OpenRouter defaults.
+var list = []Info{
+	{Name: "deepseek", Label: "DeepSeek", DefaultModel: "deepseek-flash", windows: map[string]int{
+		"deepseek-flash":  1_000_000,
+		"deepseek-v4-pro": 1_000_000,
+	}},
+	{Name: anthropic.Name, Label: "Anthropic", DefaultModel: "claude-sonnet-5-5", windows: map[string]int{
+		"claude-fable-5-2":  1_000_000,
+		"claude-opus-5-5":   1_000_000,
+		"claude-sonnet-5-5": 1_000_000,
+		"claude-haiku-5-5":  1_000_000,
+	}},
+	{Name: "openai", Label: "OpenAI", DefaultModel: "gpt-6.2-astra", windows: map[string]int{
+		"gpt-6.2-astra": 1_050_000,
+	}},
+	{Name: "openrouter", Label: "OpenRouter", DefaultModel: "anthropic/claude-sonnet-5.5", windows: map[string]int{
+		"anthropic/claude-sonnet-5.5": 1_000_000,
+		"openai/gpt-6.2-astra":        1_050_000,
+	}},
+}
+
+// List returns the providers in display order.
+func List() []Info { return append([]Info(nil), list...) }
+
+// Lookup returns the provider called name.
+func Lookup(name string) (Info, bool) {
+	for _, p := range list {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return Info{}, false
+}
+
+// ContextWindow is the number of tokens to plan for when model runs on this
+// provider.
+func (i Info) ContextWindow(model string) int {
+	if n, ok := i.windows[model]; ok {
+		return n
+	}
+	return unknownWindow
+}
+
+// New builds the provider called name for one API key. client nil means the
+// hardened default; tests pass one that points at a local server.
+func New(name, apiKey string, client *http.Client) (llm.Provider, error) {
+	if _, ok := Lookup(name); !ok {
+		return nil, fmt.Errorf("providers: %q is not an allowed provider", name)
+	}
+	if name == anthropic.Name {
+		return anthropic.New(apiKey, client), nil
+	}
+	return openai.New(name, apiKey, client)
+}
