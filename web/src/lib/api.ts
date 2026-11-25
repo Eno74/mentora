@@ -1,0 +1,95 @@
+// Requests to the server that served this page (same origin, /api/...).
+import type { Account, Config, Course, CourseDetail, Job, Material, StoredKey, WidgetToken } from './model.ts';
+
+/** A request the server refused. `code` is the server's stable reason; the page words it (messages.ts). */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string) {
+    super(`request failed: ${status} ${code}`);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+// The CSRF token of the session, from /api/auth/me. State-changing requests carry it in a header,
+// which a page on another site cannot set.
+let csrf = '';
+
+export function setCsrfToken(token: string): void {
+  csrf = token;
+}
+
+/** Dispatched on window when a request is answered 401: the page should show the sign-in screen. */
+export const SIGNED_OUT_EVENT = 'study:signed-out';
+
+async function send<T>(method: string, path: string, body?: BodyInit, contentType?: string): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (contentType) headers['Content-Type'] = contentType;
+  if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf;
+  let response: Response;
+  try {
+    response = await fetch(path, { method, headers, body, credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, 'network');
+  }
+  if (response.status === 204) return undefined as T;
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    data = undefined;
+  }
+  if (!response.ok) {
+    const code =
+      typeof data === 'object' && data !== null && 'code' in data && typeof data.code === 'string'
+        ? data.code
+        : 'unknown';
+    // A session that ended (expired, signed out elsewhere) shows up as a 401 on whatever was asked next.
+    if (response.status === 401 && path !== '/api/auth/me') {
+      globalThis.window?.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    }
+    throw new ApiError(response.status, code);
+  }
+  return data as T;
+}
+
+function json<T>(method: string, path: string, body: unknown): Promise<T> {
+  return send<T>(method, path, JSON.stringify(body), 'application/json');
+}
+
+export const api = {
+  config: () => send<Config>('GET', '/api/config'),
+  me: () => send<Account>('GET', '/api/auth/me'),
+  logout: () => send<void>('POST', '/api/auth/logout'),
+  devLogin: (email: string) => json<void>('POST', '/api/dev/login', { email }),
+
+  keys: () => send<StoredKey[]>('GET', '/api/keys'),
+  saveKey: (provider: string, key: string, model: string) =>
+    json<StoredKey>('PUT', `/api/keys/${encodeURIComponent(provider)}`, { key, model }),
+  deleteKey: (provider: string) => send<void>('DELETE', `/api/keys/${encodeURIComponent(provider)}`),
+
+  courses: () => send<Course[]>('GET', '/api/courses'),
+  createCourse: (name: string) => json<Course>('POST', '/api/courses', { name }),
+  course: (id: number) => send<CourseDetail>('GET', `/api/courses/${id}`),
+  deleteCourse: (id: number) => send<void>('DELETE', `/api/courses/${id}`),
+
+  uploadMaterial: (courseId: number, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    // The browser sets the multipart boundary itself.
+    return send<Material>('POST', `/api/courses/${courseId}/materials`, form);
+  },
+  deleteMaterial: (id: number) => send<void>('DELETE', `/api/materials/${id}`),
+
+  startSummary: (courseId: number, provider: string, materialIds: number[]) =>
+    json<Job>('POST', `/api/courses/${courseId}/jobs`, { kind: 'summary', provider, material_ids: materialIds }),
+  job: (id: number) => send<Job>('GET', `/api/jobs/${id}`),
+  cancelJob: (id: number) => send<void>('POST', `/api/jobs/${id}/cancel`),
+
+  tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),
+  createToken: (name: string) => json<WidgetToken>('POST', '/api/tokens', { name }),
+  deleteToken: (id: number) => send<void>('DELETE', `/api/tokens/${id}`),
+};

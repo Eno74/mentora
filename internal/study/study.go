@@ -1,0 +1,102 @@
+// Package study is the study service behind its HTTP layer: what a user may
+// store (keys, courses, materials) and the jobs that turn materials into notes.
+//
+// Every operation takes the *store.UserStore of the user it acts for; nothing
+// here can name another user's data.
+package study
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"harness/internal/llm"
+	"harness/internal/llm/providers"
+	"harness/internal/queue"
+	"harness/internal/secretbox"
+	"harness/internal/study/store"
+)
+
+// Limits on what one request or job may ask for.
+const (
+	MaxUploadBytes = 20 << 20  // one PDF
+	MaxTextBytes   = 2 << 20   // one text or Markdown file
+	MaxPDFPages    = 500       //
+	MaxChars       = 2_000_000 // characters of text taken from one file
+	ExtractTimeout = 45 * time.Second
+
+	MaxMaterialsPerJob = 30
+	// MaxJobTokens is the estimated size of the material one job may cover.
+	MaxJobTokens = 1_000_000
+)
+
+// Service holds what the operations need.
+type Service struct {
+	Store *store.Store
+	Queue *queue.Queue
+	Box   *secretbox.Box
+	Files *Files
+	// Providers are the providers a user may store a key for, in display order.
+	Providers []providers.Info
+	// NewProvider builds the provider called name for one API key. Production
+	// passes providers.New; a dev build adds its fake.
+	NewProvider func(name, apiKey string) (llm.Provider, error)
+}
+
+// Problem is a refusal the user can act on. Message is fixed English text for
+// logs and non-browser clients; the web UI words each Code itself.
+type Problem struct {
+	Status  int // HTTP status
+	Code    string
+	Message string
+}
+
+func (p *Problem) Error() string { return p.Code + ": " + p.Message }
+
+func problem(status int, code, format string, args ...any) *Problem {
+	return &Problem{Status: status, Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+var errNotFound = problem(http.StatusNotFound, "not_found", "No such item.")
+
+// storeError turns the store's refusals into problems and passes real failures on.
+func storeError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return errNotFound
+	case errors.Is(err, store.ErrLimit):
+		return problem(http.StatusConflict, "limit_reached", "The limit for this kind of item is reached.")
+	case errors.Is(err, store.ErrFull):
+		return problem(http.StatusConflict, "storage_full", "The account's storage is full. Delete materials to make room.")
+	}
+	return err
+}
+
+func (s *Service) provider(name string) (providers.Info, bool) {
+	for _, p := range s.Providers {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return providers.Info{}, false
+}
+
+// cleanName makes a user-supplied label safe to store and show: no control
+// characters, trimmed, at most limit characters.
+func cleanName(s string, limit int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > limit {
+		s = strings.TrimSpace(string([]rune(s)[:limit]))
+	}
+	return s
+}

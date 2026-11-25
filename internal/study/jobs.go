@@ -1,0 +1,217 @@
+package study
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strconv"
+
+	"harness/internal/agent"
+	"harness/internal/llm"
+	"harness/internal/queue"
+	"harness/internal/study/store"
+)
+
+// JobInput is the stored payload of a job: which materials, with whose key.
+// The key itself is not in it; a run looks the key up when it starts.
+type JobInput struct {
+	CourseID    int64   `json:"course_id"`
+	MaterialIDs []int64 `json:"material_ids"`
+	Provider    string  `json:"provider"`
+}
+
+// JobOutput is the stored result of a finished job.
+type JobOutput struct {
+	Title        string `json:"title"`
+	NotesMD      string `json:"notes_md"`
+	Provider     string `json:"provider"`
+	Model        string `json:"model"`
+	Parts        int    `json:"parts"` // runs the materials were split into
+	InputTokens  int    `json:"input_tokens"`
+	OutputTokens int    `json:"output_tokens"`
+}
+
+// jobTokenLimit caps what one job may spend over all its runs, whatever the
+// number of parts.
+const jobTokenLimit = 5_000_000
+
+// CourseSubject is the queue subject of a course's jobs.
+func CourseSubject(courseID int64) string { return "course:" + strconv.FormatInt(courseID, 10) }
+
+// StartJob queues a job of the given kind over materials of the user's course.
+func (s *Service) StartJob(ctx context.Context, us *store.UserStore, courseID int64, kind, provider string, materialIDs []int64) (queue.Job, error) {
+	if _, ok := Kinds[kind]; !ok {
+		return queue.Job{}, problem(http.StatusBadRequest, "unknown_kind", "This kind of job is not available.")
+	}
+	if _, ok := s.provider(provider); !ok {
+		return queue.Job{}, problem(http.StatusBadRequest, "unknown_provider", "This provider is not available.")
+	}
+	ids := slices.Clone(materialIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	if len(ids) == 0 || len(ids) > MaxMaterialsPerJob {
+		return queue.Job{}, problem(http.StatusBadRequest, "invalid_materials", "Select between 1 and %d materials.", MaxMaterialsPerJob)
+	}
+	if _, err := us.Course(ctx, courseID); err != nil {
+		return queue.Job{}, storeError(err)
+	}
+	// The course's own list is the reference: an ID from another course or
+	// another user is simply not in it.
+	materials, err := us.Materials(ctx, courseID)
+	if err != nil {
+		return queue.Job{}, err
+	}
+	tokens := 0
+	for _, id := range ids {
+		i := slices.IndexFunc(materials, func(m store.Material) bool { return m.ID == id })
+		if i < 0 {
+			return queue.Job{}, errNotFound
+		}
+		tokens += materials[i].Tokens
+	}
+	if tokens > MaxJobTokens {
+		return queue.Job{}, problem(http.StatusUnprocessableEntity, "job_too_large", "The selected materials are too long for one job. Select fewer.")
+	}
+	if _, _, err := us.SealedKey(ctx, provider); errors.Is(err, store.ErrNotFound) {
+		return queue.Job{}, problem(http.StatusConflict, "key_missing", "No API key is stored for this provider.")
+	} else if err != nil {
+		return queue.Job{}, err
+	}
+	job, err := s.Queue.ForUser(us.UserID()).Enqueue(ctx, kind, CourseSubject(courseID), JobInput{CourseID: courseID, MaterialIDs: ids, Provider: provider})
+	if errors.Is(err, queue.ErrTooMany) {
+		return queue.Job{}, problem(http.StatusTooManyRequests, "too_many_jobs", "Too many jobs are waiting. Wait for one to finish.")
+	}
+	return job, err
+}
+
+// Handlers returns the queue handler of every job kind.
+func (s *Service) Handlers() map[string]queue.Handler {
+	handlers := map[string]queue.Handler{}
+	for name := range Kinds {
+		handlers[name] = s.run
+	}
+	return handlers
+}
+
+// run executes one job: load the materials under the owner's scope, split
+// them to fit the model, run the kind on each part, merge.
+func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, error) {
+	kind, ok := Kinds[job.Kind]
+	if !ok {
+		return nil, fmt.Errorf("study: no kind %q", job.Kind)
+	}
+	var in JobInput
+	if err := json.Unmarshal(job.Payload, &in); err != nil {
+		return nil, fmt.Errorf("study: job payload: %w", err)
+	}
+	us := s.Store.ForUser(job.UserID)
+	course, err := us.Course(ctx, in.CourseID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &queue.Failure{Code: "course_missing", Message: "The course no longer exists."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	materials, err := us.MaterialTexts(ctx, in.CourseID, in.MaterialIDs)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, &queue.Failure{Code: "material_missing", Message: "A selected material no longer exists."}
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, model, err := s.openKey(ctx, us, in.Provider)
+	if errors.Is(err, errNoKey) {
+		return nil, &queue.Failure{Code: "key_missing", Message: "No API key is stored for this provider."}
+	}
+	if err != nil {
+		// A key sealed under another master key. Logged without the key or its row.
+		log.Printf("study: job %d: stored key cannot be opened", job.ID)
+		return nil, &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
+	}
+	info, _ := s.provider(in.Provider)
+	provider, err := s.NewProvider(in.Provider, key)
+	if err != nil {
+		return nil, &queue.Failure{Code: "unknown_provider", Message: "This provider is not available."}
+	}
+
+	budget := partBudget(info.ContextWindow(model), kind.Limits.MaxOutputTokens)
+	if budget < 2_000 {
+		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
+	}
+	parts := Plan(materials, budget)
+	out := JobOutput{Provider: in.Provider, Model: model, Parts: len(parts)}
+	spend := func(res *agent.Result) {
+		if res != nil {
+			out.InputTokens += res.Usage.InputTokens
+			out.OutputTokens += res.Usage.OutputTokens
+		}
+	}
+	// left bounds the next run by what the job as a whole may still spend.
+	left := func() agent.Kind {
+		k := kind
+		k.Limits.MaxTokens = min(k.Limits.MaxTokens, jobTokenLimit-out.InputTokens-out.OutputTokens)
+		return k
+	}
+	heading, _ := json.Marshal(map[string]any{"course": course.Name, "job": kind.Name, "parts": len(parts)})
+
+	results := make([]agent.Part, 0, len(parts))
+	for i, part := range parts {
+		k := left()
+		if k.Limits.MaxTokens <= 0 {
+			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
+		}
+		res, err := agent.Run(ctx, agent.Input{
+			Provider: provider, Model: model, Kind: k,
+			Toolbox: partTools(part, i, len(parts)),
+			Task:    fmt.Sprintf("%s\nThis run covers part %d of %d.", heading, i+1, len(parts)),
+		})
+		spend(res)
+		if err != nil {
+			return nil, failure(job, err)
+		}
+		results = append(results, agent.Part{Label: fmt.Sprintf("part %d of %d: %s", i+1, len(parts), part.Label()), Value: res.Value})
+	}
+	final := results[0].Value
+	if len(results) > 1 {
+		k := left()
+		if k.Limits.MaxTokens <= 0 {
+			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
+		}
+		// A merge call holds the partial results once and reads no tools, so it
+		// may use the window up to the same safety margin without the part cap.
+		mergeBudget := (info.ContextWindow(model) - kind.Limits.MaxOutputTokens - overheadTokens) / 2
+		res, err := agent.Merge(ctx, agent.Input{Provider: provider, Model: model, Kind: k, Task: string(heading)}, results, mergeBudget)
+		spend(res)
+		if err != nil {
+			return nil, failure(job, err)
+		}
+		final = res.Value
+	}
+	if err := json.Unmarshal(final, &out); err != nil {
+		return nil, fmt.Errorf("study: job result: %w", err)
+	}
+	return json.Marshal(out)
+}
+
+// failure turns the error of a run into what the queue stores. Cancellation
+// and deadline pass through for the queue to name. Everything else becomes a
+// fixed sentence; the error itself goes to the log, and it is safe there
+// because llm.Error carries no upstream text and no credential.
+func failure(job queue.Job, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	code, message := agent.Describe(err)
+	if code == "internal" {
+		return err
+	}
+	var provider *llm.Error
+	if errors.As(err, &provider) {
+		log.Printf("study: job %d: provider call failed: %v", job.ID, err)
+	}
+	return &queue.Failure{Code: code, Message: message}
+}

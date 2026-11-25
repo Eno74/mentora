@@ -1,0 +1,65 @@
+# /etc/systemd/system/study.service
+#
+# The study web service. It runs as its own user and sees nothing of the
+# dashboard: not its home directory, not its database, not its server.env, and
+# not the tailnet address it listens on. Install steps: docs/deploy.md.
+
+[Unit]
+Description=study: lecture notes service (harness)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=study
+Group=study
+WorkingDirectory=/home/study/harness-study
+# Secrets come from this file only. scripts/deploy.ps1 never reads or copies it.
+EnvironmentFile=/home/study/harness-study/server.env
+ExecStart=/home/study/harness-study/study-linux-amd64
+Restart=on-failure
+RestartSec=3
+# Running jobs are put back in the queue on SIGTERM and continue after the restart.
+TimeoutStopSec=30
+
+# Files: the service's own directory, read-only, and its data directory.
+# Every other home directory, /home/dashboard included, is not there at all.
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/study/harness-study
+BindPaths=/home/study/harness-study/data
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077
+
+# Network: LLM providers and Google out, the tunnel on loopback in. Private
+# ranges are refused in the kernel, so no bug in the service can reach the
+# dashboard (100.88.225.5, in the CGNAT range Tailscale uses) or the LAN.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+# Uploaded PDFs are parsed in a child process with its own memory ceiling; this
+# bounds the service as a whole.
+MemoryMax=2G
+TasksMax=256
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+
+[Install]
+WantedBy=multi-user.target
