@@ -51,7 +51,7 @@ var request = llm.Request{
 func TestCallPassesTextAndImagesAndReadsTheChosenAction(t *testing.T) {
 	bin, dir := standIn(t, initOK+"\n"+`{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"action":"submit_result","input":{"summary_md":"ok"}},"usage":{"input_tokens":900,"output_tokens":120,"cache_read_input_tokens":100}}`)
 	t.Setenv("DASHBOARD_RUNNER_TOKEN", "runner-token-must-not-leak")
-	t.Setenv("CONTEST_DEEPSEEK_API_KEY", "sk-must-not-leak")
+	t.Setenv("CONTEST_FALLBACK_API_KEY", "sk-must-not-leak")
 	p := New(bin, dir)
 	resp, err := p.Complete(context.Background(), request)
 	if err != nil {

@@ -18,7 +18,6 @@ import (
 
 	"harness/internal/contest"
 	"harness/internal/llm/claudecli"
-	"harness/internal/llm/providers"
 	"harness/internal/safefetch"
 )
 
@@ -94,15 +93,20 @@ func run() error {
 		MaxContests: 3,
 		Now:         time.Now,
 	}
-	if key := os.Getenv("CONTEST_DEEPSEEK_API_KEY"); key != "" {
-		info, _ := providers.Lookup("deepseek")
-		provider, err := providers.New(info.Name, key, nil)
+	// The fallback used to be DeepSeek's own API; a file still naming it would
+	// otherwise leave the runner without a fallback and nothing saying why.
+	if os.Getenv("CONTEST_DEEPSEEK_API_KEY") != "" || os.Getenv("CONTEST_DEEPSEEK_MODEL") != "" {
+		return errors.New("CONTEST_DEEPSEEK_API_KEY and CONTEST_DEEPSEEK_MODEL are no longer read: set CONTEST_FALLBACK_PROVIDER, CONTEST_FALLBACK_API_KEY and CONTEST_FALLBACK_MODEL instead")
+	}
+	if key := os.Getenv("CONTEST_FALLBACK_API_KEY"); key != "" {
+		fallback, err := contest.NewBackend(envOr("CONTEST_FALLBACK_PROVIDER", "deploy"), key, os.Getenv("CONTEST_FALLBACK_MODEL"), nil)
 		if err != nil {
-			return fmt.Errorf("CONTEST_DEEPSEEK_API_KEY: %w", err)
+			return fmt.Errorf("CONTEST_FALLBACK_PROVIDER: %w", err)
 		}
-		r.Fallback = &contest.Backend{Name: info.Name, Model: envOr("CONTEST_DEEPSEEK_MODEL", info.DefaultModel), Provider: provider}
+		r.Fallback = fallback
+		log.Printf("contest-runner: fallback backend %s, model %s, pictures %t", fallback.Name, fallback.Model, fallback.Images)
 	} else {
-		log.Print("contest-runner: CONTEST_DEEPSEEK_API_KEY is empty: there is no fallback backend")
+		log.Print("contest-runner: CONTEST_FALLBACK_API_KEY is empty: there is no fallback backend")
 	}
 	if err := devSetup(r, deny); err != nil {
 		return err

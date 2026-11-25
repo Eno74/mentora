@@ -42,7 +42,7 @@ PrivateDevices=yes
 UMask=0077
 
 # Network: the public internet only (announcement pages, the Claude service,
-# DeepSeek, the dashboard by its public name). Private ranges are refused in
+# the fallback provider, the dashboard by its public name). Private ranges are refused in
 # the kernel, so no bug in the runner and nothing a page says can reach the
 # dashboard's tailnet address (100.88.225.5, in the CGNAT range Tailscale
 # uses) or the LAN. To use the tailnet address for the dashboard instead of

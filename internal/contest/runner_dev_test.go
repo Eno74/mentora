@@ -2,13 +2,14 @@
 
 // These tests drive the whole runner against local stand-ins: a contest site,
 // a dashboard that checks the contract, a stand-in for the Claude CLI and a
-// stand-in DeepSeek endpoint. They need the dev build because only it can let
-// the fetcher read a page from loopback.
+// stand-in endpoint for the fallback provider. They need the dev build because
+// only it can let the fetcher read a page from loopback.
 package contest
 
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,9 +32,11 @@ import (
 	"harness/internal/llm/claudecli"
 	"harness/internal/llm/fake"
 	"harness/internal/llm/llmtest"
-	"harness/internal/llm/providers"
 	"harness/internal/safefetch"
 )
+
+// posterPNG is the announcement's one picture large enough to be sent.
+var posterPNG = append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x5A}, 20_000)...)
 
 const runnerToken = "test-runner-token-0123456789abcdef-XYZ"
 
@@ -138,7 +141,7 @@ func newSite(t *testing.T) *site {
 		s.internalHits++
 		_, _ = w.Write([]byte("internal admin page"))
 	}))
-	poster := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x5A}, 20_000)...)
+	poster := posterPNG
 	mux := http.NewServeMux()
 	mux.HandleFunc("/notice", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `<!doctype html><html><head><title>2026 AI 아이디어 공모전</title></head><body>
@@ -213,18 +216,22 @@ func cliBackend(p *claudecli.Provider) Backend {
 	return Backend{Name: claudecli.Name, Model: "sonnet", Provider: p, Images: true, UsedModel: p.Model}
 }
 
-// deepseek returns the real DeepSeek provider talking to a stand-in endpoint
-// that submits a brief, and the requests that endpoint received.
-func deepseek(t *testing.T, status int) (*Backend, *[]string) {
+const fallbackKey = "sk-fallback-test-key"
+
+// standInProvider returns the backend the runner's configuration builds for
+// the provider called name (and model, "" for its default), talking to a
+// stand-in endpoint that submits a brief. It also returns the request bodies
+// that endpoint received and the addresses the provider asked for.
+func standInProvider(t *testing.T, name, model string, status int) (*Backend, *[]string, *llmtest.Route) {
 	var requests []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		requests = append(requests, string(body))
 		if status != http.StatusOK {
-			http.Error(w, `{"error":{"message":"bad key sk-deepseek-test-key"}}`, status)
+			http.Error(w, `{"error":{"message":"bad key `+fallbackKey+`"}}`, status)
 			return
 		}
-		args, _ := json.Marshal(map[string]any{"summary_md": "## 개요\nDeepSeek이 쓴 요약", "eligibility": "대학생", "deadline": "2026-12-20 18:00", "requirements": []string{"기획서"}, "judging": "창의성 40", "draft_md": "# 초안"})
+		args, _ := json.Marshal(map[string]any{"summary_md": "## 개요\n대체 백엔드가 쓴 요약", "eligibility": "대학생", "deadline": "2026-12-20 18:00", "requirements": []string{"기획서"}, "judging": "창의성 40", "draft_md": "# 초안"})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": map[string]any{"role": "assistant", "content": nil,
 				"tool_calls": []any{map[string]any{"id": "call_1", "type": "function", "function": map[string]string{"name": agent.SubmitTool, "arguments": string(args)}}}}}},
@@ -232,12 +239,18 @@ func deepseek(t *testing.T, status int) (*Backend, *[]string) {
 		})
 	}))
 	t.Cleanup(srv.Close)
-	client, _ := llmtest.Client(srv)
-	provider, err := providers.New("deepseek", "sk-deepseek-test-key", client)
+	client, route := llmtest.Client(srv)
+	backend, err := NewBackend(name, fallbackKey, model, client)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Backend{Name: "deepseek", Model: "deepseek-flash", Provider: provider}, &requests
+	return backend, &requests, route
+}
+
+// deepseek is DeepSeek's own API, whose models are sent no pictures.
+func deepseek(t *testing.T, status int) (*Backend, *[]string) {
+	backend, requests, _ := standInProvider(t, "deepseek", "", status)
+	return backend, requests
 }
 
 func newRunner(t *testing.T, d *dashboard, s *site, primary Backend, fallback *Backend) *Runner {
@@ -387,7 +400,7 @@ func TestUsageLimitFallsBackToDeepSeekAndSaysSo(t *testing.T) {
 	}
 	// Nothing sent to the dashboard names the account, the token or the key.
 	for _, body := range d.bodies {
-		for _, secret := range []string{"owner-account", "Owner Org", "max", runnerToken, "sk-deepseek-test-key"} {
+		for _, secret := range []string{"owner-account", "Owner Org", "max", runnerToken, fallbackKey} {
 			if bytes.Contains(body, []byte(secret)) {
 				t.Errorf("%q was sent to the dashboard: %s", secret, body)
 			}
@@ -409,6 +422,67 @@ func TestUsageLimitFallsBackToDeepSeekAndSaysSo(t *testing.T) {
 	if back := d.last(); back.FallbackActive || back.Backend != "claude-code" || back.Model != "claude-sonnet-5-5" || back.LastError != "" || back.LastRun.Backend != "claude-code" ||
 		d.briefs[1].Backend != "claude-code" || d.briefs[1].Model != "claude-sonnet-5-5" {
 		t.Errorf("after recovery: %+v, last run %+v, brief %+v", back, back.LastRun, d.briefs[1])
+	}
+}
+
+// The owner's fallback is Deploy, whose DeepSeek model reads pictures: it is
+// the backend and model reported, it gets the poster, and the brief carries
+// no note about pictures left out.
+func TestUsageLimitFallsBackToDeployWhichGetsThePictures(t *testing.T) {
+	const model = "deepseek-ai/deepseek-v4.1-flash-1017"
+	s := newSite(t)
+	d := newDashboard(t, Contest{ID: "devpost:1", Title: "T", URL: s.URL + "/notice", RequestedAt: 1})
+	cli := standInCLI(t, signedIn, `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"You've hit your session limit · resets 3:45pm"}`)
+	fallback, requests, route := standInProvider(t, "deploy", "", http.StatusOK)
+	r := newRunner(t, d, s, cliBackend(cli), fallback)
+	r.Login = cli.Login
+	if err := r.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.briefs) != 1 || d.briefs[0].Backend != "deploy" || d.briefs[0].Model != model {
+		t.Fatalf("briefs: %+v", d.briefs)
+	}
+	if strings.Contains(d.briefs[0].SummaryMd, "그림을 읽지 못해") {
+		t.Errorf("summary says the pictures were left out: %s", d.briefs[0].SummaryMd)
+	}
+	if urls := route.URLs(); len(urls) != 1 || urls[0] != "https://api-cdn.deploy.com/api/v1/chat/completions" {
+		t.Fatalf("requested: %v", urls)
+	}
+
+	var sent struct {
+		Model    string `json:"model"`
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte((*requests)[0]), &sent); err != nil || sent.Model != model || len(sent.Messages) != 2 || sent.Messages[1].Role != "user" {
+		t.Fatalf("request to Deploy (%v): %.300s", err, (*requests)[0])
+	}
+	var parts []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		ImageURL struct {
+			URL string `json:"url"`
+		} `json:"image_url"`
+	}
+	if err := json.Unmarshal(sent.Messages[1].Content, &parts); err != nil {
+		t.Fatalf("user turn is not a list of parts: %.300s", sent.Messages[1].Content)
+	}
+	if len(parts) != 2 || parts[0].Type != "text" || !strings.Contains(parts[0].Text, "1 pictures from the announcement are attached") ||
+		parts[1].Type != "image_url" || parts[1].ImageURL.URL != "data:image/png;base64,"+base64.StdEncoding.EncodeToString(posterPNG) {
+		t.Errorf("user turn: %.300s", sent.Messages[1].Content)
+	}
+
+	st := d.last()
+	if st.Backend != "deploy" || st.Model != model || !st.FallbackActive || *st.FallbackReason != "limit-reached" ||
+		st.LastError != "Claude 사용량 한도에 도달했습니다(재설정: 3:45pm). deploy(으)로 대신 실행합니다." || st.LastRun.Backend != "deploy" || st.LastRun.Model != model {
+		t.Errorf("status: %+v, last run %+v", st, st.LastRun)
+	}
+	for _, body := range d.bodies {
+		if bytes.Contains(body, []byte(fallbackKey)) {
+			t.Errorf("the key was sent to the dashboard: %s", body)
+		}
 	}
 }
 
