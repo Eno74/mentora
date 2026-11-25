@@ -1,0 +1,159 @@
+//go:build dev
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"strings"
+	"time"
+
+	"harness/internal/agent"
+	"harness/internal/llm"
+	"harness/internal/llm/fake"
+	"harness/internal/llm/providers"
+	"harness/internal/study/web"
+)
+
+// This file exists only in a build made with -tags dev (see also
+// internal/study/web/dev.go). It adds a provider that needs no key and no
+// network, so the whole flow can be driven on a developer's machine.
+
+// checkBuild keeps a dev build on the loopback interface. Google sign-in is
+// optional here; the test login replaces it.
+func checkBuild(addr string, _ web.Google) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("STUDY_ADDR: %w", err)
+	}
+	if ip := net.ParseIP(host); host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		return errors.New("a dev build listens on loopback only; set STUDY_ADDR to 127.0.0.1:<port>")
+	}
+	log.Print("DEV BUILD: the fake provider is enabled. Never deploy this binary.")
+	return nil
+}
+
+func providerSet() ([]providers.Info, func(name, apiKey string) (llm.Provider, error)) {
+	list := append(providers.List(), providers.Info{Name: "fake", Label: "Fake (dev build)", DefaultModel: "fake-1"})
+	return list, func(name, apiKey string) (llm.Provider, error) {
+		if name == "fake" {
+			return fakeProvider(apiKey), nil
+		}
+		return providers.New(name, apiKey, nil)
+	}
+}
+
+// fakeProvider plays a model that follows the summary instructions literally:
+// list, read, submit. Its notes are lines copied from what it read, so what the
+// page shows comes through the real tools and the real queue. The key picks a
+// behaviour: one containing "invalid" is rejected, "ratelimit" is throttled,
+// "slow" takes a few seconds per call.
+func fakeProvider(key string) llm.Provider {
+	return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
+		switch {
+		case strings.Contains(key, "invalid"):
+			return nil, &llm.Error{Provider: "fake", Kind: llm.KindAuth, Status: 401, Code: "authentication_error"}
+		case strings.Contains(key, "ratelimit"):
+			return nil, &llm.Error{Provider: "fake", Kind: llm.KindRateLimit, Status: 429, Code: "rate_limit_error"}
+		case strings.Contains(key, "slow"):
+			select {
+			case <-time.After(4 * time.Second):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if len(req.Tools) == 1 {
+			// Only the submit tool is offered: this is a merge call.
+			return submit("합친 노트", mergedNotes(req.Messages[0].Text)), nil
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if len(last.ToolResults) == 0 {
+			return fake.Reply("", fake.Call("list", "list_materials", struct{}{})), nil
+		}
+		asked := req.Messages[len(req.Messages)-2].ToolCalls[0].Name
+		text := last.ToolResults[0].Content
+		if asked == "list_materials" {
+			var listing struct {
+				Materials []struct {
+					ID int64 `json:"id"`
+				} `json:"materials"`
+			}
+			if err := json.Unmarshal([]byte(text), &listing); err != nil {
+				return nil, fmt.Errorf("fake: listing: %w", err)
+			}
+			ids := make([]int64, len(listing.Materials))
+			for i, m := range listing.Materials {
+				ids[i] = m.ID
+			}
+			return fake.Reply("", fake.Call("read", "read_materials", map[string]any{"ids": ids})), nil
+		}
+		title, notes := notesFrom(text)
+		return submit(title, notes), nil
+	})
+}
+
+func submit(title, notes string) *llm.Response {
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]string{"title": title, "notes_md": notes}))
+}
+
+// notesFrom builds notes out of the text read: its first line as the title,
+// then its lines as a list. Lines are copied as they are, so markup inside a
+// material reaches the page the way a careless model would pass it on.
+func notesFrom(text string) (title, notes string) {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "===") || strings.HasPrefix(line, "--- page") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return "빈 자료", "읽은 내용이 없습니다."
+	}
+	title = strings.TrimLeft(lines[0], "# ")
+	if r := []rune(title); len(r) > 80 {
+		title = string(r[:80])
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "> 개발용 가짜 제공자가 자료의 줄을 그대로 옮긴 노트입니다. 실제 모델의 요약이 아닙니다.\n\n## 개요\n\n%s\n\n## 자료에서 옮긴 줄\n\n", lines[0])
+	shown := lines[1:min(len(lines), 16)]
+	for _, line := range shown {
+		fmt.Fprintf(&b, "- %s\n", line)
+	}
+	fmt.Fprintf(&b, "\n## 분량\n\n| 항목 | 값 |\n|---|---|\n| 읽은 줄 | %d |\n| 읽은 글자 | %d |\n", len(lines), len([]rune(text)))
+	return title, b.String()
+}
+
+// mergedNotes joins the partial notes it was given, in order.
+func mergedNotes(task string) string {
+	var b strings.Builder
+	b.WriteString("> 개발용 가짜 제공자가 부분 노트를 순서대로 이은 결과입니다.\n\n")
+	for i, chunk := range strings.Split(task, "\n--- partial result ")[1:] {
+		header, body, _ := strings.Cut(chunk, "\n")
+		var part struct {
+			Title string `json:"title"`
+			Notes string `json:"notes_md"`
+		}
+		if err := json.Unmarshal([]byte(strings.TrimSpace(body)), &part); err != nil {
+			continue
+		}
+		fmt.Fprintf(&b, "## 부분 %d: %s\n\n_%s_\n\n%s\n\n", i+1, part.Title, strings.TrimSuffix(strings.TrimSpace(header), " ---"), demote(part.Notes))
+	}
+	return b.String()
+}
+
+// demote pushes headings one level down so each part nests under its own.
+func demote(notes string) string {
+	lines := strings.Split(notes, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "#") {
+			lines[i] = "#" + line
+		}
+	}
+	return strings.Join(lines, "\n")
+}

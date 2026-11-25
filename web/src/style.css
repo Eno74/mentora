@@ -1,0 +1,380 @@
+/* One column, readable on a phone first; wider screens only get more margin. */
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #1c2026;
+  --muted: #5d6673;
+  --border: #d9dee5;
+  --accent: #1f5fd0;
+  --accent-text: #ffffff;
+  --danger: #b3261e;
+  --notice-bg: #eef4ff;
+  --error-bg: #fdecea;
+  --ok: #1b7a3d;
+  --warn: #8a5a00;
+  font-family: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  line-height: 1.55;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171c;
+    --surface: #1d2128;
+    --text: #e8ebf0;
+    --muted: #9aa4b2;
+    --border: #333a45;
+    --accent: #7aa7ff;
+    --accent-text: #0d1117;
+    --danger: #ff8a80;
+    --notice-bg: #1b2a44;
+    --error-bg: #3a1f1d;
+    --ok: #6fd08c;
+    --warn: #e2b45a;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+a {
+  color: var(--accent);
+}
+
+h1 {
+  font-size: 1.5rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.5rem;
+}
+
+h3 {
+  font-size: 1rem;
+  margin: 0 0 0.25rem;
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 1rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.bar nav {
+  display: flex;
+  gap: 1rem;
+  flex: 1;
+}
+
+.bar nav a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.brand {
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.account {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.page {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem 3rem;
+}
+
+.signin {
+  padding-top: 3rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
+  margin: 1rem 0;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.crumb {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.notice,
+.error {
+  border-radius: 8px;
+  padding: 0.6rem 0.8rem;
+  margin: 0.75rem 0;
+}
+
+.notice {
+  background: var(--notice-bg);
+}
+
+.error {
+  background: var(--error-bg);
+  color: var(--danger);
+}
+
+span.error {
+  display: block;
+  margin: 0.25rem 0 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+input,
+select,
+button,
+.button {
+  font: inherit;
+}
+
+input:not([type="checkbox"]),
+select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+input[type="checkbox"] {
+  width: 1.3rem;
+  height: 1.3rem;
+  flex: none;
+  margin: 0.15rem 0 0;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.key-form p {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+  cursor: pointer;
+  /* A short label such as "취소" must not break into two lines beside a long row. */
+  white-space: nowrap;
+  flex: none;
+}
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.button-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.button-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+
+.button-danger {
+  color: var(--danger);
+}
+
+.list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.row-link {
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+.row-title {
+  display: block;
+  font-weight: 600;
+}
+
+.row .muted {
+  display: block;
+}
+
+.check {
+  display: flex;
+  gap: 0.6rem;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge-queued {
+  color: var(--muted);
+}
+
+.badge-running {
+  color: var(--warn);
+}
+
+.badge-done {
+  color: var(--ok);
+}
+
+.badge-failed {
+  color: var(--danger);
+}
+
+.secret {
+  display: block;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.9rem;
+  user-select: all;
+}
+
+/* Notes are Markdown from a model: long lines, tables and code must stay inside the phone's width. */
+.notes {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.25rem 1rem 1rem;
+}
+
+.notes h1,
+.notes h2,
+.notes h3 {
+  margin: 1.25rem 0 0.5rem;
+}
+
+.notes pre {
+  overflow-x: auto;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.notes table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.notes th,
+.notes td {
+  border: 1px solid var(--border);
+  padding: 0.3rem 0.6rem;
+  text-align: left;
+}
+
+.notes blockquote {
+  margin: 0.75rem 0;
+  padding: 0.1rem 0.9rem;
+  border-left: 4px solid var(--border);
+  color: var(--muted);
+}
+
+.notes-image {
+  color: var(--muted);
+}
+
+@media (max-width: 30rem) {
+  .inline-form .button {
+    width: 100%;
+  }
+}

@@ -1,0 +1,112 @@
+// The words the page shows for the server's reason codes and for job states.
+import { ApiError } from './api.ts';
+import type { Job, JobStatus, Material } from './model.ts';
+
+const problems: Record<string, string> = {
+  network: '서버에 연결하지 못했습니다. 잠시 뒤 다시 시도하세요.',
+  login_required: '로그인이 필요합니다.',
+  not_allowed: '이 계정은 아직 사용할 수 없습니다. 허용 목록에 없는 주소입니다.',
+  not_found: '찾을 수 없습니다. 이미 지워졌을 수 있습니다.',
+  rate_limited: '요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.',
+  limit_reached: '만들 수 있는 개수를 다 썼습니다. 안 쓰는 것을 지운 뒤 다시 시도하세요.',
+  storage_full: '계정에 올릴 수 있는 용량을 다 썼습니다. 안 쓰는 자료를 지운 뒤 다시 시도하세요.',
+  invalid_name: '이름을 입력하세요.',
+  invalid_key: 'API 키 형식이 아닙니다. 키 전체를 그대로 붙여 넣었는지 확인하세요.',
+  invalid_model: '모델 ID에 쓸 수 없는 글자가 있습니다.',
+  unknown_provider: '지원하지 않는 제공자입니다.',
+  key_missing: '이 제공자의 API 키가 없습니다. 설정에서 키를 먼저 저장하세요.',
+  too_large: '파일이 너무 큽니다.',
+  unsupported_type: 'PDF와 텍스트(.txt, .md) 파일만 올릴 수 있습니다.',
+  no_text:
+    '이 파일에서 텍스트를 꺼낼 수 없습니다. 스캔한 이미지로 된 PDF에는 텍스트가 없어 요약할 수 없습니다. 텍스트가 들어 있는 PDF로 다시 올려 주세요.',
+  unreadable: '파일을 읽을 수 없습니다. 손상됐거나 암호가 걸린 PDF일 수 있습니다.',
+  too_many_pages: 'PDF 쪽수가 너무 많습니다. 나눠서 올려 주세요.',
+  too_much_text: '파일의 글자 수가 너무 많습니다. 나눠서 올려 주세요.',
+  not_utf8: '텍스트 파일이 UTF-8이 아닙니다. UTF-8로 저장한 뒤 다시 올려 주세요.',
+  upload_failed: '파일이 끝까지 올라오지 않았습니다. 다시 시도하세요.',
+  invalid_materials: '요약할 자료를 하나 이상 고르세요.',
+  job_too_large: '고른 자료가 한 번에 처리하기에는 너무 깁니다. 자료를 줄여서 다시 시도하세요.',
+  too_many_jobs: '아직 끝나지 않은 작업이 많습니다. 하나가 끝난 뒤 다시 시도하세요.',
+  cross_origin: '요청이 거부됐습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',
+  csrf: '요청이 거부됐습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',
+};
+
+/** What to tell the user when a request failed. */
+export function problemText(error: unknown): string {
+  if (error instanceof ApiError) {
+    return problems[error.code] ?? `요청을 처리하지 못했습니다. (${error.status})`;
+  }
+  return '요청을 처리하지 못했습니다.';
+}
+
+const failures: Record<string, string> = {
+  provider_auth: '제공자가 API 키를 거부했습니다. 키가 틀렸거나 폐기됐을 수 있습니다. 설정에서 키를 다시 저장하세요.',
+  provider_permission: '이 API 키로는 선택한 모델을 쓸 수 없습니다.',
+  provider_billing: '제공자 계정의 잔액이나 사용 한도가 남아 있지 않습니다.',
+  provider_rate_limit: '제공자의 사용량 제한에 걸렸습니다. 잠시 뒤 다시 실행하세요.',
+  provider_unavailable: '제공자 서버가 혼잡하거나 응답하지 않습니다. 잠시 뒤 다시 실행하세요.',
+  provider_model_not_found: '제공자가 이 모델 ID를 모릅니다. 설정에서 모델 ID를 확인하세요.',
+  provider_too_large: '요청이 모델이 받을 수 있는 크기를 넘었습니다. 자료를 줄여서 다시 실행하세요.',
+  provider_invalid_request: '제공자가 요청을 거부했습니다.',
+  provider_network: '제공자 서버에 연결하지 못했습니다. 잠시 뒤 다시 실행하세요.',
+  provider_protocol: '제공자의 응답을 읽을 수 없습니다.',
+  step_limit: '모델이 정해진 단계 안에 노트를 완성하지 못했습니다. 다시 실행해 보세요.',
+  token_limit: '작업이 토큰 한도에 닿아 멈췄습니다. 자료를 줄여서 다시 실행하세요.',
+  output_limit: '모델의 답이 출력 한도에서 잘렸습니다. 자료를 줄여서 다시 실행하세요.',
+  refused: '모델이 이 내용의 처리를 거절했습니다.',
+  context_overflow: '자료가 모델이 한 번에 읽을 수 있는 길이를 넘습니다. 자료를 줄여서 다시 실행하세요.',
+  canceled: '취소한 작업입니다.',
+  timeout: '작업이 너무 오래 걸려 중단됐습니다. 다시 실행해 보세요.',
+  interrupted: '서버가 다시 시작되는 동안 작업이 끊겼습니다. 다시 실행하세요.',
+  key_missing: 'API 키가 없습니다. 설정에서 키를 저장한 뒤 다시 실행하세요.',
+  key_unreadable: '저장된 API 키를 읽을 수 없습니다. 설정에서 키를 다시 저장하세요.',
+  material_missing: '고른 자료가 작업이 시작되기 전에 지워졌습니다.',
+  course_missing: '과목이 지워졌습니다.',
+};
+
+/** Why a failed job failed, in words. */
+export function failureText(job: Job): string {
+  const code = job.error?.code ?? '';
+  return failures[code] ?? '서버 안에서 오류가 났습니다. 다시 실행해 보세요.';
+}
+
+const statuses: Record<JobStatus, string> = {
+  queued: '대기 중',
+  running: '실행 중',
+  done: '완료',
+  failed: '실패',
+};
+
+export function statusText(status: JobStatus): string {
+  return statuses[status];
+}
+
+export function isActive(job: Job): boolean {
+  return job.status === 'queued' || job.status === 'running';
+}
+
+const loginResults: Record<string, string> = {
+  failed: '로그인하지 못했습니다. 다시 시도하세요.',
+  denied: 'Google 로그인을 취소했습니다.',
+  not_allowed: '이 Google 계정은 아직 사용할 수 없습니다. 허용 목록에 없는 주소입니다.',
+};
+
+/** The message for the ?login= value the server redirects back with, or '' when there is nothing to say. */
+export function loginResultText(result: string | null): string {
+  return (result !== null && loginResults[result]) || '';
+}
+
+/** One line about how much of a material could be read. */
+export function materialSummary(material: Material): string {
+  const chars = `${material.chars.toLocaleString('ko-KR')}자`;
+  if (material.kind === 'text') return `텍스트 · ${chars}`;
+  if (material.text_pages < material.pages) {
+    return `PDF · ${material.pages}쪽 중 ${material.text_pages}쪽에만 텍스트 · ${chars}`;
+  }
+  return `PDF · ${material.pages}쪽 · ${chars}`;
+}
+
+export function dateTime(ms: number): string {
+  if (!ms) return '';
+  return new Date(ms).toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
+}
