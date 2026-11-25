@@ -26,8 +26,8 @@
 | `cmd/contest-runner` | contest-runner 실행 파일. 설정 읽기와 조립만 한다 |
 | `internal/llm` | 제공자와 무관한 모델 호출 한 번의 모양(메시지, 도구 호출, 사용량), 오류 분류, 토큰 수 추정 |
 | `internal/llm/anthropic` | Anthropic Messages API |
-| `internal/llm/openai` | OpenAI 호환 Chat Completions. 이름으로 고르는 고정 목록(DeepSeek, OpenAI, OpenRouter) |
-| `internal/llm/providers` | 고를 수 있는 제공자 목록, 기본 모델, 모델별 컨텍스트 크기. 실제 제공자를 만드는 유일한 곳 |
+| `internal/llm/openai` | OpenAI 호환 Chat Completions. 이름으로 고르는 고정 목록(DeepSeek, Deploy, OpenAI, OpenRouter) |
+| `internal/llm/providers` | 고를 수 있는 제공자 목록, 기본 모델, 모델별 컨텍스트 크기와 그림을 보내는 모델. 실제 제공자를 만드는 유일한 곳 |
 | `internal/llm/claudecli` | Claude Code CLI를 도구 없이 모델로만 쓰는 제공자(contest-runner 전용) |
 | `internal/llm/fake` | 테스트·개발 빌드용 대본 제공자. 네트워크를 쓰지 않는다 |
 | `internal/llm/llmtest` | 실제 제공자 구현을 로컬 테스트 서버에 붙이는 테스트 도우미 |
@@ -62,6 +62,7 @@
 | 이름 | 기본 모델 | 요청에서 다른 점 |
 |---|---|---|
 | `deepseek` | `deepseek-flash` | 출력 한도 `max_tokens`. 기본이 사고 모드라 응답의 `reasoning_content`를 도구가 있는 다음 요청에 그대로 돌려보낸다(빠지면 HTTP 400) |
+| `deploy` | `deepseek-ai/deepseek-v4.1-flash-1017` | Deploy(https://deploy.com)의 게이트웨이, 주소 `https://api-cdn.deploy.com/api/v1`(Deploy가 미국 밖 호출에 권하는 주소). 출력 한도 `max_completion_tokens`. `deepseek-ai/deepseek-v4.1-flash-1017`과 `zai-org/glm-5.3-flash`(둘 다 100만 토큰)는 그림을 받아 `image_url`(base64 data URI)로 보낸다. 잔액이 없으면 HTTP 405로 답해 `billing`으로 분류한다 |
 | `anthropic` | `claude-sonnet-5-5` | API 버전 `2026-10-21`. 사고 블록은 서명이 있어 받은 그대로 돌려보낸다 |
 | `openai` | `gpt-6.2-astra` | 출력 한도 `max_completion_tokens`, 지시 메시지 역할 `developer` |
 | `openrouter` | `anthropic/claude-sonnet-5.5` | `reasoning_details`를 그대로 돌려보낸다 |
@@ -72,7 +73,7 @@
 - 제공자의 오류 응답 본문은 오류나 로그에 넣지 않는다. 제공자는 오류 문장에 키 일부를 적어 보내기 때문이다. HTTP 상태, 분류(`auth`, `rate_limit`, `billing` …), 제공자의 오류 코드 토큰만 남긴다.
 - 자동 재시도는 없다. 실패한 작업은 사유를 보여 주고 사용자가 다시 실행한다.
 - 모델 ID는 사용자 입력이지만 JSON 본문에만 들어가고 문자 집합을 제한한다(`llm.ValidModel`).
-- 그림이 든 요청은 그림을 읽는 구현(`claudecli`)만 받는다. 두 HTTP 구현은 그림을 조용히 버리지 않고 요청을 거부한다(`images_not_supported`).
+- 그림이 든 요청은 그림을 받는 구현만 받는다: `claudecli`와 `deploy`. 나머지 HTTP 제공자는 그림을 조용히 버리지 않고 요청을 거부한다(`images_not_supported`). 어느 모델에 그림을 보낼지는 `providers.Info.ReadsImages`가 정한다(목록에 없는 모델에는 보내지 않는다).
 
 ### 에이전트 루프
 
@@ -190,9 +191,9 @@ STUDY_MASTER_KEY="$(openssl rand -base64 32)" go run -tags dev ./cmd/study
 - **주 백엔드는 Claude Code CLI**(`claude`)다. 수정하지 않은 실행 파일을 러너 전용 OS 사용자로 돌리고, 그 사용자로 소유자가 직접 로그인한다(소유자의 구독). 러너는 CLI가 보관하는 로그인 정보를 읽지도, 복사하지도, API 호출에 쓰지도 않는다.
 - CLI는 **모델로만** 쓴다. 모델 호출 한 번마다 `claude --print`를 새로 띄우고, 내장 도구를 모두 끈다: `--tools ""`, `--disallowedTools "mcp__*"`, `--strict-mcp-config`, `--safe-mode`, `--disable-slash-commands`, `--permission-mode dontAsk`, `--permission-prompts none`, `--no-session-persistence`. CLI가 시작하면서 스스로 보고하는 도구 목록을 읽어, 답을 싣는 도구(`StructuredOutput`) 말고 하나라도 있으면 그 호출을 바로 죽이고 결과를 버린다.
 - 도구 호출은 구조화된 출력(`--json-schema`)으로 대신한다. 모델은 `{action, input}` 하나를 답할 뿐이고, 그 동작(`fetch_page`, `submit_result`)은 러너의 에이전트 루프가 화이트리스트와 스키마 검사를 거쳐 한다. 그래서 두 백엔드가 같은 작업 종류 선언(`contest.BriefKind`)을 쓴다.
-- CLI 프로세스가 받는 것: 빈 작업 디렉터리, 환경변수 `PATH`·`HOME`(있으면 `CLAUDE_CONFIG_DIR`·`LANG`·`TZ`)과 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`(자동 업데이트·통계·오류 보고 끔). 대시보드 토큰과 DeepSeek 키는 넘기지 않는다. 러너는 시작할 때 자기 프로세스를 같은 사용자의 다른 프로세스가 읽지 못하게 하고(`PR_SET_DUMPABLE=0`: `/proc/<pid>/environ`과 메모리), 비밀값 파일은 root 소유라 러너 사용자가 열 수 없다.
-- **대체 백엔드는 DeepSeek**(하니스 코어의 OpenAI 호환 제공자, 소유자의 키)다. CLI가 사용량 한도에 걸리거나(`limit-reached`), 로그인되어 있지 않거나 만료됐거나(`not-signed-in`), 그 밖에 실패하면(`error`) 그 공모전부터 DeepSeek으로 쓴다. 공모전마다 CLI를 먼저 시도하므로 한도가 풀리거나 다시 로그인하면 저절로 돌아온다. 키가 없으면 대체 백엔드는 없고, CLI를 쓸 수 없는 동안 상태는 `error`다.
-- DeepSeek은 그림을 읽지 못한다. 그때는 그림을 보내지 않고, 모델에게 보이지 않는 그림이 몇 장 있다고 알리며, brief에 "공고의 그림 N개는 반영되지 않았습니다"를 러너가 적는다.
+- CLI 프로세스가 받는 것: 빈 작업 디렉터리, 환경변수 `PATH`·`HOME`(있으면 `CLAUDE_CONFIG_DIR`·`LANG`·`TZ`)과 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`(자동 업데이트·통계·오류 보고 끔). 대시보드 토큰과 대체 백엔드의 키는 넘기지 않는다. 러너는 시작할 때 자기 프로세스를 같은 사용자의 다른 프로세스가 읽지 못하게 하고(`PR_SET_DUMPABLE=0`: `/proc/<pid>/environ`과 메모리), 비밀값 파일은 root 소유라 러너 사용자가 열 수 없다.
+- **대체 백엔드는 환경 파일에서 고르는 하니스 코어의 제공자**(소유자의 키)다: `CONTEST_FALLBACK_PROVIDER`(기본 `deploy`), `CONTEST_FALLBACK_API_KEY`, `CONTEST_FALLBACK_MODEL`(기본은 그 제공자의 기본 모델, `deploy`는 `deepseek-ai/deepseek-v4.1-flash-1017`). 상태와 brief의 `backend`는 그 제공자 이름(`deploy`), `model`은 고른 모델 ID다. CLI가 사용량 한도에 걸리거나(`limit-reached`), 로그인되어 있지 않거나 만료됐거나(`not-signed-in`), 그 밖에 실패하면(`error`) 그 공모전부터 대체 백엔드로 쓴다. 공모전마다 CLI를 먼저 시도하므로 한도가 풀리거나 다시 로그인하면 저절로 돌아온다. 키가 없으면 대체 백엔드는 없고, CLI를 쓸 수 없는 동안 상태는 `error`다. 예전 변수 `CONTEST_DEEPSEEK_API_KEY`·`CONTEST_DEEPSEEK_MODEL`이 남아 있으면 러너는 시작하지 않고 새 변수 이름을 알려 준다.
+- 대체 백엔드의 모델이 그림을 읽으면(`deploy`의 두 모델) 공고의 그림을 CLI와 똑같이 보낸다. 읽지 못하면 그림을 보내지 않고, 모델에게 보이지 않는 그림이 몇 장 있다고 알리며, brief에 "공고의 그림 N개는 반영되지 않았습니다"를 러너가 적는다.
 
 ### 상태 보고
 
@@ -272,7 +273,7 @@ npm --prefix web run compile && npm --prefix web test && npm --prefix web run li
 | 결정 | 지금 값 | 어디 |
 |---|---|---|
 | 데이터베이스 | SQLite 파일 하나, 연결 하나, 프로세스 하나 | `internal/sqlitedb` |
-| 제공자 목록과 기본 모델 | DeepSeek(`deepseek-flash`), Anthropic, OpenAI, OpenRouter | `internal/llm/providers`, `internal/llm/openai` |
+| 제공자 목록과 기본 모델 | DeepSeek(`deepseek-flash`), Deploy(`deepseek-ai/deepseek-v4.1-flash-1017`), Anthropic, OpenAI, OpenRouter | `internal/llm/providers`, `internal/llm/openai` |
 | 동시 실행 | 전체 3, 사용자당 1, 사용자당 미완료 5, 작업 30분, 중단 시 1회 재시도 | `cmd/study/main.go` |
 | 올리기 한도 | PDF 20MB·500쪽, 텍스트 2MB, 200만 자, 과목당 50개, 계정당 1GB, 10분에 30회 | `internal/study/study.go`, `store.go`, `web/server.go` |
 | 작업 크기 | 부분 10만 추정 토큰, 작업 100만 추정 토큰·실제 500만 토큰, 호출당 출력 3만 2천 | `internal/study/plan.go`, `jobs.go`, `kinds.go` |
@@ -282,7 +283,7 @@ npm --prefix web run compile && npm --prefix web test && npm --prefix web run li
 | PDF·HWP 파서 | `ledongthuc/pdf`와 자체 HWP·HWPX 파서, 자식 프로세스에서 메모리 768MB·CPU 30초·전체 45초 | `internal/extract` |
 | 스캔 PDF | 거부(OCR 없음) | `internal/extract` |
 | 텍스트 인코딩 | 올린 텍스트 파일은 UTF-8만. 웹 페이지는 선언된 인코딩을 따른다 | `internal/extract` |
-| contest-runner 백엔드 | 주: Claude Code CLI(모델 `sonnet`), 대체: DeepSeek(`deepseek-flash`) | `cmd/contest-runner/main.go` |
+| contest-runner 백엔드 | 주: Claude Code CLI(모델 `sonnet`), 대체: 환경 파일의 `CONTEST_FALLBACK_*`(기본 Deploy, `deepseek-ai/deepseek-v4.1-flash-1017`) | `cmd/contest-runner/main.go` |
 | contest-runner 실행 한도 | 한 번에 공모전 3건, 건당 20분, 모델 호출 10번·150만 토큰, CLI 호출 한 번 10분, 같은 요청 3번 실패하면 중단 | `internal/contest/runner.go`, `brief.go`, `internal/llm/claudecli` |
 | contest-runner 가져오기 한도 | 건당 요청 30번, 요청 30초, 공고 3MB·6만 자, 첨부 5개·20MB·4만 자, 그림 6장·3.5MB | `internal/contest/reading.go` |
 | contest-runner 주기 | 지난 실행이 끝나고 5분 뒤, 실행 중 상태 재보고 5분마다 | `deploy/contest-runner.timer`, `internal/contest/runner.go` |
@@ -301,8 +302,8 @@ npm --prefix web run compile && npm --prefix web test && npm --prefix web run li
 
 ## 실제로 확인하지 못한 것
 
-- **실제 LLM 호출**: 어떤 제공자에도 실제 요청을 보낸 적이 없다(키 없음). DeepSeek·Anthropic·OpenAI·OpenRouter 요청·응답 형식은 2026-11-25의 공식 문서를 따랐고 테스트 서버로만 확인했다. DeepSeek의 오류 응답 본문 형식은 문서에 없어 HTTP 상태만으로 분류한다. 실제 모델이 `list_materials` → `read_materials` → `submit_result` 순서를 지시문대로 따르는지, 노트와 brief의 품질이 어떤지는 모른다.
-- **로그인된 Claude Code CLI**: 러너 사용자로 로그인할 수 없었고, 이 기기의 다른 계정 로그인은 테스트에 쓰지 않았다. 확인한 것은 설치된 실제 CLI(2.1.329)를 로그인 없이 띄웠을 때 러너의 플래그에서 CLI가 보고하는 도구가 `StructuredOutput` 하나뿐이고 MCP 서버가 없으며 작업 디렉터리에 아무것도 쓰지 않는다는 것, 그리고 로그인 없는 실패가 `not-signed-in`으로 분류된다는 것이다. 확인하지 못한 것: 로그인된 CLI가 `{action, input}` 모양으로 답하는지, 그림을 읽는지, 사용량 한도에 걸렸을 때의 문구가 분류 규칙과 맞는지(맞지 않아도 HTTP 429는 한도로, 그 밖은 `error`로 분류되어 DeepSeek으로 넘어간다), 프롬프트가 명령 실행·파일 읽기를 시켜도 정말 못 하는지. 마지막 것은 소유자가 러너 사용자로 로그인한 뒤 `HARNESS_CLAUDE_LIVE=1 scripts/test.sh -run TestLiveProgramCannotAct ./internal/llm/claudecli/`로 확인할 수 있다.
+- **실제 LLM 호출**: 어떤 제공자에도 실제 요청을 보낸 적이 없다(키 없음). DeepSeek·Deploy·Anthropic·OpenAI·OpenRouter 요청·응답 형식은 2026-11-25의 공식 문서를 따랐고 테스트 서버로만 확인했다. DeepSeek의 오류 응답 본문 형식은 문서에 없어 HTTP 상태만으로 분류한다. Deploy에 대해 확인하지 못한 것: 실제 주소와 키 인증, 도구 호출과 `reasoning_content`를 돌려보내는 여러 차례 대화, GLM의 `reasoning` 필드를 돌려보내지 않아도 되는지, base64 그림을 실제로 읽는지와 크기 한도(문서: base64 미디어 20MB). 실제 모델이 `list_materials` → `read_materials` → `submit_result` 순서를 지시문대로 따르는지, 노트와 brief의 품질이 어떤지는 모른다.
+- **로그인된 Claude Code CLI**: 러너 사용자로 로그인할 수 없었고, 이 기기의 다른 계정 로그인은 테스트에 쓰지 않았다. 확인한 것은 설치된 실제 CLI(2.1.329)를 로그인 없이 띄웠을 때 러너의 플래그에서 CLI가 보고하는 도구가 `StructuredOutput` 하나뿐이고 MCP 서버가 없으며 작업 디렉터리에 아무것도 쓰지 않는다는 것, 그리고 로그인 없는 실패가 `not-signed-in`으로 분류된다는 것이다. 확인하지 못한 것: 로그인된 CLI가 `{action, input}` 모양으로 답하는지, 그림을 읽는지, 사용량 한도에 걸렸을 때의 문구가 분류 규칙과 맞는지(맞지 않아도 HTTP 429는 한도로, 그 밖은 `error`로 분류되어 대체 백엔드로 넘어간다), 프롬프트가 명령 실행·파일 읽기를 시켜도 정말 못 하는지. 마지막 것은 소유자가 러너 사용자로 로그인한 뒤 `HARNESS_CLAUDE_LIVE=1 scripts/test.sh -run TestLiveProgramCannotAct ./internal/llm/claudecli/`로 확인할 수 있다.
 - **실제 대시보드와 실제 공모전 사이트**: 러너를 실제 대시보드에 붙여 본 적이 없다. 계약 문서의 검사를 그대로 하는 로컬 대역과 로컬 페이지 서버로만 돌렸다.
 - **Google 로그인**: 실제 Google로 해 본 적이 없다(OAuth 클라이언트 없음). 흐름은 Google을 흉내 낸 테스트 서버로 확인했다.
 - **배포된 환경**: systemd 유닛과 타이머는 `systemd-analyze verify`로 문법만 확인했고 ser8에서 띄워 본 적이 없다. 특히 Claude CLI가 러너 유닛의 격리 옵션 아래에서 도는지는 모른다(`docs/deploy.md`의 첫 실행 확인). `scripts/deploy.ps1`은 실행해 보지 못했다(이 기기에 PowerShell이 없다).

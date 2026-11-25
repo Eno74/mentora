@@ -14,7 +14,7 @@
 | 허용할 Google 계정 목록 | study: 누가 로그인할 수 있나 | `STUDY_ALLOWED_EMAILS`. 처음에는 본인 주소만 |
 | 대시보드 러너 토큰 | contest-runner: 대시보드 API 인증 | 대시보드 `server.env`의 `DASHBOARD_RUNNER_TOKEN`과 **같은 값**을 러너의 환경 파일에 같은 이름으로 적는다(contest-runner 3). 값은 소유자가 직접 옮긴다. 이 저장소의 어떤 것도 대시보드의 `server.env`를 읽지 않는다 |
 | Claude 계정 로그인 | contest-runner: 주 백엔드(Claude Code CLI) | `contest` 사용자로 `claude`에 한 번 로그인한다(contest-runner 2). 소유자 본인의 구독 계정으로, 소유자가 직접 |
-| 소유자의 LLM 키 (DeepSeek) | contest-runner: 대체 백엔드 | `CONTEST_DEEPSEEK_API_KEY`. 비우면 대체 백엔드 없이 돈다 |
+| 소유자의 LLM 키 (Deploy) | contest-runner: 대체 백엔드 | `CONTEST_FALLBACK_API_KEY`(제공자 `CONTEST_FALLBACK_PROVIDER=deploy`). 비우면 대체 백엔드 없이 돈다 |
 
 # study
 
@@ -132,7 +132,7 @@ sudoedit /etc/harness/contest-runner.env
 - `CONTEST_DASHBOARD_URL=https://dash.eno74.party`
 - `DASHBOARD_RUNNER_TOKEN`: 대시보드 `server.env`에 있는 것과 같은 값
 - `CONTEST_CLAUDE_BIN=/home/contest/.local/bin/claude`
-- `CONTEST_DEEPSEEK_API_KEY`: 소유자의 DeepSeek 키(대체 백엔드)
+- `CONTEST_FALLBACK_PROVIDER=deploy`, `CONTEST_FALLBACK_API_KEY`: 소유자의 Deploy Secret Key(대체 백엔드). `CONTEST_FALLBACK_MODEL`은 비우면 `deepseek-ai/deepseek-v4.1-flash-1017`(그림도 읽는다). 예전 `CONTEST_DEEPSEEK_API_KEY`·`CONTEST_DEEPSEEK_MODEL` 줄은 지운다: 남아 있으면 러너가 시작하지 않는다
 - `CONTEST_DENY_HOSTS=study.eno74.party` (러너가 가져오지 않을 소유자의 다른 공개 서비스. 대시보드 호스트는 자동으로 들어간다)
 
 이 파일은 대시보드·study의 방식과 달리 **root 소유(600)이고 러너의 홈 밖에 있다.** systemd가 러너 사용자로 내려가기 전에 읽어 환경변수로 넘기므로, 러너 사용자도, 러너가 그 사용자로 띄우는 Claude CLI도 파일을 열 수 없다. 러너는 시작할 때 자기 환경변수와 메모리를 같은 사용자의 다른 프로세스가 읽지 못하게 막는다.
@@ -167,7 +167,7 @@ journalctl -u contest-runner -n 30
 
 1. 대시보드 공모전 화면의 러너 상태가 `claude-code`, 쉬는 중, CLI 로그인됨(만료 시각)으로 보이는지.
 2. 대시보드에서 공모전 하나에 brief를 요청하고 한 번 더 실행한다. brief가 저장되고 만든 백엔드가 `claude-code`로 보이는지.
-3. 상태가 `error`이거나 백엔드가 `deepseek`(이유 `error`)로 보이고 로그에 `Claude Code CLI 실행에 실패`가 있으면, CLI가 유닛 안에서 뜨지 못한 것이다. `sudo -iu contest claude auth status`가 되는지 먼저 보고, 되면 유닛의 격리 옵션을 `RestrictAddressFamilies`, `ProtectProc`, `PrivateDevices`, `BindReadOnlyPaths` 순으로 하나씩 빼 가며 원인을 찾는다.
+3. 상태가 `error`이거나 백엔드가 `deploy`(이유 `error`)로 보이고 로그에 `Claude Code CLI 실행에 실패`가 있으면, CLI가 유닛 안에서 뜨지 못한 것이다. `sudo -iu contest claude auth status`가 되는지 먼저 보고, 되면 유닛의 격리 옵션을 `RestrictAddressFamilies`, `ProtectProc`, `PrivateDevices`, `BindReadOnlyPaths` 순으로 하나씩 빼 가며 원인을 찾는다.
 4. 다 되면 `sudo systemctl enable --now contest-runner.timer`.
 
 로그인된 CLI가 정말 아무 동작도 못 하는지 직접 보려면(선택. Go와 이 저장소가 있는 곳에서 `contest` 사용자로): `HARNESS_CLAUDE_LIVE=1 scripts/test.sh -run TestLiveProgramCannotAct ./internal/llm/claudecli/`. 모델에게 명령 실행·파일 읽기·주소 열기를 시키고, 표식 파일이 생기지 않았는지 본다. 모델 호출 한 번을 쓴다.
@@ -177,7 +177,7 @@ journalctl -u contest-runner -n 30
 - **백업은 아직 없다.** 대시보드와 달리 study 서버가 데이터베이스를 스스로 복사하지 않는다. 필요하면 `data/study.db`(`sqlite3 study.db ".backup ..."`)와 `data/materials/`를 같이 백업한다. contest-runner에는 백업할 것이 없다(brief는 대시보드에 있다).
 - study를 모두에게 열 때는 `STUDY_ALLOWED_EMAILS=*`로 바꾸고 다시 시작한다. 목록에서 뺀 계정은 다시 시작한 뒤 바로 접근을 잃는다(세션도, 위젯 토큰도).
 - Google 로그인은 실제 Google로 확인한 적이 없다(OAuth 클라이언트가 없었다). 로컬에서는 Google을 흉내 낸 테스트 서버로만 흐름을 확인했다. 첫 배포에서 로그인이 안 되면 리디렉션 URI가 위 주소와 글자 하나까지 같은지 먼저 본다.
-- Claude 로그인이 만료되면 대시보드의 러너 상태에 `not-signed-in`이 보이고 DeepSeek이 대신 쓴다(키가 없으면 `error`). `sudo -iu contest claude auth login`으로 다시 로그인하면 다음 실행부터 돌아온다. 사용량 한도에 걸렸을 때도 같다: 한도가 풀리면 저절로 돌아온다.
+- Claude 로그인이 만료되면 대시보드의 러너 상태에 `not-signed-in`이 보이고 대체 백엔드(`deploy`)가 대신 쓴다(키가 없으면 `error`). `sudo -iu contest claude auth login`으로 다시 로그인하면 다음 실행부터 돌아온다. 사용량 한도에 걸렸을 때도 같다: 한도가 풀리면 저절로 돌아온다.
 - 러너를 멈추려면 `sudo systemctl disable --now contest-runner.timer`. 대시보드는 30분 뒤부터 "보고 없음"으로 보여 준다.
 - 러너가 대시보드에 보내는 것은 brief와 자기 상태뿐이다. 토큰, 키, Claude 계정의 이메일·조직·구독 종류는 보내지 않는다.
 - ser8에서 이 저장소의 테스트를 돌릴 일이 있으면 `scripts/test.sh`로만 돌린다(README의 '자식 프로세스와 테스트 한도'). 2026-11-25에 한도 없이 돌린 테스트 하나가 이 기계의 메모리를 다 썼다.

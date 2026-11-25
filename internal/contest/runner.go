@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"sync"
 	"time"
 
 	"harness/internal/agent"
 	"harness/internal/llm"
 	"harness/internal/llm/claudecli"
+	"harness/internal/llm/providers"
 	"harness/internal/safefetch"
 )
 
@@ -27,13 +29,32 @@ const (
 
 // Backend is a model the runner can write a brief with.
 type Backend struct {
-	Name     string // as reported to the dashboard: "claude-code", "deepseek"
+	Name     string // as reported to the dashboard: "claude-code", "deploy"
 	Model    string // the model asked for
 	Provider llm.Provider
 	// Images: the backend reads pictures.
 	Images bool
 	// UsedModel, when set, returns the model the provider says it ran on.
 	UsedModel func() string
+}
+
+// NewBackend builds a backend on the provider called name, from the fixed list
+// in internal/llm/providers. model "" is the provider's default. Pictures go
+// to the backend when the provider's model reads them. client nil is the
+// hardened default; tests pass one that points at a local server.
+func NewBackend(name, apiKey, model string, client *http.Client) (*Backend, error) {
+	info, ok := providers.Lookup(name)
+	if !ok {
+		return nil, fmt.Errorf("%q is not an allowed provider", name)
+	}
+	if model == "" {
+		model = info.DefaultModel
+	}
+	provider, err := providers.New(info.Name, apiKey, client)
+	if err != nil {
+		return nil, err
+	}
+	return &Backend{Name: info.Name, Model: model, Provider: provider, Images: info.ReadsImages(model)}, nil
 }
 
 // Runner does one pass over the waiting list per call of Run.

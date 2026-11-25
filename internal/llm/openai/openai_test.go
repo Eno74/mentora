@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -71,6 +72,7 @@ func TestEachProviderGetsItsOwnEndpointAndRequestDialect(t *testing.T) {
 		{"deepseek", "https://api.deepseek.com/chat/completions", "system", "max_tokens", "max_completion_tokens"},
 		{"openai", "https://api.openai.com/v1/chat/completions", "developer", "max_completion_tokens", "max_tokens"},
 		{"openrouter", "https://openrouter.ai/api/v1/chat/completions", "system", "max_tokens", "max_completion_tokens"},
+		{"deploy", "https://api-cdn.deploy.com/api/v1/chat/completions", "system", "max_completion_tokens", "max_tokens"},
 	}
 	for _, c := range cases {
 		p, route, got := serve(t, c.name, 200, plainReply)
@@ -104,6 +106,33 @@ func TestEachProviderGetsItsOwnEndpointAndRequestDialect(t *testing.T) {
 		}
 		if resp.Message.Text != "ok" || resp.Stop != llm.StopEnd || resp.Usage != (llm.Usage{InputTokens: 7, OutputTokens: 3}) {
 			t.Errorf("%s: response %+v", c.name, resp)
+		}
+	}
+}
+
+func TestPicturesGoOnlyToAnEndpointThatTakesThem(t *testing.T) {
+	jpeg, png := []byte("\xff\xd8\xff jpeg bytes"), []byte("\x89PNG png bytes")
+	req := llm.Request{Model: "deepseek-ai/deepseek-v4.1-flash-1017", Messages: []llm.Message{{Role: llm.RoleUser, Text: "describe the poster", Images: []llm.Image{
+		{MediaType: "image/jpeg", Data: jpeg},
+		{MediaType: "image/png", Data: png},
+	}}}}
+	p, _, got := serve(t, "deploy", 200, plainReply)
+	if _, err := p.Complete(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"type":"text","text":"describe the poster"},` +
+		`{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,` + base64.StdEncoding.EncodeToString(jpeg) + `"}},` +
+		`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(png) + `"}}]`
+	if msgs := messages(t, (*got)[0]); len(msgs) != 1 || string(msgs[0]["role"]) != `"user"` || string(msgs[0]["content"]) != want {
+		t.Errorf("user turn: %v", msgs)
+	}
+	// The others refuse the request rather than drop the pictures unseen.
+	for _, name := range []string{"deepseek", "openai", "openrouter"} {
+		p, _, got := serve(t, name, 200, plainReply)
+		_, err := p.Complete(context.Background(), req)
+		var e *llm.Error
+		if !errors.As(err, &e) || e.Code != "images_not_supported" || len(*got) != 0 {
+			t.Errorf("%s: err=%v, %d requests sent", name, err, len(*got))
 		}
 	}
 }
@@ -269,6 +298,11 @@ func TestErrorsAreClassifiedAndCarryNoUpstreamText(t *testing.T) {
 		{"openrouter", 200, `{"error":{"code":429,"message":"rate limited upstream"}}`, llm.KindRateLimit, "429"},
 		{"openrouter", 200, `{"choices":[{"error":{"code":502,"message":"provider returned error"},"message":{"role":"assistant","content":""},"finish_reason":"error"}]}`, llm.KindUnavailable, "502"},
 		{"openrouter", 200, `{"choices":[]}`, llm.KindProtocol, "no_choices"},
+		// Deploy's documented errors: a body without the error object, and 405 for a paused (unpaid) organization.
+		{"deploy", 401, `Invalid or expired token`, llm.KindAuth, ""},
+		{"deploy", 405, `{"status_code":405,"message":"Your Organization is currently paused. Please check your account balance"}`, llm.KindBilling, ""},
+		{"deploy", 429, `{"status_code":429,"message":"Too Many Requests"}`, llm.KindRateLimit, ""},
+		{"openai", 405, `{"error":{"message":"Method Not Allowed"}}`, llm.KindInvalid, ""},
 	}
 	for _, c := range cases {
 		p, _, _ := serve(t, c.name, c.status, c.body)
