@@ -1,0 +1,19 @@
+# ~contest/.config/systemd/user/contest-harness-autorun.timer
+#
+# Starts contest-harness-autorun.service every six hours, at 00:00, 06:00,
+# 12:00 and 18:00 local time: the same times as schedule.cron in the settings
+# template, which nothing installs (the container has no cron, and the schedule
+# stays out of the agent's reach). The 00:00 run is the one inside
+# schedule.scout_hours. deploy.sh installs this file and does not enable it:
+#   systemctl --user enable --now contest-harness-autorun.timer
+# after the first runs by hand (docs/contest-harness.md).
+
+[Unit]
+Description=contest-harness: scheduled run every six hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:00:00
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

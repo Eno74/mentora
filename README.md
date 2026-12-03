@@ -45,9 +45,9 @@
 | `internal/study/web` | HTTP: Google 로그인, 세션, CSRF, JSON API, 위젯 엔드포인트, 화면 파일 제공 |
 | `web/` | Vite + React + TypeScript 화면 |
 | `deploy/`, `scripts/deploy.ps1` | systemd 유닛·타이머, 환경변수 예시, 배포 스크립트 |
-| `deploy/podman/` | 컨테이너로 도는 서비스: 서비스마다 Containerfile·Quadlet 유닛·배포 설정, 배포 스크립트 `deploy.sh`, apps 계정의 egress 규칙 |
+| `deploy/podman/` | 컨테이너로 도는 서비스: 서비스마다 Containerfile·Quadlet 유닛·배포 설정, 배포 스크립트 `deploy.sh`, apps·contest 계정의 egress 규칙. `contest-harness/`는 contest-runner의 뒤를 이을 Autocontest-Harness 컨테이너와 소유자용 준비 스크립트 `setup.sh` |
 | `scripts/test.sh` | 테스트를 메모리·프로세스 수·시간 한도 안에서 돌리는 스크립트. 테스트는 이것으로만 돌린다 |
-| `docs/` | `deploy.md`(배포 절차), `containers.md`(컨테이너 방식), `study-container-cutover.md`(study를 컨테이너로 옮기기), `widget-api.md`(위젯 엔드포인트 계약) |
+| `docs/` | `deploy.md`(배포 절차), `containers.md`(컨테이너 방식), `study-container-cutover.md`(study를 컨테이너로 옮기기), `contest-harness.md`(Autocontest-Harness 컨테이너: 격리, 배포, 로그인, 옮기기), `widget-api.md`(위젯 엔드포인트 계약) |
 
 ## 하니스 코어
 

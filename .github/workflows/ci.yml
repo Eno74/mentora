@@ -59,18 +59,87 @@ jobs:
       - run: npm --prefix web run build
 
   container:
-    # The study image and its Quadlet unit (deploy/podman, docs/containers.md).
-    # ubuntu-24.04 has podman 4.9, the version on ser8.
+    # The images and Quadlet units under deploy/podman (docs/containers.md,
+    # docs/contest-harness.md). ubuntu-24.04 has podman 4.9, the version on ser8.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: bash -n deploy/podman/deploy.sh
-      - name: Quadlet accepts the unit
+      # First, before anything runs podman: it must find the same runtime
+      # directory in every step.
+      - name: Start a user service manager for the container's cgroup limits
         run: |
-          d=$(mktemp -d)
-          cp deploy/podman/study/study.container "$d"/
-          QUADLET_UNIT_DIRS=$d /usr/libexec/podman/quadlet -dryrun -user > "$d/out" 2>&1 || { cat "$d/out"; exit 1; }
-          grep -q '^ExecStart=.*podman run' "$d/out" || { cat "$d/out"; exit 1; }
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 20); do
+            if [ -S "/run/user/$(id -u)/bus" ]; then break; fi
+            sleep 0.5
+          done
+      - name: Shell syntax
+        run: |
+          bash -n deploy/podman/deploy.sh
+          bash -n deploy/podman/contest-harness/setup.sh
+          bash -n deploy/podman/contest-harness/test-isolation.sh
+          sh -n deploy/podman/contest-harness/entrypoint.sh
+      - name: Quadlet accepts the units
+        run: |
+          for unit in study/study contest-harness/contest-harness; do
+            d=$(mktemp -d)
+            cp "deploy/podman/$unit.container" "$d"/
+            QUADLET_UNIT_DIRS=$d /usr/libexec/podman/quadlet -dryrun -user > "$d/out" 2>&1 || { cat "$d/out"; exit 1; }
+            grep -q '^ExecStart=.*podman run' "$d/out" || { cat "$d/out"; exit 1; }
+          done
       - name: Build the study image
         run: podman build -f deploy/podman/study/Containerfile -t localhost/harness-study:ci .
+
+      # contest-harness (docs/contest-harness.md). The runner is a machine to
+      # throw away, so here the parts that need root on ser8 run for real.
+      - name: nftables and pasta
+        run: |
+          for tool in nft pasta; do
+            command -v "$tool" > /dev/null && continue
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends nftables passt
+            break
+          done
+      - name: nft accepts the egress rules
+        # Loaded, not only parsed, each into a network namespace of its own.
+        run: |
+          for f in deploy/podman/apps-egress.nft deploy/podman/contest-egress.nft deploy/podman/contest-harness/contest-harness-egress.nft; do
+            sudo unshare -n nft -f "$f"
+          done
+      - name: The owner's setup script, on a scratch contest account
+        # The real output hook of this machine: after the script, uid 1006
+        # cannot open the host's loopback and still reaches the internet.
+        run: |
+          set -o pipefail
+          sudo useradd --uid 1006 --create-home contest
+          sudo sed -i '/^contest:/d' /etc/subuid /etc/subgid
+          # The script's own check connects to 127.0.0.1:22.
+          if ! ss -ltn | grep -q ':22 '; then
+            sudo python3 -m http.server 22 --bind 127.0.0.1 > /dev/null 2>&1 &
+            sleep 1
+          fi
+          ssh-keygen -q -t ed25519 -N '' -f "$RUNNER_TEMP/deploy-key"
+          out=$RUNNER_TEMP/setup.out
+          bash deploy/podman/contest-harness/setup.sh --dry-run
+          if sudo nft list table inet contest_egress > /dev/null 2>&1; then echo "the dry run loaded the table"; exit 1; fi
+          sudo bash deploy/podman/contest-harness/setup.sh --deploy-key "$RUNNER_TEMP/deploy-key.pub" | tee "$out"
+          grep -q '^root     127.0.0.1:22    open' "$out"
+          grep -q '^contest  127.0.0.1:22    blocked' "$out"
+          grep -q '^contest  example.com:443 open' "$out"
+          grep -q '^contest:' /etc/subuid
+          grep -q '^contest:' /etc/subgid
+          test "$(sudo stat -c '%U %a' /home/contest/contest-harness/data)" = "contest 700"
+          sudo grep -qxF "$(cat "$RUNNER_TEMP/deploy-key.pub")" /home/contest/.ssh/authorized_keys
+          test -e /var/lib/systemd/linger/contest
+          # A second run finds nothing to change.
+          sudo bash deploy/podman/contest-harness/setup.sh --deploy-key "$RUNNER_TEMP/deploy-key.pub" | tee "$out"
+          grep -q '^done: 0 change(s)' "$out"
+          sudo bash deploy/podman/contest-harness/setup.sh --undo
+          if sudo nft list table inet contest_egress > /dev/null 2>&1; then echo "the table is still there after --undo"; exit 1; fi
+          test ! -e /var/lib/systemd/linger/contest
+      - name: Build the contest-harness image
+        run: podman build -f deploy/podman/contest-harness/Containerfile -t localhost/harness-contest-harness:ci .
+      - name: The container is isolated as documented
+        run: deploy/podman/contest-harness/test-isolation.sh localhost/harness-contest-harness:ci
