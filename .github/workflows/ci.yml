@@ -57,3 +57,20 @@ jobs:
       - run: npm --prefix web test
       - run: npm --prefix web run lint
       - run: npm --prefix web run build
+
+  container:
+    # The study image and its Quadlet unit (deploy/podman, docs/containers.md).
+    # ubuntu-24.04 has podman 4.9, the version on ser8.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n deploy/podman/deploy.sh
+      - name: Quadlet accepts the unit
+        run: |
+          d=$(mktemp -d)
+          cp deploy/podman/study/study.container "$d"/
+          QUADLET_UNIT_DIRS=$d /usr/libexec/podman/quadlet -dryrun -user > "$d/out" 2>&1 || { cat "$d/out"; exit 1; }
+          grep -q '^ExecStart=.*podman run' "$d/out" || { cat "$d/out"; exit 1; }
+      - name: Build the study image
+        run: podman build -f deploy/podman/study/Containerfile -t localhost/harness-study:ci .

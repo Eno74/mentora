@@ -1,0 +1,43 @@
+# Image of the study server: the binary and the built page, nothing else.
+# Built from the repository root (the build context; see /.containerignore):
+#
+#   podman build -f deploy/podman/study/Containerfile -t localhost/harness-study .
+#
+# deploy/podman/deploy.sh builds it, moves it to the apps account and restarts
+# the Quadlet unit deploy/podman/study/study.container. docs/containers.md.
+
+ARG NODE_IMAGE=docker.io/library/node:24-bookworm-slim
+ARG GO_IMAGE=docker.io/library/golang:1.27.3-bookworm
+# Static base: CA certificates, tzdata, /etc/passwd with nonroot (65532), no shell.
+ARG RUN_IMAGE=gcr.io/distroless/static-debian12:nonroot
+
+FROM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+FROM ${GO_IMAGE} AS server
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+# Without the "dev" tag, like scripts/deploy.ps1; a binary that still holds the
+# dev login route fails the build.
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/study ./cmd/study \
+ && if grep -a -q "api/dev/login" /out/study; then echo "dev build: refusing to package it" >&2; exit 1; fi
+
+FROM ${RUN_IMAGE}
+WORKDIR /app
+COPY --from=server /out/study /app/study
+COPY --from=web /src/web/dist /app/web/dist
+# Paths inside the container. The Quadlet unit sets the same values after
+# server.env, so a host path left in that file cannot point the server elsewhere.
+ENV STUDY_ADDR=0.0.0.0:8091 \
+    STUDY_DATA_DIR=/data \
+    STUDY_WEB_DIR=/app/web/dist
+USER 65532:65532
+EXPOSE 8091
+ENTRYPOINT ["/app/study"]

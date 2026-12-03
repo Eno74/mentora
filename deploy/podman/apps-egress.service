@@ -1,0 +1,17 @@
+# /etc/systemd/system/apps-egress.service
+#
+# Loads deploy/podman/apps-egress.nft before the apps account's user manager
+# (and with it its containers) starts. docs/containers.md, "egress".
+
+[Unit]
+Description=apps: no new connections to private ranges (nftables)
+Before=user@1008.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/harness/apps-egress.nft
+ExecStop=/usr/sbin/nft delete table inet apps_egress
+
+[Install]
+WantedBy=multi-user.target

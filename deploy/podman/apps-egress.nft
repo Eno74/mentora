@@ -1,0 +1,21 @@
+# /etc/harness/apps-egress.nft, loaded by apps-egress.service (root).
+#
+# The containers of the apps account must not open connections to the LAN or
+# the tailnet (the dashboard is 100.88.225.5), as IPAddressDeny= forbade the
+# system units. A rootless user unit cannot set IPAddressDeny=, and pasta
+# reaches both. Outgoing container traffic leaves the host from pasta's sockets,
+# which belong to apps (uid 1008), so this drops every new connection from that
+# uid to a private range. Replies on connections that came in (ssh from the
+# tailnet) are not new and still go out. Loopback is not in the list: the
+# tunnel connects to the published ports there.
+#
+# Loading the file twice is safe: the first two lines replace the table.
+table inet apps_egress
+delete table inet apps_egress
+table inet apps_egress {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid 1008 ct state new ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } counter drop
+		meta skuid 1008 ct state new ip6 daddr { fc00::/7, fe80::/10 } counter drop
+	}
+}
