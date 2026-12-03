@@ -48,7 +48,7 @@ deploy/podman/deploy.sh study --rollback       # 직전 이미지로 되돌리�
 
 1. 검사: `REPLACES`의 system 유닛이 아직 돌면 멈춘다(`--install-only`는 된다). `REQUIRED`가 apps 홈에 없으면 멈춘다. 커밋하지 않은 변경이 있으면 멈춘다(`--allow-dirty`로 넘기면 태그에 `-dirty`가 붙는다).
 2. `podman build`(guard 아래: 30분, 6GB, 300 프로세스)로 `<IMAGE>:<커밋>`을 만든다.
-3. `podman save | ssh apps@localhost podman load`. apps 쪽에서 `:current`를 `:previous`로, 새 이미지를 `:current`로 하고 그 밖의 태그와 매달린 이미지는 지운다. 빌드한 쪽의 복사본도 지운다.
+3. `podman save | ssh apps@localhost podman load`. apps 쪽에서 `:current`를 `:previous`로, 새 이미지를 `:current`로 하고 `<IMAGE>`의 그 밖의 태그와, 그래서 이름이 없어진 `<IMAGE>` 버전만 지운다(`podman image prune`은 쓰지 않는다: 다른 이름 없는 이미지, `DEPLOY_TARGET=local`이면 빌드 캐시까지 지운다). 빌드한 쪽의 복사본도 지운다.
 4. Quadlet 파일을 `~apps/.config/containers/systemd/`에 넣고 `systemctl --user daemon-reload`, 유닛이 생겼는지 확인.
 5. `systemctl --user restart`, `HEALTH_URL`이 200을 줄 때까지 60초 기다린다. 안 되면 유닛의 마지막 로그를 보여 주고 실패로 끝난다. 되돌리기는 `--rollback`.
 
