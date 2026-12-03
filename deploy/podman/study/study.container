@@ -1,0 +1,58 @@
+# ~apps/.config/containers/systemd/study.container (Quadlet; podman 4.9+)
+#
+# The study web service as a rootless container of the apps account. Quadlet
+# turns this file into the user unit study.service (`systemctl --user` as apps);
+# deploy/podman/deploy.sh installs it. It replaces the system unit
+# deploy/study.service. docs/containers.md, docs/deploy.md.
+#
+# Host files, all owned by apps and not readable by anyone else:
+#   %h/study/server.env    secrets (podman --env-file: KEY=VALUE, no quotes)
+#   %h/study/master.key    master key, mounted read-only
+#   %h/study/data/         study.db and materials/, the only writable path
+
+[Unit]
+Description=study: lecture notes service (harness, rootless container)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=study
+# Moved to the apps account by deploy.sh; never pulled from a registry.
+Image=localhost/harness-study:current
+Pull=never
+
+# Loopback only, the same port as the system unit, so the tunnel stays as it is.
+# pasta, not podman 4.9's default slirp4netns: through slirp4netns a connection
+# from the tunnel arrives from 10.0.2.100, through pasta from 127.0.0.1, and the
+# server trusts CF-Connecting-IP (its rate-limit key) only from loopback.
+# pasta also leaves the host's loopback out of reach (vaultwarden, ...). The LAN
+# and the tailnet are not: docs/containers.md, "egress".
+Network=pasta
+PublishPort=127.0.0.1:8091:8091
+
+# apps (uid 1008 on the host) is the image's nonroot user 65532 inside, so the
+# files under %h/study belong to apps on the host and to the server inside.
+UserNS=keep-id:uid=65532,gid=65532
+Volume=%h/study/data:/data
+Volume=%h/study/master.key:/run/study/master.key:ro
+
+EnvironmentFile=%h/study/server.env
+# Set after server.env and taking precedence over it: the container's own paths.
+Environment=STUDY_ADDR=0.0.0.0:8091 STUDY_DATA_DIR=/data STUDY_WEB_DIR=/app/web/dist STUDY_MASTER_KEY_FILE=/run/study/master.key
+
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# Uploaded PDFs are parsed in a child process with its own memory ceiling; these
+# bound the container as a whole, as MemoryMax and TasksMax did in the system unit.
+PidsLimit=256
+# On stop the server finishes open requests (up to 10 s) and puts running jobs
+# back in the queue; podman's default of 10 s before SIGKILL is too short.
+# --umask: new files private to the server, as UMask=0077 in the system unit.
+PodmanArgs=--memory=2g --memory-swap=2g --stop-timeout=30 --umask=0077
+
+[Service]
+# Running jobs are put back in the queue on SIGTERM and continue after the restart.
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=60

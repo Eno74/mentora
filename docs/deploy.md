@@ -18,6 +18,8 @@
 
 # study
 
+> study는 apps 계정의 rootless 컨테이너로 옮긴다(`docs/containers.md`, 옮기는 절차 `docs/study-container-cutover.md`). 옮긴 뒤에는 아래의 study 4·5단계(system 유닛, `scripts/deploy.ps1`) 대신 `deploy/podman/deploy.sh study`로 배포한다. 1~3단계(Google 클라이언트, 환경 파일의 값, 터널)와 6단계의 확인은 그대로다.
+
 ## study 1. 전용 OS 사용자와 디렉터리 (ser8, root)
 
 study는 `study` 사용자로만 돈다. `dashboard` 사용자와 홈·파일·그룹을 같이 쓰지 않는다.

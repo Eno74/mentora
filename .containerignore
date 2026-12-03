@@ -1,0 +1,18 @@
+# Build context of the images under deploy/podman/. Secrets, data and local
+# build output never enter an image.
+.git/
+.github/
+.idea/
+**/*.env
+**/server.env
+**/master.key
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+data/
+bin/
+web/node_modules/
+web/dist/
+web/.env
+web/.env.*
