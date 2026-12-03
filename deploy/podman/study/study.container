@@ -56,3 +56,7 @@ PodmanArgs=--memory=2g --memory-swap=2g --stop-timeout=30 --umask=0077
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=60
+
+[Install]
+# Started when the apps user manager starts, at boot (apps has linger).
+WantedBy=default.target

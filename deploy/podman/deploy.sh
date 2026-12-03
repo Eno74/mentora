@@ -140,6 +140,8 @@ step "${build[*]}" || "${build[@]}"
 step "podman save $tag | (in $target) podman load" || podman save "$tag" | remote "podman load -q"
 step "in $target: $IMAGE:current becomes :previous, $tag becomes :current; other tags of $IMAGE removed" || remote "
 	set -e
+	# Every version of $IMAGE, read before the old :previous loses its name to the retag.
+	ids=\$(podman images -q --filter reference=$IMAGE | sort -u)
 	if podman image exists $IMAGE:current; then podman tag $IMAGE:current $IMAGE:previous; fi
 	podman tag $tag $IMAGE:current
 	# The list holds every name of each matching image; untag IMAGE NAME removes
@@ -147,7 +149,11 @@ step "in $target: $IMAGE:current becomes :previous, $tag becomes :current; other
 	for t in \$(podman images --format '{{.Repository}}:{{.Tag}}' --filter reference=$IMAGE); do
 		case \$t in $IMAGE:current | $IMAGE:previous) ;; $IMAGE:*) podman untag \$t \$t ;; esac
 	done
-	podman image prune -f > /dev/null"
+	# Only the versions of $IMAGE left without a name; not 'podman image prune', which would also
+	# remove every other unnamed image (with DEPLOY_TARGET=local, the build cache).
+	for id in \$ids; do
+		if [ \"\$(podman image inspect --format '{{len .RepoTags}}' \$id)\" = 0 ]; then podman rmi \$id > /dev/null; fi
+	done"
 # With DEPLOY_TARGET=local the image store is the same one and the tag is gone already.
 [ "$target" = local ] || step "podman rmi $tag (local copy)" || podman rmi "$tag" > /dev/null
 
