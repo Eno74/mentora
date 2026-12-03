@@ -1,0 +1,17 @@
+{
+  "github_org": "REPLACE-WITH-CONTEST-ORG",
+  "runner": "omp",
+  "workspace": "headless",
+  "auto_launch": false,
+  "max_running": 1,
+  "max_workers": 1,
+  "gate_batch": 4,
+  "schedule": {
+    "cron": "0 */6 * * *",
+    "scheduler": "cron",
+    "scout_hours": "0-5"
+  },
+  "delegation": {
+    "enabled": false
+  }
+}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds a service's image, moves it to the apps account and restarts its
-# Quadlet unit there. Runs as eno74 on ser8, from anywhere in the repository.
+# Builds a service's image, moves it to the account that runs it (apps, or the
+# TARGET of the service's deploy.conf) and restarts its Quadlet unit there.
+# Runs as eno74 on ser8, from anywhere in the repository.
 #
 #   deploy/podman/deploy.sh study                 build, install, restart, health check
 #   deploy/podman/deploy.sh study --dry-run       print what would run; changes nothing
@@ -10,17 +11,22 @@
 # Layout per service (docs/containers.md):
 #   deploy/podman/<service>/Containerfile      the image; build context is the repository root
 #   deploy/podman/<service>/<unit>.container   the Quadlet unit, run as <unit>.service
-#   deploy/podman/<service>/deploy.conf        IMAGE, HEALTH_URL, REQUIRED, REPLACES
+#   deploy/podman/<service>/deploy.conf        IMAGE, HEALTH_URL or HEALTH_CMD, and optionally
+#                                              TARGET, REQUIRED, REQUIRED_SECRETS, FILES,
+#                                              USER_UNITS, REPLACES (study/deploy.conf and
+#                                              contest-harness/deploy.conf say what each is)
 #
-# Image tags in the apps account: <IMAGE>:current (what the unit runs) and
+# Image tags in the target account: <IMAGE>:current (what the unit runs) and
 # <IMAGE>:previous (what --rollback goes back to). Older images are removed.
 #
-# This script never reads, copies or prints an environment file, a key or a
-# data directory; it only checks that the paths in REQUIRED exist.
+# This script never reads, copies or prints an environment file, a key, a
+# secret or a data directory; it only checks that the paths in REQUIRED and the
+# podman secrets in REQUIRED_SECRETS exist.
 #
 # Environment:
-#   DEPLOY_TARGET  ssh destination of the apps account (default apps@localhost);
-#                  "local" runs the remote part as the current user, for tests
+#   DEPLOY_TARGET  ssh destination of the account, instead of deploy.conf's
+#                  TARGET (default apps@localhost); "local" runs the remote
+#                  part as the current user, for tests
 set -euo pipefail
 
 usage() {
@@ -45,18 +51,26 @@ case $service in *[!a-z0-9-]* | -*) echo "deploy: bad service name: $service" >&
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 dir=$root/deploy/podman/$service
 [ -f "$dir/deploy.conf" ] || { echo "deploy: no $dir/deploy.conf" >&2; exit 2; }
-IMAGE= HEALTH_URL= REQUIRED= REPLACES=
+IMAGE= HEALTH_URL= HEALTH_CMD= REQUIRED= REQUIRED_SECRETS= REPLACES= TARGET= FILES= USER_UNITS=
 # shellcheck source=/dev/null
 . "$dir/deploy.conf"
-[ -n "$IMAGE" ] && [ -n "$HEALTH_URL" ] || { echo "deploy: deploy.conf needs IMAGE and HEALTH_URL" >&2; exit 2; }
+[ -n "$IMAGE" ] && [ -n "$HEALTH_URL$HEALTH_CMD" ] || { echo "deploy: deploy.conf needs IMAGE and HEALTH_URL or HEALTH_CMD" >&2; exit 2; }
 shopt -s nullglob
 quadlets=("$dir"/*.container)
 [ "${#quadlets[@]}" -eq 1 ] || { echo "deploy: need exactly one .container file in $dir" >&2; exit 2; }
 quadlet=${quadlets[0]}
 unit=$(basename "$quadlet" .container).service
-target=${DEPLOY_TARGET:-apps@localhost}
+target=${DEPLOY_TARGET:-${TARGET:-apps@localhost}}
+# What goes where under the target's home: the Quadlet unit and the files it
+# names (FILES) next to each other, plain systemd user units (USER_UNITS) apart.
+installs=("$quadlet:.config/containers/systemd")
+for f in $FILES; do installs+=("$dir/$f:.config/containers/systemd"); done
+for f in $USER_UNITS; do installs+=("$dir/$f:.config/systemd/user"); done
+for i in "${installs[@]}"; do
+	[ -f "${i%%:*}" ] || { echo "deploy: no ${i%%:*} (named in deploy.conf)" >&2; exit 2; }
+done
 
-# remote SCRIPT: runs SCRIPT in the apps account (stdin is passed on).
+# remote SCRIPT: runs SCRIPT in the target account (stdin is passed on).
 remote() {
 	if [ "$target" = local ]; then
 		bash -c "$1"
@@ -87,18 +101,33 @@ if [ -n "$REQUIRED" ]; then
 		for p in $REQUIRED; do [ -e \"\$HOME/\$p\" ] || { echo \"deploy: missing \$HOME/\$p (in $target)\" >&2; missing=1; }; done
 		exit \$missing" || [ "$dry" = 1 ] || exit 1
 fi
+if [ -n "$REQUIRED_SECRETS" ]; then
+	remote "
+		missing=0
+		for s in $REQUIRED_SECRETS; do podman secret exists \"\$s\" || { echo \"deploy: missing podman secret \$s (in $target)\" >&2; missing=1; }; done
+		exit \$missing" || [ "$dry" = 1 ] || exit 1
+fi
+
+# One try: the URL answers 200, or the command succeeds in the target account.
+healthy() {
+	if [ -n "$HEALTH_URL" ]; then
+		curl -fs -o /dev/null --max-time 2 "$HEALTH_URL"
+	else
+		remote "$HEALTH_CMD" > /dev/null 2>&1 < /dev/null
+	fi
+}
 
 health() {
-	step "health check $HEALTH_URL (up to 60 s)" && return 0
-	local i
+	local i what=${HEALTH_URL:-$HEALTH_CMD}
+	step "health check $what (up to 60 s)" && return 0
 	for i in $(seq 60); do
-		if curl -fs -o /dev/null --max-time 2 "$HEALTH_URL"; then
+		if healthy; then
 			say "healthy after ${i} s"
 			return 0
 		fi
 		sleep 1
 	done
-	say "no answer from $HEALTH_URL; last log lines:"
+	say "health check failed: $what; last log lines:"
 	remote "systemctl --user --no-pager status $unit | head -5; journalctl --user -u $unit -n 30 --no-pager" >&2 || true
 	say "to go back: deploy/podman/deploy.sh $service --rollback"
 	return 1
@@ -136,7 +165,7 @@ build=(podman build --pull=newer -f "$dir/Containerfile" -t "$tag" "$root")
 if command -v guard > /dev/null; then build=(guard -t 1800 -m 6000 -p 300 -- "${build[@]}"); fi
 step "${build[*]}" || "${build[@]}"
 
-# 2. Move the image to the apps account and tag it current.
+# 2. Move the image to the target account and tag it current.
 step "podman save $tag | (in $target) podman load" || podman save "$tag" | remote "podman load -q"
 step "in $target: $IMAGE:current becomes :previous, $tag becomes :current; other tags of $IMAGE removed" || remote "
 	set -e
@@ -157,14 +186,19 @@ step "in $target: $IMAGE:current becomes :previous, $tag becomes :current; other
 # With DEPLOY_TARGET=local the image store is the same one and the tag is gone already.
 [ "$target" = local ] || step "podman rmi $tag (local copy)" || podman rmi "$tag" > /dev/null
 
-# 3. Install the unit. Quadlet generates $unit from it on daemon-reload.
-step "install $(basename "$quadlet") into $target:~/.config/containers/systemd/ and daemon-reload" || remote "
+# 3. Install the unit and what belongs to it. Quadlet generates $unit from the
+# .container file on daemon-reload. USER_UNITS are installed, never enabled.
+for i in "${installs[@]}"; do
+	step "install $(basename "${i%%:*}") into $target:~/${i##*:}/" || remote "
+		set -e
+		mkdir -p ~/${i##*:}
+		cat > ~/${i##*:}/$(basename "${i%%:*}").new
+		mv -f ~/${i##*:}/$(basename "${i%%:*}").new ~/${i##*:}/$(basename "${i%%:*}")" < "${i%%:*}"
+done
+step "systemctl --user daemon-reload (in $target)" || remote "
 	set -e
-	mkdir -p ~/.config/containers/systemd
-	cat > ~/.config/containers/systemd/$(basename "$quadlet").new
-	mv -f ~/.config/containers/systemd/$(basename "$quadlet").new ~/.config/containers/systemd/$(basename "$quadlet")
 	systemctl --user daemon-reload
-	systemctl --user cat $unit > /dev/null" < "$quadlet"
+	systemctl --user cat $unit > /dev/null"
 
 if [ "$mode" = install ]; then
 	say "installed $tag as $IMAGE:current; $unit not started"

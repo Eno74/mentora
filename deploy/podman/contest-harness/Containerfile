@@ -1,0 +1,85 @@
+# Image of the contest harness: Autocontest-Harness (`ach`) built from a pinned
+# commit of the fork, the omp agent harness it drives, and the tools both call
+# (git, gh, tmux). Nothing of this repository's Go code is in it.
+# Built from the repository root (the build context; see /.containerignore):
+#
+#   podman build -f deploy/podman/contest-harness/Containerfile -t localhost/harness-contest-harness .
+#
+# deploy/podman/deploy.sh builds it, moves it to the contest account and
+# restarts the Quadlet unit contest-harness.container. docs/contest-harness.md.
+#
+# Everything that comes from outside is pinned: the base images by digest, the
+# fork by commit (the build fails when the fetched commit is another one), omp
+# by version and SHA-256. To move a pin, change it here and rebuild.
+
+# rust 1.89.0 is the fork's rust-version; bookworm's glibc is older than the
+# runtime's, so the binary built here runs there.
+ARG RUST_IMAGE=docker.io/library/rust:1.89.0-bookworm@sha256:948f9b08a66e7fe01b03a98ef1c7568292e07ec2e4fe90d88c07bb14563c84ff
+ARG RUN_IMAGE=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+FROM ${RUN_IMAGE} AS omp
+# https://github.com/can1357/oh-my-pi/releases: omp-linux-x64 and its digest.
+ARG OMP_VERSION=19.4.1
+ARG OMP_SHA256=475506912c5973958ceafb8ccfb1a52ef0208a46eb37daf74b726d7faad0a9cc
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL --retry 3 -o /omp "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-x64" \
+ && echo "${OMP_SHA256}  /omp" | sha256sum -c - \
+ && chmod 755 /omp
+
+FROM ${RUST_IMAGE} AS ach
+# The fork, unmodified. v0.9.0 is e5dc79d.
+ARG ACH_REPO=https://github.com/Eno74/Autocontest-Harness.git
+ARG ACH_COMMIT=e5dc79d6c8fa3b5599a92407ece4ec62b4410439
+WORKDIR /src
+# .git stays (one commit deep): build.rs reads the commit from it, and
+# `ach doctor` compares the binary's commit with the checkout's.
+RUN git init -q . \
+ && git remote add origin "${ACH_REPO}" \
+ && git fetch -q --depth 1 origin "${ACH_COMMIT}" \
+ && git checkout -q --detach FETCH_HEAD \
+ && test "$(git rev-parse HEAD)" = "${ACH_COMMIT}"
+RUN cargo build --release --locked \
+ && install -D -m 755 target/release/ach /out/ach \
+ && rm -rf target
+
+FROM ${RUN_IMAGE}
+# What ach calls (git, gh, tmux, ps, python3 for `ach controller`), what the
+# entry script calls (rsync, tini), and what a session needs to read a notice
+# (curl, jq, ripgrep, pdftotext, unzip). No compiler, no sudo, no ssh.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git gh tmux tini rsync procps util-linux \
+      python3 jq ripgrep poppler-utils unzip xz-utils less tzdata \
+ && rm -rf /var/lib/apt/lists/* \
+ # git pushes to https://github.com/... with the token gh reads from GH_TOKEN.
+ && git config --system credential.https://github.com.helper '!gh auth git-credential' \
+ && git config --system init.defaultBranch main \
+ # uid 65532 like the other images here; the unit maps the contest account to it.
+ && groupadd -g 65532 contest \
+ && useradd -u 65532 -g 65532 -d /data -M -s /bin/bash contest \
+ && install -d -o contest -g contest -m 700 /data
+COPY --from=omp /omp /usr/local/bin/omp
+COPY --from=ach /out/ach /usr/local/bin/ach
+# The pristine checkout. The entry script copies it into the data volume,
+# where ach needs it writable (data/, BOARD.md).
+COPY --from=ach /src /opt/autocontest-harness
+COPY deploy/podman/contest-harness/config.json /opt/contest-harness/config.json
+# The unit runs with --no-hosts (podman would copy the host's name and address
+# into /etc/hosts), so the image brings the file: localhost and its own name.
+COPY --chmod=644 deploy/podman/contest-harness/hosts /etc/hosts
+COPY --chmod=755 deploy/podman/contest-harness/entrypoint.sh /usr/local/bin/contest-harness-entrypoint
+# /data is the one volume and the home directory: the omp login, the gh and git
+# settings, the harness checkout with its registry, and the contest folders all
+# live there and nowhere else. ACH_HOME tells ach which checkout is its own.
+ENV HOME=/data \
+    ACH_HOME=/data/contests/Contest-Harness \
+    LANG=C.UTF-8 \
+    GIT_TERMINAL_PROMPT=0 \
+    GH_PROMPT_DISABLED=1 \
+    GH_NO_UPDATE_NOTIFIER=1
+USER 65532:65532
+WORKDIR /data
+# tini reaps what sessions leave behind; the entry script prepares the volume
+# and then only sleeps. Work is started with `podman exec` (docs/contest-harness.md).
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/contest-harness-entrypoint"]
