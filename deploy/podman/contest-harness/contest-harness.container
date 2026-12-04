@@ -1,8 +1,9 @@
 # ~contest/.config/containers/systemd/contest-harness.container (Quadlet; podman 4.9+)
 #
 # The contest harness (Autocontest-Harness `ach` + omp agent sessions) as a
-# rootless container of the contest account. Quadlet turns this file into the
-# user unit contest-harness.service (`systemctl --user` as contest);
+# rootless container of the contest account on the contest VM, a machine that
+# runs nothing else. Quadlet turns this file into the user unit
+# contest-harness.service (`systemctl --user` as contest);
 # deploy/podman/deploy.sh installs it. docs/contest-harness.md.
 #
 # The agent in here has a shell and reads pages and attachments written by
@@ -27,15 +28,17 @@ Image=localhost/harness-contest-harness:current
 Pull=never
 
 # No published port. pasta leaves the host's loopback out of reach, but not the
-# LAN, the tailnet or the router: the rules in ExecStartPost close those.
+# instance metadata service, the VCN or its gateway: the rules in ExecStartPost
+# close those.
 Network=pasta
-# Public resolvers, named here: the host's own may be on the LAN (unreachable
-# from here) and its search domain names the tailnet.
+# Public resolvers, named here: the host's own is the cloud's, on a link-local
+# address (dropped), and its search domain names the VCN.
 DNS=1.1.1.1
 DNS=9.9.9.9
 DNSSearch=.
 HostName=contest-harness
-# The host's clock zone, so that schedule.scout_hours means local hours.
+# The host's clock zone (setup.sh sets it), so that schedule.scout_hours and
+# the dates the agent reads off the clock are local ones.
 Timezone=local
 
 # contest (uid 1006 on the host) is the image's user 65532 inside, so the files
@@ -53,11 +56,12 @@ Secret=contest-harness-gh-token,type=env,target=GH_TOKEN
 DropCapability=ALL
 NoNewPrivileges=true
 # The container as a whole, every session and everything a session starts:
-# 6 GB and no swap, 1024 tasks, 4 CPUs. Under memory pressure on the host the
-# kernel kills in here before it touches a service (--oom-score-adj).
+# 4500 MB of the VM's 6 GB and no swap (the rest is the host's: sshd, updates,
+# the next image build), 1024 tasks, the VM's one CPU. When the host runs
+# short of memory the kernel kills in here first (--oom-score-adj).
 PidsLimit=1024
-# --no-hosts: podman would copy the host's name and LAN address into /etc/hosts.
-PodmanArgs=--memory=6g --memory-swap=6g --cpus=4 --oom-score-adj=500 --no-hosts --stop-timeout=30 --umask=0077
+# --no-hosts: podman would copy the host's name and VCN address into /etc/hosts.
+PodmanArgs=--memory=4500m --memory-swap=4500m --cpus=1 --oom-score-adj=500 --no-hosts --stop-timeout=30 --umask=0077
 
 [Service]
 # Egress: the public internet only. The rules go into the container's own
@@ -65,7 +69,7 @@ PodmanArgs=--memory=6g --memory-swap=6g --cpus=4 --oom-score-adj=500 --no-hosts 
 # nothing inside has CAP_NET_ADMIN, so nothing inside can change them). When
 # they cannot be loaded the unit fails and the container is stopped.
 # contest-harness-autorun.service loads them again before every run, and
-# deploy/podman/contest-egress.nft (root, by uid) stands behind both.
+# contest-egress.nft (root, by uid) stands behind both.
 ExecStartPost=/bin/sh -c 'exec /usr/bin/podman unshare /usr/bin/nsenter -t "$$(/usr/bin/podman inspect -f {{.State.Pid}} contest-harness)" -n /usr/sbin/nft -f %E/containers/systemd/contest-harness-egress.nft'
 Restart=on-failure
 RestartSec=10

@@ -5,12 +5,17 @@
 #
 #   podman build -f deploy/podman/contest-harness/Containerfile -t localhost/harness-contest-harness .
 #
-# deploy/podman/deploy.sh builds it, moves it to the contest account and
-# restarts the Quadlet unit contest-harness.container. docs/contest-harness.md.
+# deploy/podman/deploy.sh builds it on the contest VM (arm64), moves it to the
+# contest account there and restarts the Quadlet unit contest-harness.container.
+# docs/contest-harness.md.
 #
 # Everything that comes from outside is pinned: the base images by digest, the
 # fork by commit (the build fails when the fetched commit is another one), omp
 # by version and SHA-256. To move a pin, change it here and rebuild.
+#
+# It builds for arm64 (the VM) and for amd64 (CI, ser8), natively on each: the
+# base image digests name every architecture, cargo builds for the machine it
+# runs on, and omp is the release binary of the architecture built for.
 
 # rust 1.89.0 is the fork's rust-version; bookworm's glibc is older than the
 # runtime's, so the binary built here runs there.
@@ -18,13 +23,22 @@ ARG RUST_IMAGE=docker.io/library/rust:1.89.0-bookworm@sha256:948f9b08a66e7fe01b0
 ARG RUN_IMAGE=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 FROM ${RUN_IMAGE} AS omp
-# https://github.com/can1357/oh-my-pi/releases: omp-linux-x64 and its digest.
+# https://github.com/can1357/oh-my-pi/releases: omp-linux-x64 and
+# omp-linux-arm64 of one version, each with its digest. TARGETARCH is set by
+# podman build.
+ARG TARGETARCH
 ARG OMP_VERSION=19.4.1
-ARG OMP_SHA256=475506912c5973958ceafb8ccfb1a52ef0208a46eb37daf74b726d7faad0a9cc
-RUN apt-get update \
+ARG OMP_SHA256_AMD64=475506912c5973958ceafb8ccfb1a52ef0208a46eb37daf74b726d7faad0a9cc
+ARG OMP_SHA256_ARM64=6bedfa2586156e7afdea5885c994b4f46e9b60369cb044c67d7bdca8e36af320
+RUN case "${TARGETARCH}" in \
+      amd64) asset=omp-linux-x64 sha256=${OMP_SHA256_AMD64} ;; \
+      arm64) asset=omp-linux-arm64 sha256=${OMP_SHA256_ARM64} ;; \
+      *) echo "no omp binary is pinned for the architecture '${TARGETARCH}'" >&2; exit 1 ;; \
+    esac \
+ && apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \
- && curl -fsSL --retry 3 -o /omp "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-x64" \
- && echo "${OMP_SHA256}  /omp" | sha256sum -c - \
+ && curl -fsSL --retry 3 -o /omp "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/${asset}" \
+ && echo "${sha256}  /omp" | sha256sum -c - \
  && chmod 755 /omp
 
 FROM ${RUST_IMAGE} AS ach

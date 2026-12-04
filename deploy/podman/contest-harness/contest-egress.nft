@@ -1,0 +1,35 @@
+# /etc/harness/contest-egress.nft on the contest VM, loaded by
+# contest-egress.service (root). deploy/podman/contest-harness/setup.sh
+# installs both. Not for ser8: nothing of the contest harness runs there.
+#
+# The contest account runs an agent that is treated as hostile
+# (docs/contest-harness.md). Its container has its own rules inside its network
+# namespace (contest-harness-egress.nft); this table stands behind them and
+# holds for the account as a whole, whatever happens to the container: what
+# the container sends leaves the host from pasta's sockets, and pasta runs as
+# this account. Everything uid 1006 sends to these ranges is dropped:
+#   169.254.0.0/16   link-local: the instance metadata service (169.254.169.254
+#                    hands out the instance's credentials to whoever asks) and
+#                    the cloud's resolver
+#   10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+#                    private: the VCN (10.0.0.0/16), the host's own address in
+#                    it, the subnet's gateway
+#   100.64.0.0/10    shared address space: the range of the owner's tailnet
+#   127.0.0.0/8, ::1 the host's loopback: sshd, the resolver stub
+#   multicast, broadcast, IPv6 unique-local and link-local
+# What is left is the public internet.
+#
+# No exception. Nothing under this account asks the host for a name (the
+# container asks public resolvers, and its image is never pulled), and nothing
+# connects in to it (the account has no login), so no reply has to pass.
+#
+# Loading the file twice is safe: the first two lines replace the table.
+table inet contest_egress
+delete table inet contest_egress
+table inet contest_egress {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		meta skuid 1006 ip daddr { 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 224.0.0.0/4, 240.0.0.0/4 } counter drop
+		meta skuid 1006 ip6 daddr { ::1, fc00::/7, fe80::/10, ff00::/8 } counter drop
+	}
+}
