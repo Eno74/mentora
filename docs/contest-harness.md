@@ -22,7 +22,8 @@
 | 데이터 | VM의 `/home/contest/contest-harness/data` → 컨테이너의 `/data`(= `$HOME`) | 유일한 마운트. omp 로그인, git·gh 설정, 하네스 체크아웃(`/data/contests/Contest-Harness`, 그 안의 `data/`에 설정·레지스트리·프로필), 공모전 폴더(`/data/contests/<이름>`) |
 | GitHub 토큰 | podman secret `contest-harness-gh-token` → 환경변수 `GH_TOKEN` | 전용 조직에만 쓸 수 있는 fine-grained 토큰. 지금은 토큰이 아닌 자리 표시 값이 들어 있다(3단계에서 바꾼다) |
 | egress 규칙 | `contest-harness-egress.nft`(컨테이너의 네트워크 네임스페이스), `contest-egress.nft`(VM, uid 1006) | 아래 [격리](#격리) |
-| VM 준비 | `setup.sh` (VM에서 root로) | 패키지, 자동 보안 업데이트, 계정, egress 규칙, linger, 데이터 디렉터리. 아래 [1](#1-vm-준비-eno74-한-번) |
+| VM 준비 | `setup.sh` (VM에서 root로) | 패키지, 자동 보안 업데이트, 계정, egress 규칙, linger, 데이터 디렉터리, 대시보드 내보내기. 아래 [1](#1-vm-준비-eno74-한-번) |
+| 대시보드 내보내기 | VM의 계정 `contest-export`, `/usr/local/bin/contest-export` | ser8의 대시보드가 ssh로 하네스 상태를 JSON으로 읽어 간다. 그 키로는 이 명령 하나만 실행된다. 아래 [대시보드 내보내기](#대시보드-내보내기-dashboard-export) |
 
 ### VM에 닿는 길
 
@@ -127,7 +128,7 @@ ssh contest-vm sudo bash contest-harness-setup/setup.sh
 
 스크립트가 하는 일(하나하나 출력하고, 이미 되어 있으면 `ok`만 출력한다. 다시 돌려도 된다):
 
-1. 패키지: `podman`, `passt`(pasta), `uidmap`, `nftables`, `unattended-upgrades`.
+1. 패키지: `podman`, `passt`(pasta), `uidmap`, `nftables`, `unattended-upgrades`, `python3`(내보내기 프로그램).
 2. `/etc/apt/apt.conf.d/52contest-harness-upgrades.conf`와 apt 타이머: 보안 업데이트를 매일 설치하고, 재시작이 필요한 업데이트(커널 등)가 있으면 05:30에 VM을 재시작한다. 00시 실행은 그때 끝나 있고(5시간 한도) 06시 실행은 아직이다. 재시작하면 컨테이너는 부팅 때 다시 뜬다. 그때 돌던 공모전 세션은 끝나고 `ach recover`로 다시 연다.
 3. rpcbind를 끈다. NFS를 쓰지 않는데 모든 주소에서 듣고 있다.
 4. 시간대를 `Asia/Seoul`로 한다. 타이머의 시각과 컨테이너의 시계가 이 시간대를 따른다.
@@ -137,8 +138,9 @@ ssh contest-vm sudo bash contest-harness-setup/setup.sh
 8. contest의 linger를 켠다.
 9. `/home/contest/contest-harness/data`(700, contest)를 만든다.
 10. podman secret `contest-harness-gh-token`이 없으면 자리 표시 값으로 만든다. 유닛은 이 secret이 있어야 뜨고, 토큰은 소유자가 만들 것이기 때문이다. 이미 있는 secret은 읽지도 바꾸지도 않는다.
+11. 대시보드 내보내기: 계정 `contest-export`, `/usr/local/bin/contest-export`, `/etc/sudoers.d/contest-export`. 키는 `--export-key`를 줄 때만 넣는다([대시보드 내보내기](#대시보드-내보내기-dashboard-export)).
 
-끝에 스크립트가 root와 contest로 연결을 시험하고, 결과가 다르면 실패로 끝난다:
+끝에 스크립트가 root와 contest로 연결을, contest-export로 내보내기를 시험하고, 결과가 다르면 실패로 끝난다:
 
 ```
 root     127.0.0.1:22        open     expected: open
@@ -146,6 +148,8 @@ contest  127.0.0.1:22        blocked  expected: blocked
 root     169.254.169.254:80  open     expected: open on a cloud VM
 contest  169.254.169.254:80  blocked  expected: blocked
 contest  example.com:443     open     expected: open
+export   sudo, other command refused  expected: refused
+export   /usr/local/bin/contest-export json     expected: json (error: container_unavailable before the first deploy)
 ```
 
 ## 2. 배포 (eno74)
@@ -256,9 +260,94 @@ c ach capacity
 - `setup.sh`나 `contest-egress.nft`를 고쳤을 때: 0단계의 두 줄로 VM에 다시 보내고 1단계를 다시 돌린다. 달라진 것만 바꾼다.
 - 타이머 멈추기: `vm systemctl --user disable --now contest-harness-autorun.timer`.
 
+## 대시보드 내보내기 (dashboard export)
+
+ser8의 대시보드(다른 저장소, ser8의 계정 `dashboard`)가 몇 분마다 VM에 ssh로 들어와 하네스 상태를 읽어 간다. VM에서 ser8으로 가는 길은 여전히 없다. 방향은 ser8 → VM의 ssh 하나이고, 대시보드는 표준 출력의 JSON만 읽는다.
+
+```sh
+ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙여도 무시된다
+```
+
+### 무엇이 실행되는가
+
+| 무엇 | 어떻게 |
+|---|---|
+| 계정 | VM의 `contest-export`(시스템 계정, 암호 없음). 홈 `/var/lib/contest-export`와 `.ssh/authorized_keys`는 root의 것이라 이 계정이 키를 더하지 못한다. sshd가 키의 명령을 계정의 셸로 실행하므로 셸은 `/bin/sh`다 |
+| 키 | `authorized_keys`에 한 줄: `restrict,command="/usr/local/bin/contest-export" <키>`. `restrict`가 포트 포워딩, 에이전트·X11 포워딩, 터미널, `~/.ssh/rc`를 막고, `command=`가 클라이언트가 보낸 명령 대신 내보내기 프로그램을 실행한다 |
+| 프로그램 | `/usr/local/bin/contest-export`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. contest가 아니면 `sudo -n -u contest /usr/local/bin/contest-export`로 자기 자신을 다시 실행한다 |
+| sudoers | `/etc/sudoers.d/contest-export`: `contest-export`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령, 다른 계정으로는 안 된다 |
+| contest로 하는 일 | `podman exec contest-harness`로 세 가지: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표) |
+
+컨테이너가 내놓는 것은 모두 조종된 에이전트가 썼을 수 있다고 본다(레지스트리와 보드는 `/data`의 파일이다).
+
+- 받은 것은 어떤 셸도 거치지 않는다. 명령은 고정된 인자 목록이고, 보드 경로는 `/…/BOARD.md` 꼴(영문·숫자·`._-/`)일 때만 `head`의 인자가 된다.
+- 한 명령에서 16MB까지만 읽고, 전체 55초(ssh 쪽에서 60초) 안에 끝나지 않으면 죽이고 `timeout`으로 답한다. 한 번에 하나만 돈다(겹치면 `busy`).
+- 출력의 필드는 아래 계약의 것뿐이고 하나씩 이름으로 꺼내 검사한다. 레지스트리의 다른 필드(이력의 메모, 폴더, 저장소, 세션, 제출 기록, 승인 원문, 게이트의 나머지)는 옮기지 않는다. `data/profile.md`, 토큰, 모델 로그인은 읽지 않는다. 명령의 표준 오류는 버린다.
+- 조종된 에이전트는 계약의 필드 값(제목, 판정 근거 문장 등)을 바꿀 수는 있다. 대시보드는 이 값을 믿을 수 없는 글로 다뤄야 한다(HTML로 넣지 않는다, `url`은 `http(s)://`로 시작하는 것만 나온다).
+- `ach approval-status`는 부르지 않는다. 부를 때마다 결과물 해시를 다시 계산하고 공모전 폴더와 git 이력을 훑기 때문이다. 승인 대기 항목의 막힘 코드와 다음 조치는 보드의 표에 있고, 그것이 `attention`으로 나온다.
+
+### 계약 (표준 출력, UTF-8 JSON 한 줄, version 1)
+
+```
+{"version":1,"generated_at":"<RFC 3339>",
+ "counts":{"<상태>":n, ...},
+ "entries":[{"id":"[a-z0-9-]+","title":str,"organizer":str,"url":str,"deadline":RFC 3339|null,
+   "state":"discovered|gate_pass|rejected|hold|routed|running|plan_review|awaiting_approval|submitted|followup_pending|closed|skipped|duplicate",
+   "type":str|null,"level":1-5|null,"priority":number|null,
+   "questions":[str],"reasons":[str],
+   "latest_score":{"stage":str,"total":number,"target":number,"verdict":str}|null,
+   "updated_at":RFC 3339|null}],
+ "attention":[{"id":str,"code":str,"next":str}]}
+```
+
+- 종료 코드 0이면 위 문서다. 실패하면 종료 코드 1과 `{"version":1,"error":"<코드>"}`: `busy`(다른 내보내기가 도는 중), `container_unavailable`(컨테이너가 떠 있지 않다), `timeout`, `list_failed`·`board_failed`(`ach`가 실패), `list_invalid`·`board_invalid`(읽을 수 없는 출력), `too_large`, `sudo_failed`, `not_installed`, `internal`. ssh 자체가 실패하면(연결, 키) 표준 출력이 비고 종료 코드는 255다.
+- `counts`: 13개 상태가 모두 있고(0 포함), 레지스트리 전체를 센다. `entries`에서 빠진 항목도 센다.
+- `entries`: `ach list`의 순서(마감 순). `id`가 `[a-z0-9-]{1,100}`이 아니거나 `state`가 위 13개가 아닌 항목은 버리고 세지도 않는다.
+- 문자열: 300자에서 자르고, 제어·서식(방향 덮어쓰기, 폭 없는 문자)·사설 영역 문자와 줄 구분자를 지운다(탭과 줄바꿈은 공백). 문자열이 아니면 `""`. `type`, `stage`, `verdict`는 32자.
+- `url`: `http://`·`https://`로 시작하고 300자 이하이며 공백·제어 문자가 없을 때만 그대로, 아니면 `""`(자른 주소는 다른 주소다).
+- 시각(`deadline`, `updated_at`, `generated_at`): 초와 오프셋이 있는 RFC 3339(`2026-11-02T23:59:00+09:00`). 하네스는 초 없이 저장하므로 `:00`을 붙이고, `24:00`은 하네스처럼 `23:59`로 읽는다. 읽을 수 없으면 `null`. `updated_at`은 이력의 마지막 시각, 없으면 발견 시각.
+- `level`: 정수 1~5, 아니면 `null`. `priority`: 유한한 수(절댓값 10억 이하), 아니면 `null`.
+- `questions`: `hold` 항목의 게이트 질문, 최대 3개. 다른 상태에서는 `[]`. `reasons`: 게이트 판정 근거, 최대 5개.
+- `latest_score`: 점수 이력의 마지막 기록. `total`·`target`이 수가 아니거나 `stage`가 없으면 `null`.
+- `attention`: 보드의 "사용자 확인 필요" 표에서, `entries`의 `id`와 맞는 줄만(최대 500줄). `code`는 막힘 코드를 `, `로 이은 것(예: `readiness_missing, needs_user_input`. 없으면 `none`), `next`는 다음 조치 코드(예: `user_submit_approval`, `user_plan_review`, `user_input`, `inspect_runtime`). 코드는 `[a-z0-9_:]`만 받는다.
+- 크기: 1,000,000바이트 이하. 넘으면 오래된 것부터 뺀다. 먼저 30일 넘게 바뀌지 않은 `discovered`·`skipped`·`duplicate`·`closed`, 다음에 그 네 상태의 나머지, `rejected`, 그 밖의 상태, 마지막에 `awaiting_approval`·`plan_review`·`hold`·`running`. 빠진 수는 `counts`의 합과 `entries`의 길이의 차다. 285건에서 0.11MB였다.
+
+### 키 넣기, 바꾸기, 없애기
+
+키는 ser8의 `dashboard` 계정이 만들고 개인 키는 그 계정에만 둔다(**소유자**, 대시보드 저장소의 절차). 공개 키 한 줄만 여기로 온다. 공개 키는 비밀이 아니지만 저장소에는 넣지 않는다.
+
+```sh
+# 소유자, ser8에서 dashboard로: 암호 없는 전용 키
+sudo -u dashboard ssh-keygen -t ed25519 -N '' -C dashboard-contest-export -f /home/dashboard/.ssh/contest-export
+sudo cat /home/dashboard/.ssh/contest-export.pub        # 이 한 줄을 eno74에게
+
+# eno74, ser8의 저장소 루트에서: 공개 키를 VM에 보내고 넣는다
+git archive HEAD deploy/podman/contest-harness | ssh contest-vm 'rm -rf contest-harness-setup && mkdir contest-harness-setup && tar -x -C contest-harness-setup --strip-components=3'
+ssh contest-vm 'cat > contest-harness-setup/export.pub' < <공개 키 파일>
+ssh contest-vm sudo bash contest-harness-setup/setup.sh --dry-run --export-key contest-harness-setup/export.pub
+ssh contest-vm sudo bash contest-harness-setup/setup.sh --export-key contest-harness-setup/export.pub
+```
+
+- `--export-key`는 VM의 파일이나 키 한 줄(인자 하나)을 받는다. `<종류> <base64> [주석]`만 받아들이고, 앞에 옵션이 붙은 줄, 개인 키, 두 줄 이상은 거절한다. `authorized_keys`는 언제나 이 한 줄로 바뀐다. 키는 하나뿐이다.
+- **바꾸기**: 새 공개 키로 같은 명령을 다시 실행한다. 옛 키는 그 순간부터 통하지 않는다.
+- **없애기**: `ssh contest-vm sudo bash contest-harness-setup/setup.sh --no-export-key`. `authorized_keys`를 지운다. 계정과 프로그램은 남지만 들어올 키가 없다. 급하면 `ssh contest-vm sudo rm /var/lib/contest-export/.ssh/authorized_keys`도 같다.
+- 옵션 없이 `setup.sh`를 돌리면 있는 키를 그대로 둔다.
+- 대시보드 쪽(소유자): VM의 호스트 키를 `dashboard`의 `known_hosts`에 넣는다(`ssh contest-vm cat /etc/ssh/ssh_host_ed25519_key.pub`의 출력 앞에 VM의 주소를 붙인 한 줄). `ssh -o BatchMode=yes -o IdentitiesOnly=yes -i <키> contest-export@<주소>`.
+
+확인(키를 가진 쪽에서):
+
+```sh
+ssh -i <키> contest-export@<주소> | head -c 100           # {"version":1,"generated_at":...
+ssh -i <키> contest-export@<주소> id | head -c 100        # 같은 문서. id는 실행되지 않는다
+ssh -i <키> -tt contest-export@<주소>                     # PTY allocation request failed 뒤에 문서
+ssh -i <키> -N -L 18022:127.0.0.1:22 contest-export@<주소>  # 연결하면 open failed: administratively prohibited
+```
+
+이 키가 새도 할 수 있는 일은 이 문서를 받는 것뿐이다. VM의 보안 목록이 ser8의 주소에서 오는 22번만 받으므로, 그것도 ser8에서만 된다. 프로그램을 고쳤을 때는 0단계의 두 줄로 다시 보내고 `setup.sh`를 돌린다(키는 그대로다).
+
 ## 옛 러너에서 옮기기 (나중에, 소유자)
 
-옛 러너는 ser8의 `contest` 계정에서 돈다(`docs/deploy.md`). 새 하네스의 게이트 판정을 충분히 본 뒤에 한다. 새 하네스는 대시보드에 보고하지 않으므로, 옛 러너를 멈추면 대시보드의 러너 상태는 30분 뒤부터 "보고 없음"이 된다. 아래는 모두 ser8에서 한다.
+옛 러너는 ser8의 `contest` 계정에서 돈다(`docs/deploy.md`). 새 하네스의 게이트 판정을 충분히 본 뒤에 한다. 새 하네스는 대시보드에 보고하지 않고 대시보드가 읽어 간다([대시보드 내보내기](#대시보드-내보내기-dashboard-export)). 옛 러너를 멈추면 대시보드의 러너 상태는 30분 뒤부터 "보고 없음"이 된다. 아래는 모두 ser8에서 한다.
 
 1. 옛 러너를 멈춘다: `sudo systemctl disable --now contest-runner.timer`, 그리고 돌고 있으면 끝나기를 기다린다(`systemctl is-active contest-runner.service`).
 2. 러너 토큰을 폐기한다: 대시보드 `server.env`의 `DASHBOARD_RUNNER_TOKEN`을 지우거나 새 값으로 바꾸고 대시보드를 다시 시작한다(대시보드 저장소의 절차). 옛 값으로는 더 인증되지 않는다.
@@ -302,6 +391,7 @@ VM에서 본 것이다(2026-12-04, Ubuntu 24.04 arm64, podman 4.9.3). ser8에서
 | 수집(`ach collect --pages 1`, 모델 없음) | 12곳 가운데 11곳에서 공고를 받음: linkareer 20, detizen 17, campuspick 16, wevity 15, thinkcontest 13, allcon 12, allforyoung 12, kaggle 10, devpost 9, contestkorea 8. dacon만 실패(`window.__NUXT__`를 찾지 못했다): AWS WAF가 `202`와 `x-amzn-waf-action: challenge`로 답한다. ser8에서 같은 요청을 보내도 같은 답이라, VM의 주소를 막은 것이 아니다. 이 VM의 주소를 막은 곳은 없었다 |
 | 정기 실행 | 타이머가 켜져 있고 다음 실행이 잡혀 있음. 로그인 전에 손으로 돌리면 규칙을 다시 넣은 뒤 omp가 `No default model selected`로 끝나고 유닛은 종료 코드 1 |
 | 하네스 | `ach doctor`: 체크아웃·버전·설정·runner·workspace ok, 저장소는 `eno74-contests`에 만든다(남는 실패는 git 작성자 정보, 4단계. `gh` 줄은 토큰이 있는지만 본다). `ach capacity`: 세션 1개, 워커 1명, 메모리 5.1GB에서 1.5GB를 뺀 예산 3.6GB |
+| 대시보드 내보내기 | `setup.sh --export-key`로 시험용 키를 넣고 ser8에서: 명령 없이 0.11MB의 JSON(285건, 모두 `discovered`, `attention` 0건), 1.3초. `id; cat /etc/passwd`나 `$(id >&2); sh -i`를 붙여도 같은 문서. `-tt`: `PTY allocation request failed`. `-L`: `open failed: administratively prohibited`. `-R`: `remote port forwarding failed`. sftp·scp: 문서만 돌아와 실패. 관리자 키로 `contest-export` 로그인: `Permission denied`. 셋을 동시에: 하나는 문서, 둘은 `busy`. `contest-export`로 `sudo -n -u contest id`, 인자를 붙인 실행, `sudo -n id`: 거절. 다시 실행: `done: 0 change(s)`. 그 뒤 `--no-export-key`로 시험용 키를 지웠고 그 키는 `Permission denied`. 지금 VM에는 키가 없다(소유자의 키를 넣기 전) |
 
 일회용 컨테이너 시험을 다시 하려면(VM의 관리자 로그인으로 한다. root도 contest도 쓰지 않고, 유닛 파일에서 플래그를 읽어 일회용 컨테이너를 띄우고 지운다. 이미지 뒤에 주소를 더 적으면 그 주소도 답하지 않는지 본다):
 
@@ -312,6 +402,6 @@ git archive HEAD | ssh contest-vm 'rm -rf harness-src && mkdir harness-src && ta
   podman rmi localhost/harness-contest-harness:test; cd .. && rm -rf harness-src'
 ```
 
-CI(`container` 작업, x86-64 러너)는 버리는 러너에서 `setup.sh`를 실제로 돌린다: `--dry-run`이 아무것도 바꾸지 않는지, 실행 뒤 uid 1006이 `127.0.0.1:22`와 `169.254.169.254:80`에 닿지 못하고 `example.com:443`에는 닿는지, 두 번째 실행이 아무것도 바꾸지 않는지. 그리고 이미지를 빌드해 `test-isolation.sh`를 돌린다. arm64 이미지는 CI가 아니라 VM의 배포가 빌드한다.
+CI(`container` 작업, x86-64 러너)는 버리는 러너에서 `setup.sh`를 실제로 돌린다: `--dry-run`이 아무것도 바꾸지 않는지, 실행 뒤 uid 1006이 `127.0.0.1:22`와 `169.254.169.254:80`에 닿지 못하고 `example.com:443`에는 닿는지, 두 번째 실행이 아무것도 바꾸지 않는지, `contest-export`가 내보내기 말고는 sudo로 실행하지 못하고 컨테이너가 없을 때 `container_unavailable`로 답하는지, `--export-key`가 키 한 줄만 넣고 옵션이 붙은 줄·개인 키·두 줄을 거절하는지. 내보내기 문서를 만드는 부분은 `test-export.py`가 시험한다(필드 고르기, 문자열·시각·주소 정리, 보드 표 읽기, 크기 한도). 그리고 이미지를 빌드해 `test-isolation.sh`를 돌린다. arm64 이미지는 CI가 아니라 VM의 배포가 빌드한다.
 
 시험하지 않은 것: 모델 로그인, 실제 토큰으로 하는 `ach route`, 게이트 실행(소유자의 계정이 있어야 한다). 업데이트 뒤의 자동 재시작은 설정이 읽히는 것만 보았다(`apt-config dump`).

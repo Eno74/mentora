@@ -83,6 +83,8 @@ jobs:
           bash -n deploy/podman/contest-harness/setup.sh
           bash -n deploy/podman/contest-harness/test-isolation.sh
           sh -n deploy/podman/contest-harness/entrypoint.sh
+      - name: The dashboard export's document
+        run: python3 deploy/podman/contest-harness/test-export.py
       - name: Quadlet accepts the units
         run: |
           for unit in study/study contest-harness/contest-harness; do
@@ -125,7 +127,7 @@ jobs:
           out=$RUNNER_TEMP/setup.out
           bash deploy/podman/contest-harness/setup.sh --dry-run
           sudo bash deploy/podman/contest-harness/setup.sh --dry-run
-          if id contest > /dev/null 2>&1 || sudo nft list table inet contest_egress > /dev/null 2>&1; then echo "the dry run changed something"; exit 1; fi
+          if id contest > /dev/null 2>&1 || id contest-export > /dev/null 2>&1 || sudo nft list table inet contest_egress > /dev/null 2>&1; then echo "the dry run changed something"; exit 1; fi
           sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
           grep -q '^root     127.0.0.1:22 *open ' "$out"
           grep -q '^contest  127.0.0.1:22 *blocked ' "$out"
@@ -142,6 +144,31 @@ jobs:
           # A second run finds nothing to change.
           sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
           grep -q '^done: 0 change(s)' "$out"
+          # The dashboard's export: its account may run the export program as
+          # contest and nothing else, and with no container here the program
+          # answers with the error document.
+          grep -q '^export   sudo, other command refused ' "$out"
+          grep -q '^export   /usr/local/bin/contest-export error: container_unavailable ' "$out"
+          test "$(sudo -u contest-export /usr/local/bin/contest-export ignored arguments || true)" = '{"version":1,"error":"container_unavailable"}'
+          test "$(sudo grep -v '^#' /etc/sudoers.d/contest-export)" = 'contest-export ALL=(contest) NOPASSWD: /usr/local/bin/contest-export ""'
+          sudo test ! -e /var/lib/contest-export/.ssh/authorized_keys
+          # One key, and only its type, its body and its comment are taken.
+          ssh-keygen -q -t ed25519 -N '' -C 'dash board@ser8' -f "$RUNNER_TEMP/export-key"
+          sudo bash deploy/podman/contest-harness/setup.sh --dry-run --export-key "$RUNNER_TEMP/export-key.pub" > /dev/null
+          sudo test ! -e /var/lib/contest-export/.ssh/authorized_keys
+          sudo bash deploy/podman/contest-harness/setup.sh --export-key "$RUNNER_TEMP/export-key.pub" > /dev/null
+          test "$(cat /var/lib/contest-export/.ssh/authorized_keys)" = "restrict,command=\"/usr/local/bin/contest-export\" $(cut -d' ' -f1,2 "$RUNNER_TEMP/export-key.pub") dashboard@ser8"
+          test "$(stat -c '%U:%G %a' /var/lib/contest-export/.ssh/authorized_keys)" = "root:root 644"
+          sudo bash deploy/podman/contest-harness/setup.sh --export-key "$(cat "$RUNNER_TEMP/export-key.pub")" | tee "$out"
+          grep -q '^done: 0 change(s)' "$out"
+          for bad in "command=\"/bin/sh\" $(cat "$RUNNER_TEMP/export-key.pub")" "$RUNNER_TEMP/export-key" "$(printf '%s\n%s' "$(cat "$RUNNER_TEMP/export-key.pub")" "$(cat "$RUNNER_TEMP/export-key.pub")")"; do
+            if sudo bash deploy/podman/contest-harness/setup.sh --export-key "$bad"; then echo "setup took a key it must refuse"; exit 1; fi
+          done
+          sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
+          grep -q '^done: 0 change(s)' "$out"
+          sudo test -s /var/lib/contest-export/.ssh/authorized_keys
+          sudo bash deploy/podman/contest-harness/setup.sh --no-export-key > /dev/null
+          sudo test ! -e /var/lib/contest-export/.ssh/authorized_keys
           # The script turned the daily updates on. A VM wants them; the tests
           # below do not want packages replaced under them.
           sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer

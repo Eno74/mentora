@@ -1,0 +1,5 @@
+# /etc/sudoers.d/contest-export, installed by deploy/podman/contest-harness/setup.sh.
+# The dashboard's export (docs/contest-harness.md, "dashboard export"): the
+# account behind the dashboard's ssh key may run the export program as contest,
+# without arguments, and nothing else.
+contest-export ALL=(contest) NOPASSWD: /usr/local/bin/contest-export ""

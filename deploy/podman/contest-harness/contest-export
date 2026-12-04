@@ -1,0 +1,401 @@
+#!/usr/bin/python3 -I
+"""The dashboard's read-only view of the contest harness, as one JSON document
+on stdout. docs/contest-harness.md, "dashboard export".
+
+Installed on the contest VM as /usr/local/bin/contest-export (root's file) by
+setup.sh. It is the forced command of the one ssh key of the account
+contest-export: whatever the client asks for, sshd runs this, without
+arguments. The account may run it once more as contest (the only sudoers rule
+it has), and as contest it asks the harness in the container:
+
+    ach list --json     the registry entries
+    ach board --json    rewrites BOARD.md from the registry, prints its path
+    head BOARD.md       the board's "user attention" table
+
+`ach approval-status` is not called: it hashes the contest's files and scans
+its folder and git history on every call, and the board already carries the
+blocker codes and the next action of an entry that waits for approval.
+
+Everything the container prints may be written by an agent that someone else
+steers. So no shell sees any of it, the amount read is bounded, each field of
+the output is taken by name and checked or cleaned (what is not listed in the
+contract is never copied), and what the commands print on stderr goes nowhere.
+The environment and arguments this program is started with are not used.
+
+Output, at most MAX_OUTPUT bytes of UTF-8:
+
+    {"version":1,"generated_at":...,"counts":{...},"entries":[...],"attention":[...]}
+
+or, with exit status 1, {"version":1,"error":"<code>"}:
+
+    not_installed          the account contest is not there
+    sudo_failed            the sudoers rule is missing or refused
+    busy                   another export is running
+    container_unavailable  the container is not running, or contest has no session
+    timeout                the harness did not answer in time
+    list_failed, board_failed, list_invalid, board_invalid, too_large
+    internal               a defect here
+"""
+
+import fcntl
+import json
+import math
+import os
+import pwd
+import re
+import select
+import signal
+import subprocess
+import sys
+import time
+import unicodedata
+from datetime import datetime, timedelta
+
+ACCOUNT = "contest"
+SELF = "/usr/local/bin/contest-export"
+CONTAINER = "contest-harness"
+SAFE_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+
+TOTAL_SECONDS = 60  # the account's side, sudo included
+WORK_SECONDS = 55  # contest's side: the three commands together
+MAX_OUTPUT = 1_000_000
+MAX_INPUT = 16 * 1024 * 1024  # what one command may print (the registry is 0.3 MB at 285 entries)
+MAX_BOARD = 1024 * 1024  # the attention table is the first one in the file
+MAX_TEXT = 300
+MAX_ATTENTION = 500
+
+STATES = (
+    "discovered", "gate_pass", "rejected", "hold", "routed", "running", "plan_review",
+    "awaiting_approval", "submitted", "followup_pending", "closed", "skipped", "duplicate",
+)
+# Left out first when the document would be larger than MAX_OUTPUT, oldest
+# first: these, when nothing happened to them for OLD_DAYS; then the rest of
+# these; then rejected; then everything else but NEEDS_USER; then those.
+QUIET = ("discovered", "skipped", "duplicate", "closed")
+NEEDS_USER = ("awaiting_approval", "plan_review", "hold", "running")
+OLD_DAYS = 30
+
+ID = re.compile(r"[a-z0-9-]{1,100}\Z")
+TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d{1,9})?)?(Z|[+-]\d\d:\d\d)\Z")
+BOARD_PATH = re.compile(r"/[A-Za-z0-9._/-]{1,200}/BOARD\.md\Z")
+ATTENTION_HEAD = "## 사용자 확인 필요"
+# | `id` | state | blocker codes or - | next action | due |
+ATTENTION_ROW = re.compile(
+    r"\| `([a-z0-9-]{1,100})` \| [a-z_]{1,32} \| ([a-z0-9_:]{1,64}(?:, [a-z0-9_:]{1,64}){0,15}|-) \| ([a-z0-9_]{1,64}) \| [^|]{0,64} \|\Z"
+)
+
+
+class Failure(Exception):
+    """Ends the run with {"version":1,"error":code}."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def text(value, limit=MAX_TEXT):
+    """VALUE as one line of at most LIMIT characters; "" when it is no string.
+
+    Control, format (bidi overrides, zero width), surrogate and private use
+    characters and the line separators go; tab and newline become a space.
+    """
+    if not isinstance(value, str):
+        return ""
+    out = []
+    for ch in value[: limit * 8]:
+        if ch in "\t\n\r":
+            out.append(" ")
+        elif unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp"):
+            out.append(ch)
+    return "".join(out).strip()[:limit]
+
+
+def texts(value, most):
+    """The non-empty strings of the list VALUE, cleaned, at most MOST."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        item = text(item)
+        if item:
+            out.append(item)
+            if len(out) == most:
+                break
+    return out
+
+
+def number(value, bound=1e9):
+    """VALUE when it is a finite JSON number within ±BOUND, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value if abs(value) <= bound else None
+
+
+def moment(value):
+    """(RFC 3339 text, datetime) of a time the harness stored, else (None, None).
+
+    The harness writes "2026-11-02T23:59+09:00", without seconds, and reads
+    24:00 as 23:59; RFC 3339 wants the seconds.
+    """
+    if not isinstance(value, str):
+        return None, None
+    m = TIME.match(value)
+    if not m:
+        return None, None
+    year, month, day, hour, minute, second, offset = m.groups()
+    if (hour, minute) == ("24", "00"):
+        hour, minute = "23", "59"
+    stamp = f"{year}-{month}-{day}T{hour}:{minute}:{second or '00'}{'+00:00' if offset == 'Z' else offset}"
+    try:
+        return stamp, datetime.fromisoformat(stamp)
+    except ValueError:
+        return None, None
+
+
+def link(value):
+    """An http(s) address that fits whole, else "": a cut address is another address."""
+    if not isinstance(value, str) or len(value) > MAX_TEXT or text(value) != value or " " in value:
+        return ""
+    return value if value.startswith(("https://", "http://")) else ""
+
+
+def score(scores):
+    """{stage, total, target, verdict} of the last score, else None."""
+    if not isinstance(scores, list) or not scores or not isinstance(scores[-1], dict):
+        return None
+    last = scores[-1]
+    total, target = number(last.get("total"), 1e6), number(last.get("target"), 1e6)
+    stage, verdict = text(last.get("stage"), 32), text(last.get("verdict"), 32)
+    if total is None or target is None or not stage:
+        return None
+    return {"stage": stage, "total": total, "target": target, "verdict": verdict}
+
+
+def entry(raw):
+    """(the contract's entry, when it last changed) for one registry entry, else None."""
+    if not isinstance(raw, dict):
+        return None
+    ident, state = raw.get("id"), raw.get("state")
+    if not isinstance(ident, str) or not ID.match(ident) or state not in STATES:
+        return None
+    gate = raw.get("gate") if isinstance(raw.get("gate"), dict) else {}
+    history = raw.get("history")
+    last = history[-1].get("at") if isinstance(history, list) and history and isinstance(history[-1], dict) else None
+    updated, updated_at = moment(last)
+    if updated is None:
+        updated, updated_at = moment(raw.get("discovered_at"))
+    level = raw.get("level")
+    return (
+        {
+            "id": ident,
+            "title": text(raw.get("title")),
+            "organizer": text(raw.get("organizer")),
+            "url": link(raw.get("url")),
+            "deadline": moment(raw.get("deadline"))[0],
+            "state": state,
+            "type": text(raw.get("type"), 32) or None,
+            "level": level if type(level) is int and 1 <= level <= 5 else None,
+            "priority": number(raw.get("priority")),
+            "questions": texts(gate.get("questions"), 3) if state == "hold" else [],
+            "reasons": texts(gate.get("reasons"), 5),
+            "latest_score": score(raw.get("scores")),
+            "updated_at": updated,
+        },
+        updated_at,
+    )
+
+
+def attention(board, known):
+    """The rows of the board's attention table whose id is in KNOWN."""
+    rows, inside = [], False
+    for line in board.splitlines():
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = line.startswith(ATTENTION_HEAD)
+            continue
+        if not inside:
+            continue
+        m = ATTENTION_ROW.match(line.strip())
+        if m and m.group(1) in known:
+            rows.append({"id": m.group(1), "code": "none" if m.group(2) == "-" else m.group(2), "next": m.group(3)})
+            if len(rows) == MAX_ATTENTION:
+                break
+    return rows
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def build(listing, board, now):
+    """The document, as bytes, from what `ach list --json` printed (parsed) and the board's text."""
+    if not isinstance(listing, list):
+        raise Failure("list_invalid")
+    counts = dict.fromkeys(STATES, 0)
+    made = []
+    for raw in listing:
+        got = entry(raw)
+        if got:
+            counts[got[0]["state"]] += 1
+            made.append(got)
+    head = {
+        "version": 1,
+        "generated_at": now.isoformat(timespec="seconds"),
+        "counts": counts,
+        "entries": [],
+        "attention": attention(board, {e["id"] for e, _ in made}),
+    }
+    sizes = [len(encode(e)) + 1 for e, _ in made]
+    size = len(encode(head)) + sum(sizes)
+    keep = [True] * len(made)
+    if size > MAX_OUTPUT:
+        old = now - timedelta(days=OLD_DAYS)
+
+        def rank(i):
+            e, at = made[i]
+            if e["state"] in QUIET:
+                group = 0 if at is None or at < old else 1
+            elif e["state"] == "rejected":
+                group = 2
+            else:
+                group = 4 if e["state"] in NEEDS_USER else 3
+            return group, at is not None, at.timestamp() if at else 0.0
+
+        for i in sorted(range(len(made)), key=rank):
+            keep[i] = False
+            size -= sizes[i]
+            if size <= MAX_OUTPUT:
+                break
+    head["entries"] = [e for (e, _), kept in zip(made, keep) if kept]
+    out = encode(head) + b"\n"
+    if len(out) > MAX_OUTPUT:
+        raise Failure("too_large")
+    return out
+
+
+def harness(argv, deadline, env, step, limit=MAX_INPUT):
+    """What ARGV prints in the container, at most LIMIT bytes, by DEADLINE."""
+    left = deadline - time.monotonic()
+    if left < 2:
+        raise Failure("timeout")
+    # timeout inside too: killing podman here does not end the command there.
+    command = ["/usr/bin/podman", "exec", CONTAINER, "timeout", "-k", "2", str(int(left)), *argv]
+    try:
+        child = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=env, cwd="/", start_new_session=True,
+        )
+    except OSError:
+        raise Failure("container_unavailable") from None
+
+    def stop(code):
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait()
+        raise Failure(code)
+
+    fd = child.stdout.fileno()
+    data = bytearray()
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            stop("timeout")
+        if not select.select([fd], [], [], left)[0]:
+            continue
+        chunk = os.read(fd, 1 << 16)
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > limit:
+            stop("too_large")
+    try:
+        status = child.wait(timeout=max(deadline - time.monotonic(), 0.1))
+    except subprocess.TimeoutExpired:
+        stop("timeout")
+    if status == 125:  # podman's own failure: no such container, not running
+        raise Failure("container_unavailable")
+    if status in (124, 137):
+        raise Failure("timeout")
+    if status != 0:
+        raise Failure(step + "_failed")
+    return bytes(data)
+
+
+def parsed(data, step):
+    try:
+        return json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise Failure(step + "_invalid") from None
+
+
+def export(account):
+    """As contest: ask the harness, print the document."""
+    deadline = time.monotonic() + WORK_SECONDS
+    runtime = f"/run/user/{account.pw_uid}"
+    env = {"PATH": SAFE_PATH, "HOME": account.pw_dir, "XDG_RUNTIME_DIR": runtime, "LANG": "C.UTF-8"}
+    # One at a time. The lock is contest's and outside the container's volume.
+    try:
+        lock = os.open(runtime + "/contest-export.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        raise Failure("container_unavailable") from None
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Failure("busy") from None
+
+    listing = parsed(harness(["ach", "list", "--json"], deadline, env, "list"), "list")
+    answer = parsed(harness(["ach", "board", "--json"], deadline, env, "board", 4096), "board")
+    path = answer.get("board") if isinstance(answer, dict) else None
+    if not isinstance(path, str) or not BOARD_PATH.match(path) or "/../" in path:
+        raise Failure("board_invalid")
+    board = harness(["head", "-c", str(MAX_BOARD), "--", path], deadline, env, "board", MAX_BOARD)
+    return build(listing, board.decode("utf-8", "replace"), datetime.now().astimezone())
+
+
+def relay():
+    """As anyone else: the same program as contest, through the one sudoers rule."""
+    try:
+        done = subprocess.run(
+            ["/usr/bin/sudo", "-n", "-u", ACCOUNT, SELF],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={"PATH": SAFE_PATH}, cwd="/", timeout=TOTAL_SECONDS - 1,
+        )
+    except subprocess.TimeoutExpired:
+        raise Failure("timeout") from None
+    except OSError:
+        raise Failure("sudo_failed") from None
+    if not done.stdout.startswith(b'{"version":1,') or len(done.stdout) > MAX_OUTPUT:
+        raise Failure("sudo_failed")
+    return done.stdout, 0 if done.returncode == 0 else 1
+
+
+def main():
+    status = 1
+    try:
+        try:
+            account = pwd.getpwnam(ACCOUNT)
+        except KeyError:
+            raise Failure("not_installed") from None
+        if os.geteuid() == account.pw_uid:
+            out, status = export(account), 0
+        else:
+            out, status = relay()
+    except Failure as failure:
+        out = encode({"version": 1, "error": failure.code}) + b"\n"
+    except Exception:  # the contract promises a document, not a traceback
+        out = b'{"version":1,"error":"internal"}\n'
+    try:
+        sys.stdout.buffer.write(out)
+        sys.stdout.buffer.flush()
+    except OSError:
+        status = 1
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
