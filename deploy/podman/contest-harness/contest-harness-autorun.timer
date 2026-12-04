@@ -4,9 +4,10 @@
 # 12:00 and 18:00 local time: the same times as schedule.cron in the settings
 # template, which nothing installs (the container has no cron, and the schedule
 # stays out of the agent's reach). The 00:00 run is the one inside
-# schedule.scout_hours. deploy.sh installs this file and does not enable it:
+# schedule.scout_hours. deploy.sh installs this file and does not enable it.
+# It is enabled once, by hand, and stays enabled over later deployments:
 #   systemctl --user enable --now contest-harness-autorun.timer
-# after the first runs by hand (docs/contest-harness.md).
+# (docs/contest-harness.md).
 
 [Unit]
 Description=contest-harness: scheduled run every six hours

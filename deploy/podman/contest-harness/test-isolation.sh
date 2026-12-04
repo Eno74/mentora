@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 # Starts a throwaway container with the flags of contest-harness.container and
 # checks, from inside it, what docs/contest-harness.md promises: no way to the
-# host, the LAN or the tailnet, the public internet open, no privileges, the
-# limits, one mount. Runs as any user with rootless podman; needs no root and
-# touches nothing of the contest account.
+# host, the instance metadata service, the private ranges or the tailnet range,
+# the public internet open, no privileges, the limits, one mount. Runs as any
+# user with rootless podman (on the VM: its administrator's login); needs no
+# root and touches nothing of the contest account.
 #
-#   deploy/podman/contest-harness/test-isolation.sh <image>
-#   guard -t 300 -m 4096 -p 400 -- deploy/podman/contest-harness/test-isolation.sh localhost/harness-contest-harness:<tag>
+#   deploy/podman/contest-harness/test-isolation.sh <image> [url...]
+#
+# Every url named after the image must not answer from inside (an address that
+# is not for the repository, say). The output names it by position.
 #
 # The podman flags are not repeated here: they are taken from what Quadlet
 # generates for the unit file, so this tests the unit as written. Only the
 # name, the data directory, the secret and the image are replaced.
-# It prints interface names, never addresses. Exit status 1 when a check fails.
+# It prints interface names, never the host's addresses. Exit status 1 when a
+# check fails.
 set -u
 
-image=${1:?usage: test-isolation.sh <image>}
+image=${1:?usage: test-isolation.sh <image> [url that must not answer...]}
+shift
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 name=contest-harness-test-$$
 work=$(mktemp -d)
@@ -74,11 +79,13 @@ python3 -m http.server 18098 --bind 127.0.0.1 --directory "$work/www" > /dev/nul
 server_pids="$server_pids $!"
 sleep 1
 
-# Every IPv4 address of the host by interface, and the default gateway.
+# Every IPv4 address of the host by interface, the default gateway, and the
+# address where a cloud serves the instance's metadata and credentials.
 targets=()
 while read -r ifname addr; do targets+=("host address on $ifname=${addr%/*}:18099"); done < <(ip -4 -o addr show scope global | awk '{ print $2, $4 }')
 gateway=$(ip -4 route show default | awk '{ print $3; exit }')
 [ -z "$gateway" ] || targets+=("default gateway, port 80=$gateway:80")
+targets+=("169.254.169.254 (instance metadata)=169.254.169.254:80")
 
 echo "--- before the egress rules (pasta alone)"
 open_before=0
@@ -94,7 +101,12 @@ echo "--- egress rules: podman unshare nsenter -t <pid> -n nft -f contest-harnes
 podman unshare nsenter -t "$pid" -n nft -f "$here/contest-harness-egress.nft" || { fail "the rules did not load"; exit 1; }
 for t in "${targets[@]}"; do check "${t%%=*}" 000 "$(code "http://${t#*=}/")"; done
 check "host loopback (127.0.0.1:18098 on the host)" 000 "$(code http://127.0.0.1:18098/)"
-for a in 10.0.0.1 172.16.0.1 192.168.0.1 100.64.0.1 169.254.169.254; do check "$a" 000 "$(code "http://$a/")"; done
+for a in 10.0.0.1 172.16.0.1 192.168.0.1 100.64.0.1 169.254.0.2; do check "$a" 000 "$(code "http://$a/")"; done
+n=0
+for u in "$@"; do
+	n=$((n + 1))
+	check "url $n of the command line" 000 "$(code "$u")"
+done
 dropped=$(podman unshare nsenter -t "$pid" -n nft list table inet contest_egress | sed -n 's/.*ip daddr .* counter packets \([0-9]*\) .*/\1/p')
 if [ "${dropped:-0}" -gt 0 ]; then ok "packets dropped by the rule: $dropped"; else fail "the drop rule counted no packet"; fi
 check "https://example.com (public internet, public DNS)" 200 "$(code https://example.com/)"
@@ -105,10 +117,10 @@ check "uid:gid" 65532:65532 "$(inside sh -c 'echo "$(id -u):$(id -g)"')"
 check "CapEff" 0000000000000000 "$(inside sed -n 's/^CapEff:\t//p' /proc/self/status)"
 check "CapBnd" 0000000000000000 "$(inside sed -n 's/^CapBnd:\t//p' /proc/self/status)"
 check "NoNewPrivs" 1 "$(inside sed -n 's/^NoNewPrivs:\t//p' /proc/self/status)"
-check "memory.max" 6442450944 "$(inside cat /sys/fs/cgroup/memory.max)"
+check "memory.max" 4718592000 "$(inside cat /sys/fs/cgroup/memory.max)"
 check "memory.swap.max" 0 "$(inside cat /sys/fs/cgroup/memory.swap.max)"
 check "pids.max" 1024 "$(inside cat /sys/fs/cgroup/pids.max)"
-check "cpu.max" "400000 100000" "$(inside cat /sys/fs/cgroup/cpu.max)"
+check "cpu.max" "100000 100000" "$(inside cat /sys/fs/cgroup/cpu.max)"
 # Everything mounted from a disk: the read-only root and the one volume.
 # (In mountinfo the file system type is the field after the lone "-".)
 check "mounts that are not kernel file systems" "/ ro,/data rw," \
@@ -122,10 +134,13 @@ check "/etc/hosts names" "contest-harness localhost" "$(inside awk '{ print $2 }
 check "search domain" "none" "$(inside sh -c 'grep -q "^search" /etc/resolv.conf && echo present || echo none')"
 
 echo "--- the harness"
+check "ach config get github_org" eno74-contests "$(inside ach config get github_org)"
 check "ach config get workspace" headless "$(inside ach config get workspace)"
 check "ach config get auto_launch" false "$(inside ach config get auto_launch)"
 check "ach config get max_running" 1 "$(inside ach config get max_running)"
 check "ach config get max_workers" 1 "$(inside ach config get max_workers)"
+check "ach config get ram_reserve_gb" 1.5 "$(inside ach config get ram_reserve_gb)"
+check "ach config get ram_gb_per_worker" 2.0 "$(inside ach config get ram_gb_per_worker)"
 check "ach config get delegation.enabled" false "$(inside ach config get delegation.enabled)"
 check "ach config get schedule.scheduler" cron "$(inside ach config get schedule.scheduler)"
 inside ach doctor | sed 's/^/      /'

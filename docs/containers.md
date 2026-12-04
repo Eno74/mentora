@@ -2,7 +2,7 @@
 
 ser8의 서비스를 하나씩 rootless Podman 컨테이너로 옮긴다. 첫 번째는 study이고(옮기는 절차: `docs/study-container-cutover.md`), stocks, 대시보드가 같은 방식으로 뒤따른다. 이 문서는 그 방식과, 다음 서비스를 더하는 순서다.
 
-contest-runner의 뒤를 잇는 contest-harness는 같은 방식을 쓰되 `apps`가 아니라 `contest` 계정에서 돌고, 격리를 더 건다(셸을 쓰는 에이전트라서). 그쪽은 `docs/contest-harness.md`에 따로 적었다.
+contest-runner의 뒤를 잇는 contest-harness는 같은 방식과 같은 배포 스크립트를 쓰되 ser8이 아니라 전용 VM의 `contest` 계정에서 돌고, 격리를 더 건다(셸을 쓰는 에이전트라서). 그쪽은 `docs/contest-harness.md`에 따로 적었다.
 
 ## 방식
 
@@ -11,7 +11,7 @@ contest-runner의 뒤를 잇는 contest-harness는 같은 방식을 쓰되 `apps
 | 실행 계정 | `apps` (uid 1008) | 컨테이너는 모두 이 계정의 rootless Podman으로 돈다. root 권한도, 다른 서비스 계정의 홈도 없다. linger가 켜져 있어 부팅하면 사용자 관리자가 뜨고 컨테이너도 뜬다. vaultwarden은 자기 계정에서 따로 돌고 여기에 들어오지 않는다 |
 | 이미지 | `deploy/podman/<서비스>/Containerfile` | 다단계 빌드. 실행 단계는 `gcr.io/distroless/static-debian12:nonroot`(CA 인증서와 tzdata만, 셸 없음), 사용자 65532. 실행 파일과 필요한 파일만 넣는다. 빌드 컨텍스트는 저장소 루트이고 `.containerignore`가 비밀값·데이터·빌드 산출물을 뺀다 |
 | 유닛 | `deploy/podman/<서비스>/<이름>.container` | Quadlet 파일. `~apps/.config/containers/systemd/`에 두면 `daemon-reload` 때 사용자 유닛 `<이름>.service`가 생긴다. `systemctl --user enable`은 하지 않는다: `[Install] WantedBy=default.target`이 부팅 때 띄운다 |
-| 배포 설정 | `deploy/podman/<서비스>/deploy.conf` | `IMAGE`, `HEALTH_URL`(포트가 없는 서비스는 대상 계정에서 실행할 `HEALTH_CMD`), `REQUIRED`(유닛이 쓰는 홈 아래 경로), `REPLACES`(대신하는 system 유닛). 필요할 때만: `TARGET`(apps가 아닌 계정), `REQUIRED_SECRETS`(있어야 하는 podman secret), `FILES`(유닛 옆에 같이 설치할 파일), `USER_UNITS`(`~/.config/systemd/user/`에 설치만 하는 타이머 등) |
+| 배포 설정 | `deploy/podman/<서비스>/deploy.conf` | `IMAGE`, `HEALTH_URL`(포트가 없는 서비스는 대상 계정에서 실행할 `HEALTH_CMD`), `REQUIRED`(유닛이 쓰는 홈 아래 경로), `REPLACES`(대신하는 system 유닛). 필요할 때만: `TARGET`(apps가 아닌 계정이나 다른 기계의 ssh 대상), `RUN_AS`(ssh로 들어가는 계정과 서비스를 돌리는 계정이 다를 때 그 계정. 로그인이 없어 `sudo -u`로 실행한다), `BUILD_ON=target`(이미지를 ser8이 아니라 대상 기계에서 빌드한다. 아키텍처가 다를 때), `REQUIRED_SECRETS`(있어야 하는 podman secret), `FILES`(유닛 옆에 같이 설치할 파일), `USER_UNITS`(`~/.config/systemd/user/`에 설치만 하는 타이머 등) |
 | 배포 | `deploy/podman/deploy.sh <서비스>` | eno74가 ser8에서 실행. 아래 |
 | 호스트 파일 | `/home/apps/<서비스>/` | `server.env`(600), 키 파일(600), `data/`(700). 모두 apps 소유. 배포 스크립트는 읽지도 복사하지도 않고 있는지만 본다 |
 | 로그 | `journalctl --user -u <이름>` (apps로) | 컨테이너 출력은 journald로 간다 |
@@ -55,6 +55,8 @@ deploy/podman/deploy.sh study --rollback       # 직전 이미지로 되돌리�
 5. `systemctl --user restart`, `HEALTH_URL`이 200을 줄 때까지(또는 `HEALTH_CMD`가 성공할 때까지) 60초 기다린다. 안 되면 유닛의 마지막 로그를 보여 주고 실패로 끝난다. 되돌리기는 `--rollback`.
 
 `DEPLOY_TARGET=local`이면 apps 대신 지금 사용자로 한다(시험용: 다른 포트·이름으로 바꾼 서비스 디렉터리를 만들어 eno74의 사용자 관리자에서 돌려 본다. 끝나면 유닛·이미지·디렉터리를 지운다).
+
+`BUILD_ON=target`인 서비스(contest-harness)는 2와 3이 다르다. `git archive`로 커밋된 파일을 대상 기계에 보내 거기서 ssh로 들어간 계정이 빌드하고(1시간 한도), 같은 기계 안에서 `podman save | sudo -u <RUN_AS> podman load`로 넘긴 뒤 빌드한 계정의 복사본을 지운다. ser8에서는 이미지를 빌드하지 않는다. `--allow-dirty`는 git이 추적하는 파일의 변경만 보낸다.
 
 ## 다음 서비스를 더하는 순서
 
