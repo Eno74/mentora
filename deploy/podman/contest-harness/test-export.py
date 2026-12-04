@@ -8,9 +8,11 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 
+sys.dont_write_bytecode = True  # no __pycache__ next to the program
 _path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "contest-export")
 _loader = importlib.machinery.SourceFileLoader("contest_export", _path)
 ce = importlib.util.module_from_spec(importlib.util.spec_from_loader("contest_export", _loader))

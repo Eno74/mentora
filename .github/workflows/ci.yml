@@ -83,7 +83,6 @@ jobs:
           bash -n deploy/podman/contest-harness/setup.sh
           bash -n deploy/podman/contest-harness/test-isolation.sh
           sh -n deploy/podman/contest-harness/entrypoint.sh
-          python3 -m py_compile deploy/podman/contest-harness/contest-export
       - name: The dashboard export's document
         run: python3 deploy/podman/contest-harness/test-export.py
       - name: Quadlet accepts the units
