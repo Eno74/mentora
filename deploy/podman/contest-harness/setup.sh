@@ -109,8 +109,10 @@ change() {
 		"$@"
 	fi
 }
-# COMMAND... as the account, from / (the caller's directory may be closed to it).
-as_account() { (cd / && exec runuser -u "$account" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" "$@"); }
+# COMMAND... as the account: from / (the caller's directory may be closed to
+# it) and with an environment of its own (the caller's may point into the
+# caller's home, as XDG_CONFIG_HOME does where sudo keeps it).
+as_account() { (cd / && exec runuser -u "$account" -- env -i HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"); }
 
 # 1. Packages.
 missing=

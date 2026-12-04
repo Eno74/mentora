@@ -137,7 +137,8 @@ jobs:
           test "$(sudo stat -c '%U %a' /home/contest/contest-harness/data)" = "contest 700"
           test -e /var/lib/systemd/linger/contest
           apt-config dump | grep -qxF 'Unattended-Upgrade::Automatic-Reboot "true";'
-          sudo -H -u contest env -C / XDG_RUNTIME_DIR=/run/user/1006 podman secret exists contest-harness-gh-token
+          # env -i: sudo keeps the runner's XDG_CONFIG_HOME here.
+          sudo -u contest env -i -C / HOME=/home/contest XDG_RUNTIME_DIR=/run/user/1006 PATH=/usr/bin:/bin podman secret exists contest-harness-gh-token
           # A second run finds nothing to change.
           sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
           grep -q '^done: 0 change(s)' "$out"
