@@ -280,7 +280,7 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 | 키 | `authorized_keys`에 한 줄: `restrict,command="/usr/local/bin/contest-export" <키>`. `restrict`가 포트 포워딩, 에이전트·X11 포워딩, 터미널, `~/.ssh/rc`를 막고, `command=`가 클라이언트가 보낸 명령 대신 내보내기 프로그램을 실행한다 |
 | 프로그램 | `/usr/local/bin/contest-export`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. contest가 아니면 `sudo -n -u contest /usr/local/bin/contest-export`로 자기 자신을 다시 실행한다 |
 | sudoers | `/etc/sudoers.d/contest-export`: `contest-export`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령, 다른 계정으로는 안 된다 |
-| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰과 승인할 수 있는지) |
+| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰과 승인할 수 있는지). 그 전에 VM 자체를 읽는다(`host`): `/proc/uptime`·`/proc/stat`·`/proc/meminfo`·`/`의 statvfs와 `podman ps --all --filter name=^contest-harness$ --format json`(10초까지) |
 
 컨테이너가 내놓는 것은 모두 조종된 에이전트가 썼을 수 있다고 본다(레지스트리와 보드는 `/data`의 파일이다).
 
@@ -289,6 +289,7 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 - 출력의 필드는 아래 계약의 것뿐이고 하나씩 이름으로 꺼내 검사한다. 레지스트리의 다른 필드(이력의 메모, 폴더, 저장소, 세션, 제출 기록, 승인 원문, 게이트의 나머지)는 옮기지 않는다. `data/profile.md`, 토큰, 모델 로그인은 읽지 않는다. 명령의 표준 오류는 버린다.
 - 조종된 에이전트는 계약의 필드 값(제목, 판정 근거 문장 등)을 바꿀 수는 있다. 대시보드는 이 값을 믿을 수 없는 글로 다뤄야 한다(HTML로 넣지 않는다, `url`은 `http(s)://`로 시작하는 것만 나온다).
 - `ach approval-status`는 `awaiting_approval`인 항목에만, 맨 마지막에, 많아야 20건에 부른다. 부를 때마다 결과물 해시를 다시 계산하고 공모전 폴더와 git 이력을 훑기 때문이다. 남은 시간 안에 답이 오지 않으면 거기서 그만두고 문서는 그대로 나간다: 묻지 못했거나 답을 읽지 못한 항목은 `"request_token":""`, `"approval_eligible":false`다. 그 밖의 항목의 막힘 코드와 다음 조치는 보드의 표에 있고, 그것이 `attention`으로 나온다.
+- `host`는 컨테이너가 아니라 VM이 읽은 값이라 에이전트가 바꿀 수 없다. 대시보드의 서버 상태 화면이 VM 카드(온라인 여부, CPU·메모리·디스크, 켜진 시간, 컨테이너 상태, 마지막 수신)로 보인다. 컨테이너가 죽었거나 하네스가 답하지 않을 때 더 필요하므로 오류 문서에도 붙는다(contest까지 갔을 때만: `sudo_failed`·`not_installed`·`internal`에는 없다). `podman ps`의 나머지 필드(라벨, 명령줄, 마운트)는 옮기지 않는다.
 
 ### 계약 (표준 출력, UTF-8 JSON 한 줄, version 1)
 
@@ -302,10 +303,16 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
    "latest_score":{"stage":str,"total":number,"target":number,"verdict":str}|null,
    "updated_at":RFC 3339|null,
    "request_token":str,"approval_eligible":bool}],        ← 이 줄의 둘은 state가 awaiting_approval인 항목에만 있다
- "attention":[{"id":str,"code":str,"next":str}]}
+ "attention":[{"id":str,"code":str,"next":str}],
+ "host":{"uptime":초|null,
+   "cpu":{"cores":n,"total":jiffies,"idle":jiffies,"load":[1분,5분,15분]}|null,
+   "memory":{"total":바이트,"available":바이트,"swap_total":바이트,"swap_free":바이트}|null,
+   "disk":{"total":바이트,"free":바이트,"available":바이트}|null,
+   "container":{"state":"running|exited|…|not-found|unknown","health":"healthy|unhealthy|starting|","started_at":유닉스 초|null}|null}}
 ```
 
-- 종료 코드 0이면 위 문서다. 실패하면 종료 코드 1과 `{"version":1,"error":"<코드>"}`: `busy`(다른 내보내기가 도는 중), `container_unavailable`(컨테이너가 떠 있지 않다), `timeout`, `list_failed`·`board_failed`(`ach`가 실패), `list_invalid`·`board_invalid`(읽을 수 없는 출력), `too_large`, `sudo_failed`, `not_installed`, `internal`. ssh 자체가 실패하면(연결, 키) 표준 출력이 비고 종료 코드는 255다.
+- 종료 코드 0이면 위 문서다. 실패하면 종료 코드 1과 `{"version":1,"error":"<코드>","host":{…}}`(`host`는 contest까지 갔을 때만): `busy`(다른 내보내기가 도는 중), `container_unavailable`(컨테이너가 떠 있지 않다), `timeout`, `list_failed`·`board_failed`(`ach`가 실패), `list_invalid`·`board_invalid`(읽을 수 없는 출력), `too_large`, `sudo_failed`, `not_installed`, `internal`. ssh 자체가 실패하면(연결, 키) 표준 출력이 비고 종료 코드는 255다.
+- `host`: VM 자체. 읽지 못한 부분은 `null`. `cpu`는 부팅 뒤 모든 코어의 누적 jiffies(`idle`은 iowait 포함, `total`은 user~steal)와 온라인 코어 수·부하라, 사용률은 대시보드가 두 번의 받기 사이 차이로 낸다. `disk`는 `/`의 전체·빈 공간·사용자가 쓸 수 있는 빈 공간. `container`는 `podman ps`의 상태(소문자, 모양이 다르면 `unknown`, 없으면 `not-found`), `Status`의 `(healthy)`류, 마지막 시작 시각이고, podman이 답하지 않으면 `null`.
 - `counts`: 13개 상태가 모두 있고(0 포함), 레지스트리 전체를 센다. `entries`에서 빠진 항목도 센다.
 - `entries`: `ach list`의 순서(마감 순). `id`가 `[a-z0-9-]{1,100}`이 아니거나 `state`가 위 13개가 아닌 항목은 버리고 세지도 않는다.
 - 문자열: 300자에서 자르고, 제어·서식(방향 덮어쓰기, 폭 없는 문자)·사설 영역 문자와 줄 구분자를 지운다(탭과 줄바꿈은 공백). 문자열이 아니면 `""`. `type`, `stage`, `verdict`는 32자.
