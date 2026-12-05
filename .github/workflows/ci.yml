@@ -85,6 +85,8 @@ jobs:
           sh -n deploy/podman/contest-harness/entrypoint.sh
       - name: The dashboard export's document
         run: python3 deploy/podman/contest-harness/test-export.py
+      - name: The dashboard command channel, against stand-ins for podman, ach and omp
+        run: python3 deploy/podman/contest-harness/test-command.py
       - name: Quadlet accepts the units
         run: |
           for unit in study/study contest-harness/contest-harness; do
@@ -127,7 +129,7 @@ jobs:
           out=$RUNNER_TEMP/setup.out
           bash deploy/podman/contest-harness/setup.sh --dry-run
           sudo bash deploy/podman/contest-harness/setup.sh --dry-run
-          if id contest > /dev/null 2>&1 || id contest-export > /dev/null 2>&1 || sudo nft list table inet contest_egress > /dev/null 2>&1; then echo "the dry run changed something"; exit 1; fi
+          if id contest > /dev/null 2>&1 || id contest-export > /dev/null 2>&1 || id contest-command > /dev/null 2>&1 || sudo nft list table inet contest_egress > /dev/null 2>&1; then echo "the dry run changed something"; exit 1; fi
           sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
           grep -q '^root     127.0.0.1:22 *open ' "$out"
           grep -q '^contest  127.0.0.1:22 *blocked ' "$out"
@@ -169,6 +171,41 @@ jobs:
           sudo test -s /var/lib/contest-export/.ssh/authorized_keys
           sudo bash deploy/podman/contest-harness/setup.sh --no-export-key > /dev/null
           sudo test ! -e /var/lib/contest-export/.ssh/authorized_keys
+          # The dashboard's command channel, built the same way: its account
+          # may run the command program as contest and nothing else. What is
+          # no request is answered by the account's half; a request that
+          # passes the check goes on to contest's half, which finds no
+          # container here, and is carried out once (asked again: duplicate).
+          # Every one of them is a line in the audit log.
+          sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
+          grep -q '^done: 0 change(s)' "$out"
+          grep -q '^command  sudo, other command refused ' "$out"
+          grep -q '^command  /usr/local/bin/contest-command bad_request ' "$out"
+          test "$(sudo grep -v '^#' /etc/sudoers.d/contest-command)" = 'contest-command ALL=(contest) NOPASSWD: /usr/local/bin/contest-command ""'
+          test "$(sudo stat -c '%U:%G %a' /var/lib/contest-command/state /var/log/contest-command /var/log/contest-command/audit.log | tr '\n' ' ')" = "contest:contest 700 root:root 755 contest-command:adm 640 "
+          sudo logrotate -d /etc/logrotate.d/contest-command > /dev/null 2>&1
+          sudo test ! -e /var/lib/contest-command/.ssh/authorized_keys
+          request='{"version":1,"request_id":"8c2d4b7e-5a1f-4e3c-9b6d-0f1e2a3b4c5d","id":"all","action":"resume_all","by":"discord:1"}'
+          show='import json, sys; r = json.load(sys.stdin); print(r["request_id"], r["ok"], r["code"], r["state"], *sorted(r))'
+          test "$(printf '%s' "$request" | sudo -u contest-command /usr/local/bin/contest-command ignored arguments | python3 -c "$show")" = "8c2d4b7e-5a1f-4e3c-9b6d-0f1e2a3b4c5d False harness_error None code message ok request_id state version"
+          test "$(printf '%s' "$request" | sudo -u contest-command /usr/local/bin/contest-command | python3 -c "$show")" = "8c2d4b7e-5a1f-4e3c-9b6d-0f1e2a3b4c5d False duplicate None code message ok request_id state version"
+          test "$(printf '%s' "${request/resume_all/delete_all}" | sudo -u contest-command /usr/local/bin/contest-command | python3 -c "$show")" = "8c2d4b7e-5a1f-4e3c-9b6d-0f1e2a3b4c5d False bad_request None code message ok request_id state version"
+          test "$(sudo tail -n 3 /var/log/contest-command/audit.log | python3 -c 'import json, sys; print(*[(r["action"], r["by"], r["code"], r["detail"]) for r in map(json.loads, sys.stdin)])')" = "('resume_all', 'discord:1', 'harness_error', 'container') ('resume_all', 'discord:1', 'duplicate', 'first_harness_error') (None, None, 'bad_request', 'bad_action')"
+          # Its key, apart from the export's: each option touches its own file.
+          ssh-keygen -q -t ed25519 -N '' -C dashboard-contest-command -f "$RUNNER_TEMP/command-key"
+          sudo bash deploy/podman/contest-harness/setup.sh --dry-run --command-key "$RUNNER_TEMP/command-key.pub" > /dev/null
+          sudo test ! -e /var/lib/contest-command/.ssh/authorized_keys
+          sudo bash deploy/podman/contest-harness/setup.sh --command-key "$RUNNER_TEMP/command-key.pub" --export-key "$RUNNER_TEMP/export-key.pub" > /dev/null
+          test "$(cat /var/lib/contest-command/.ssh/authorized_keys)" = "restrict,command=\"/usr/local/bin/contest-command\" $(cat "$RUNNER_TEMP/command-key.pub")"
+          test "$(stat -c '%U:%G %a' /var/lib/contest-command/.ssh/authorized_keys)" = "root:root 644"
+          test "$(cat /var/lib/contest-export/.ssh/authorized_keys)" = "restrict,command=\"/usr/local/bin/contest-export\" $(cut -d' ' -f1,2 "$RUNNER_TEMP/export-key.pub") dashboard@ser8"
+          if sudo bash deploy/podman/contest-harness/setup.sh --command-key "command=\"/bin/sh\" $(cat "$RUNNER_TEMP/command-key.pub")"; then echo "setup took a key it must refuse"; exit 1; fi
+          sudo bash deploy/podman/contest-harness/setup.sh | tee "$out"
+          grep -q '^done: 0 change(s)' "$out"
+          sudo bash deploy/podman/contest-harness/setup.sh --no-command-key > /dev/null
+          sudo test ! -e /var/lib/contest-command/.ssh/authorized_keys
+          sudo test -s /var/lib/contest-export/.ssh/authorized_keys
+          sudo bash deploy/podman/contest-harness/setup.sh --no-export-key > /dev/null
           # The script turned the daily updates on. A VM wants them; the tests
           # below do not want packages replaced under them.
           sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer

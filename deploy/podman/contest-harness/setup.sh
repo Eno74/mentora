@@ -13,13 +13,15 @@
 #
 # Options: --dry-run; --export-key KEY, the one ssh public key that may ask for
 # the dashboard's export (a file on the VM, or the key's line as one argument;
-# it replaces the key that is there); --no-export-key, remove that key. With
-# neither, the key that is there stays.
+# it replaces the key that is there); --no-export-key, remove that key;
+# --command-key KEY and --no-command-key, the same for the one key that may
+# send the dashboard's commands. Without an option for it, the key that is
+# there stays.
 #
 # What it changes, in this order. Every step first looks at what is there and
 # does nothing when it is already so; a second run prints only "ok" lines.
 #    1. Packages: podman, passt (pasta), uidmap, nftables, unattended-upgrades,
-#       python3 (the export program).
+#       python3 (the export and command programs), logrotate (the audit log).
 #    2. /etc/apt/apt.conf.d/52contest-harness-upgrades.conf (apt-upgrades.conf
 #       here) and the apt timers: security updates every day, and a restart at
 #       05:30 when an update needs one.
@@ -51,8 +53,21 @@
 #       and, with --export-key, the one key in
 #       /var/lib/contest-export/.ssh/authorized_keys, with
 #       restrict,command="/usr/local/bin/contest-export" in front of it.
-# Then it checks the rules as contest and the export as contest-export, prints
-# what it saw, and fails when that is not what the rules promise.
+#   12. The dashboard's command channel (docs/contest-harness.md, "dashboard
+#       command"), built like 11: the account contest-command,
+#       /usr/local/bin/contest-command (contest-command here),
+#       /etc/sudoers.d/contest-command (contest-command.sudoers here), and,
+#       with --command-key, the one key in
+#       /var/lib/contest-command/.ssh/authorized_keys, with
+#       restrict,command="/usr/local/bin/contest-command" in front of it. And
+#       what the program writes: /var/lib/contest-command/state (contest's:
+#       the results it keeps per request_id), /var/log/contest-command/audit.log
+#       (the directory is root's, the file contest-command's: one line per
+#       request) and /etc/logrotate.d/contest-command
+#       (contest-command.logrotate here).
+# Then it checks the rules as contest, the export as contest-export and the
+# command program as contest-command, prints what it saw, and fails when that
+# is not what the rules promise.
 #
 # It reads no secret and no token; the token and the model login are the
 # owner's steps after this one (docs/contest-harness.md). To take it all back,
@@ -63,21 +78,31 @@ account=contest
 uid=1006 # contest-egress.nft and contest-egress.service name this uid
 home=/home/$account
 zone=Asia/Seoul # the contest sites state their deadlines in this zone
-packages="podman passt uidmap nftables unattended-upgrades python3"
+packages="podman passt uidmap nftables unattended-upgrades python3 logrotate"
 secret=contest-harness-gh-token
 export_account=contest-export
 export_home=/var/lib/$export_account
 export_dst=/usr/local/bin/contest-export # contest-export.sudoers and the program itself name this path
 sudoers_dst=/etc/sudoers.d/contest-export
 keys=$export_home/.ssh/authorized_keys
+command_account=contest-command
+command_home=/var/lib/$command_account
+command_dst=/usr/local/bin/contest-command # contest-command.sudoers and the program itself name this path
+command_sudoers_dst=/etc/sudoers.d/contest-command
+command_keys=$command_home/.ssh/authorized_keys
+command_state=$command_home/state                # the program names this path
+command_log=/var/log/contest-command/audit.log    # and this one; contest-command.logrotate too
+logrotate_dst=/etc/logrotate.d/contest-command
 
 usage() {
-	echo "usage: sudo bash $0 [--dry-run] [--export-key <public key file or line> | --no-export-key]" >&2
+	echo "usage: sudo bash $0 [--dry-run] [--export-key <public key file or line> | --no-export-key] [--command-key <public key file or line> | --no-command-key]" >&2
 	exit 2
 }
 dry=0
 key_mode=keep
 key_arg=
+command_key_mode=keep
+command_key_arg=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--dry-run) dry=1 ;;
@@ -90,33 +115,56 @@ while [ $# -gt 0 ]; do
 		[ "$key_mode" = keep ] || usage
 		key_mode=remove
 		;;
+	--command-key)
+		[ $# -ge 2 ] && [ "$command_key_mode" = keep ] || usage
+		command_key_mode=set command_key_arg=$2
+		shift
+		;;
+	--no-command-key)
+		[ "$command_key_mode" = keep ] || usage
+		command_key_mode=remove
+		;;
 	*) usage ;;
 	esac
 	shift
 done
 
-# The authorized_keys line for --export-key, before anything is changed. Only
+# The authorized_keys line for a key option, before anything is changed. Only
 # "type base64 [comment]" is taken from what was given: options in front of a
 # key (they could name another command) are refused, not copied.
+# parse_key OPTION ARG PROGRAM: sets parsed_line (the line, restricted to
+# PROGRAM) and parsed_print (the key's fingerprint, when ssh-keygen is here).
+parse_key() {
+	local option=$1 arg=$2 program=$3 text re comment line
+	text=$arg
+	if [ -f "$arg" ]; then
+		text=$(grep -v -E '^[[:space:]]*(#|$)' "$arg" || true)
+	fi
+	re='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) ([A-Za-z0-9+/]+=*)( (.*))?$'
+	if [[ $text == *$'\n'* ]] || ! [[ $text =~ $re ]]; then
+		echo "setup: $option wants one ssh public key (a .pub file, or its line \"type base64 [comment]\"). Nothing changed." >&2
+		exit 2
+	fi
+	comment=${BASH_REMATCH[4]//[^A-Za-z0-9@._+-]/}
+	line="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}${comment:+ $comment}"
+	parsed_print=
+	if command -v ssh-keygen > /dev/null; then
+		parsed_print=$(printf '%s\n' "$line" | ssh-keygen -l -f - 2> /dev/null | cut -d' ' -f2) \
+			&& [ -n "$parsed_print" ] || { echo "setup: ssh-keygen does not read $option as a public key. Nothing changed." >&2; exit 2; }
+	fi
+	parsed_line="restrict,command=\"$program\" $line"
+}
 key_line=
 key_print=
 if [ "$key_mode" = set ]; then
-	key_text=$key_arg
-	if [ -f "$key_arg" ]; then
-		key_text=$(grep -v -E '^[[:space:]]*(#|$)' "$key_arg" || true)
-	fi
-	key_re='^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) ([A-Za-z0-9+/]+=*)( (.*))?$'
-	if [[ $key_text == *$'\n'* ]] || ! [[ $key_text =~ $key_re ]]; then
-		echo "setup: --export-key wants one ssh public key (a .pub file, or its line \"type base64 [comment]\"). Nothing changed." >&2
-		exit 2
-	fi
-	key_comment=${BASH_REMATCH[4]//[^A-Za-z0-9@._+-]/}
-	key_line="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}${key_comment:+ $key_comment}"
-	if command -v ssh-keygen > /dev/null; then
-		key_print=$(printf '%s\n' "$key_line" | ssh-keygen -l -f - 2> /dev/null | cut -d' ' -f2) \
-			&& [ -n "$key_print" ] || { echo "setup: ssh-keygen does not read --export-key as a public key. Nothing changed." >&2; exit 2; }
-	fi
-	key_line="restrict,command=\"$export_dst\" $key_line"
+	parse_key --export-key "$key_arg" "$export_dst"
+	key_line=$parsed_line key_print=$parsed_print
+fi
+command_key_line=
+command_key_print=
+if [ "$command_key_mode" = set ]; then
+	parse_key --command-key "$command_key_arg" "$command_dst"
+	command_key_line=$parsed_line command_key_print=$parsed_print
 fi
 
 src=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -130,6 +178,9 @@ linger=/var/lib/systemd/linger/$account
 data=$home/contest-harness/data
 export_src=$src/contest-export
 sudoers_src=$src/contest-export.sudoers
+command_src=$src/contest-command
+command_sudoers_src=$src/contest-command.sudoers
+logrotate_src=$src/contest-command.logrotate
 
 root=1
 if [ "$(id -u)" != 0 ]; then
@@ -137,7 +188,7 @@ if [ "$(id -u)" != 0 ]; then
 	[ "$dry" = 1 ] || { echo "run with sudo (or with --dry-run to see what it would do)" >&2; exit 1; }
 	echo "note: not root. What only root can read ($home, the loaded rules, the secret) is reported as if absent."
 fi
-for f in "$apt_src" "$nft_src" "$unit_src" "$export_src" "$sudoers_src"; do
+for f in "$apt_src" "$nft_src" "$unit_src" "$export_src" "$sudoers_src" "$command_src" "$command_sudoers_src" "$logrotate_src"; do
 	[ -f "$f" ] || { echo "setup: $f is missing; run it from a copy of deploy/podman/contest-harness" >&2; exit 1; }
 done
 # Before anything is changed: the account is this script's own (step 5) or not
@@ -157,6 +208,12 @@ if entry=$(getent passwd "$export_account"); then
 	export_exists=1
 	[ "$(echo "$entry" | cut -d: -f6,7)" = "$export_home:/bin/sh" ] \
 		|| { echo "setup: there is an account $export_account here that this script did not make (not home $export_home, shell /bin/sh). Nothing changed." >&2; exit 1; }
+fi
+command_exists=0
+if entry=$(getent passwd "$command_account"); then
+	command_exists=1
+	[ "$(echo "$entry" | cut -d: -f6,7)" = "$command_home:/bin/sh" ] \
+		|| { echo "setup: there is an account $command_account here that this script did not make (not home $command_home, shell /bin/sh). Nothing changed." >&2; exit 1; }
 fi
 
 changes=0
@@ -303,10 +360,13 @@ else
 	change "create the podman secret $secret of $account with a placeholder in it, no token" -- create_placeholder_secret
 fi
 
-# 11. The dashboard's export. The rule is checked before anything of this step
-# is installed: a file sudo refuses must not get into /etc/sudoers.d.
+# 11 and 12. The dashboard's two accounts. The rules are checked before
+# anything of these steps is installed: a file sudo refuses must not get into
+# /etc/sudoers.d.
 if [ "$root" = 1 ] && command -v visudo > /dev/null; then
-	visudo -q -c -f "$sudoers_src" || { echo "setup: visudo does not accept $sudoers_src; nothing changed for step 11" >&2; exit 1; }
+	for f in "$sudoers_src" "$command_sudoers_src"; do
+		visudo -q -c -f "$f" || { echo "setup: visudo does not accept $f; nothing changed for step 11 and after" >&2; exit 1; }
+	done
 fi
 # FILE MODE LINE: FILE with that one line in it, replaced in one step.
 write_line() {
@@ -316,58 +376,105 @@ write_line() {
 	chmod "$2" "$tmp"
 	mv "$tmp" "$1"
 }
-# sshd runs a key's command with the account's shell, so the account has one.
-# It has no password, and its only key (below) cannot ask for a shell.
-if [ "$export_exists" = 1 ]; then
-	ok "account $export_account: home $export_home, no password"
+# key_account WHO EXISTS HOME PROGRAM_SRC PROGRAM RULE_SRC RULE: an account
+# that one ssh key gets into, to run PROGRAM and nothing else, and that may
+# run PROGRAM once more as contest.
+key_account() {
+	local who=$1 exists=$2 where=$3 program_src=$4 program=$5 rule_src=$6 rule=$7 d
+	# sshd runs a key's command with the account's shell, so the account has one.
+	# It has no password, and its only key cannot ask for a shell.
+	if [ "$exists" = 1 ]; then
+		ok "account $who: home $where, no password"
+	else
+		change "create the account $who (system account, no password, home $where)" -- useradd --system --user-group --no-create-home --home-dir "$where" --shell /bin/sh "$who"
+	fi
+	# root's, so the account cannot give itself another key.
+	for d in "$where" "$where/.ssh"; do
+		if [ "$(stat -c '%U:%G %a' "$d" 2> /dev/null)" = "root:root 755" ]; then
+			ok "$d is root:root 755"
+		else
+			change "create $d (root, 755)" -- install -d -m 755 -o root -g root "$d"
+		fi
+	done
+	if cmp -s "$program_src" "$program" 2> /dev/null && [ "$(stat -c '%U:%G %a' "$program")" = "root:root 755" ]; then
+		ok "$program is current"
+	else
+		change "install $program (root, 755)" -- install -m 755 -o root -g root "$program_src" "$program"
+	fi
+	if cmp -s "$rule_src" "$rule" 2> /dev/null && [ "$(stat -c '%U:%G %a' "$rule")" = "root:root 440" ]; then
+		ok "$rule is current"
+	else
+		change "install $rule: $who may run $program as $account, nothing else" -- install -m 440 -o root -g root "$rule_src" "$rule"
+	fi
+}
+# one_key MODE FILE LINE PRINT PROGRAM OPTION WHAT: the one key in FILE, as the
+# key option (--OPTION, --no-OPTION, or neither) says. WHAT is what the key is for.
+one_key() {
+	local mode=$1 file=$2 line=$3 print=$4 program=$5 option=$6 what=$7
+	case $mode in
+	keep)
+		if [ -s "$file" ]; then
+			ok "$file: left as it is ($(grep -c . "$file") key)"
+		else
+			ok "$file: no key, so nobody can $what (--$option installs one)"
+		fi
+		;;
+	set)
+		if [ "$(cat "$file" 2> /dev/null)" = "$line" ] && [ "$(stat -c '%U:%G %a' "$file")" = "root:root 644" ]; then
+			ok "$file: this key ${print:+($print) }is the one installed"
+		else
+			change "make ${print:-the given key} the only key in $file (root, 644), restricted to $program" -- write_line "$file" 644 "$line"
+		fi
+		;;
+	remove)
+		if [ -e "$file" ]; then
+			change "remove $file: no key may $what" -- rm -f "$file"
+		else
+			ok "$file: no key"
+		fi
+		;;
+	esac
+}
+
+# 11. The dashboard's export.
+key_account "$export_account" "$export_exists" "$export_home" "$export_src" "$export_dst" "$sudoers_src" "$sudoers_dst"
+one_key "$key_mode" "$keys" "$key_line" "$key_print" "$export_dst" export-key "ask for the export"
+
+# 12. The dashboard's command channel.
+key_account "$command_account" "$command_exists" "$command_home" "$command_src" "$command_dst" "$command_sudoers_src" "$command_sudoers_dst"
+# The results the program keeps per request_id: contest's (it is contest that
+# carries a request out), and not in the container's volume.
+if [ "$(stat -c '%U:%G %a' "$command_state" 2> /dev/null)" = "$account:$account 700" ]; then
+	ok "$command_state is $account:$account 700"
 else
-	change "create the account $export_account (system account, no password, home $export_home)" -- useradd --system --user-group --no-create-home --home-dir "$export_home" --shell /bin/sh "$export_account"
+	change "create $command_state ($account, 700)" -- install -d -m 700 -o "$account" -g "$account" "$command_state"
 fi
-# root's, so the account cannot give itself another key.
-for d in "$export_home" "$export_home/.ssh"; do
-	if [ "$(stat -c '%U:%G %a' "$d" 2> /dev/null)" = "root:root 755" ]; then
-		ok "$d is root:root 755"
-	else
-		change "create $d (root, 755)" -- install -d -m 755 -o root -g root "$d"
-	fi
-done
-if cmp -s "$export_src" "$export_dst" 2> /dev/null && [ "$(stat -c '%U:%G %a' "$export_dst")" = "root:root 755" ]; then
-	ok "$export_dst is current"
+# The audit log. The directory is root's, so the file cannot be moved away;
+# the file is the account's that writes it, before it becomes contest.
+if [ "$(stat -c '%U:%G %a' "$(dirname "$command_log")" 2> /dev/null)" = "root:root 755" ]; then
+	ok "$(dirname "$command_log") is root:root 755"
 else
-	change "install $export_dst (root, 755)" -- install -m 755 -o root -g root "$export_src" "$export_dst"
+	change "create $(dirname "$command_log") (root, 755)" -- install -d -m 755 -o root -g root "$(dirname "$command_log")"
 fi
-if cmp -s "$sudoers_src" "$sudoers_dst" 2> /dev/null && [ "$(stat -c '%U:%G %a' "$sudoers_dst")" = "root:root 440" ]; then
-	ok "$sudoers_dst is current"
+# A log that is there is never replaced; only its owner and mode are put right.
+if [ ! -e "$command_log" ]; then
+	change "create $command_log ($command_account:adm, 640), empty" -- install -m 640 -o "$command_account" -g adm /dev/null "$command_log"
+elif [ "$(stat -c '%U:%G %a' "$command_log")" = "$command_account:adm 640" ]; then
+	ok "$command_log is $command_account:adm 640"
 else
-	change "install $sudoers_dst: $export_account may run $export_dst as $account, nothing else" -- install -m 440 -o root -g root "$sudoers_src" "$sudoers_dst"
+	change "$command_log is $(stat -c '%U:%G %a' "$command_log"); make it $command_account:adm" -- chown "$command_account:adm" "$command_log"
+	change "$command_log: mode 640" -- chmod 640 "$command_log"
 fi
-case $key_mode in
-keep)
-	if [ -s "$keys" ]; then
-		ok "$keys: left as it is ($(grep -c . "$keys") key)"
-	else
-		ok "$keys: no key, so nobody can ask for the export (--export-key installs one)"
-	fi
-	;;
-set)
-	if [ "$(cat "$keys" 2> /dev/null)" = "$key_line" ] && [ "$(stat -c '%U:%G %a' "$keys")" = "root:root 644" ]; then
-		ok "$keys: this key ${key_print:+($key_print) }is the one installed"
-	else
-		change "make ${key_print:-the given key} the only key in $keys (root, 644), restricted to $export_dst" -- write_line "$keys" 644 "$key_line"
-	fi
-	;;
-remove)
-	if [ -e "$keys" ]; then
-		change "remove $keys: no key may ask for the export" -- rm -f "$keys"
-	else
-		ok "$keys: no key"
-	fi
-	;;
-esac
+if cmp -s "$logrotate_src" "$logrotate_dst" 2> /dev/null && [ "$(stat -c '%U:%G %a' "$logrotate_dst")" = "root:root 644" ]; then
+	ok "$logrotate_dst is current"
+else
+	change "install $logrotate_dst (root, 644) from contest-command.logrotate" -- install -m 644 -o root -g root "$logrotate_src" "$logrotate_dst"
+fi
+one_key "$command_key_mode" "$command_keys" "$command_key_line" "$command_key_print" "$command_dst" command-key "send a command"
 
 if [ "$dry" = 1 ]; then
 	echo "dry run: $changes change(s) would be made, none was"
-	echo "after the real run this script tries, as $account: 127.0.0.1:22 and 169.254.169.254:80 (expected blocked), example.com:443 (expected open); and as $export_account: sudo as $account for another command (expected refused), the export (expected a JSON document)"
+	echo "after the real run this script tries, as $account: 127.0.0.1:22 and 169.254.169.254:80 (expected blocked), example.com:443 (expected open); as $export_account: sudo as $account for another command (expected refused), the export (expected a JSON document); and as $command_account: sudo as $account for another command (expected refused), an empty request (expected the response bad_request)"
 	exit 0
 fi
 echo "done: $changes change(s)"
@@ -408,4 +515,22 @@ got=other
 case $document in '{"version":1,"generated_at":'*) got=json ;; '{"version":1,"error":'*) got="error: $(printf '%s' "$document" | cut -d'"' -f6)" ;; esac
 printf '%-8s %-19s %-8s expected: %s\n' export "$export_dst" "$got" "json (error: container_unavailable before the first deploy)"
 [ "$got" != other ] || bad=1
+[ "$bad" = 0 ] || { echo "setup: the check above did not come out as expected" >&2; exit 1; }
+
+# The command program as its account sees it: the same, and the program
+# answers an empty request with the contract's response, as the account and as
+# contest through the rule. (The first of the two is a line in the audit log.)
+as_command() { (cd / && exec runuser -u "$command_account" -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@" < /dev/null); }
+echo "--- check (as $command_account)"
+got=refused
+if as_command sudo -n -u "$account" /usr/bin/id > /dev/null 2>&1 || as_command sudo -n -u "$account" "$command_dst" x > /dev/null 2>&1 || as_command sudo -n -u "$account" "$export_dst" > /dev/null 2>&1 || as_command sudo -n /usr/bin/id > /dev/null 2>&1; then got=allowed; fi
+printf '%-8s %-19s %-8s expected: %s\n' command "sudo, other command" "$got" refused
+[ "$got" = refused ] || bad=1
+want='{"version":1,"request_id":null,"ok":false,"code":"bad_request",'
+document=$(as_command "$command_dst" 2> /dev/null | head -c 200 || true)
+relayed=$(as_command sudo -n -u "$account" "$command_dst" 2> /dev/null | head -c 200 || true)
+got=other
+case $document in "$want"*) case $relayed in "$want"*) got=bad_request ;; esac ;; esac
+printf '%-8s %-19s %-8s expected: %s\n' command "$command_dst" "$got" "bad_request (an empty request, as the account and as $account)"
+[ "$got" = bad_request ] || bad=1
 [ "$bad" = 0 ] || { echo "setup: the check above did not come out as expected" >&2; exit 1; }

@@ -41,6 +41,9 @@ def doc(listing, board=""):
     return json.loads(ce.build(listing, board, NOW))
 
 
+TOKEN = "r3-s2-n4-g1-p1-f1-u1"
+
+
 class Document(unittest.TestCase):
     def test_only_the_contract_fields_leave(self):
         d = doc([raw(extra_field="x", approvals=[{"note": "private"}])])
@@ -133,6 +136,49 @@ class Document(unittest.TestCase):
         with self.assertRaises(ce.Failure) as caught:
             ce.build({"contests": {}}, "", NOW)
         self.assertEqual(caught.exception.code, "list_invalid")
+
+    def test_an_entry_that_waits_for_approval_carries_its_token(self):
+        listing = [raw("ok-1", "awaiting_approval"), raw("ok-2", "awaiting_approval"), raw("ok-3", "running")]
+        d = json.loads(ce.build(listing, "", NOW, {"ok-1": (TOKEN, True), "ok-3": (TOKEN, True)}))
+        one, two, three = d["entries"]
+        self.assertEqual(set(one), KEYS | {"request_token", "approval_eligible"})
+        self.assertEqual((one["request_token"], one["approval_eligible"]), (TOKEN, True))
+        self.assertEqual((two["request_token"], two["approval_eligible"]), ("", False))
+        self.assertEqual(set(three), KEYS)
+
+    def test_what_approval_status_says(self):
+        # "eligible" there is about a delegated approval; the owner's own is not held up by a missing delegation.
+        self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": False, "reasons": ["delegation_not_granted"]}), (TOKEN, True))
+        self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": True, "reasons": []}), (TOKEN, True))
+        self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": True, "reasons": ["delegation_not_granted", "readiness_missing"]}), (TOKEN, False))
+        for reasons in ("none", None, [1], [["x"]]):
+            self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": True, "reasons": reasons}), (TOKEN, False))
+        for status in (None, [], {"reasons": []}, {"request_token": None, "reasons": []}, {"request_token": "a b", "reasons": []},
+                       {"request_token": "<script>", "reasons": []}, {"request_token": "x" * 129, "reasons": []}):
+            self.assertEqual(ce.approval(status), ("", False))
+
+    def test_only_waiting_entries_are_asked_and_a_timeout_ends_the_asking(self):
+        asked = []
+
+        def harness(argv, deadline, env, step, limit):
+            asked.append(argv)
+            if argv[2] == "slow-1":
+                raise ce.Failure("timeout")
+            if argv[2] == "odd-1":
+                raise ce.Failure("approval_failed")
+            return b"not json" if argv[2] == "odd-2" else json.dumps({"request_token": TOKEN, "reasons": []}).encode()
+
+        listing = [raw("run-1", "running"), raw("ok-1", "awaiting_approval"), raw("odd-1", "awaiting_approval"),
+                   raw("odd-2", "awaiting_approval"), raw("Bad_ID", "awaiting_approval"), "text", raw("ok-2", "awaiting_approval"),
+                   raw("slow-1", "awaiting_approval"), raw("ok-3", "awaiting_approval")]
+        saved, ce.harness = ce.harness, harness
+        try:
+            found = ce.approvals(listing, 0, {})
+            self.assertEqual(ce.approvals({"contests": {}}, 0, {}), {})
+        finally:
+            ce.harness = saved
+        self.assertEqual(found, {"ok-1": (TOKEN, True), "ok-2": (TOKEN, True)})
+        self.assertEqual(asked, [["ach", "approval-status", i, "--json"] for i in ("ok-1", "odd-1", "odd-2", "ok-2", "slow-1")])
 
 
 if __name__ == "__main__":

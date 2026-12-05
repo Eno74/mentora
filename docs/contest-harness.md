@@ -18,12 +18,13 @@
 | 계정 | VM의 `contest` (uid 1006) | 로그인 셸, 암호, ssh 키가 없다. 관리자 로그인에서 `sudo -u contest`로만 쓴다. linger가 켜져 있어 부팅하면 컨테이너가 뜬다 |
 | 이미지 | `deploy/podman/contest-harness/Containerfile` | VM에서 빌드한다(arm64). 베이스 이미지는 digest, 포크는 커밋, omp는 버전과 SHA-256으로 고정. `ach`, omp, git, gh, tmux. 사용자 `contest`(65532) |
 | 컨테이너 | `contest-harness.container` → 사용자 유닛 `contest-harness.service` | 준비만 하고 잠들어 있는 상주 컨테이너. 일은 밖에서 `podman exec`로 시킨다 |
-| 정기 실행 | `contest-harness-autorun.timer` → `contest-harness-autorun.service` | 6시간마다(00·06·12·18시) `podman exec contest-harness ach autorun`. 켜져 있다 |
+| 정기 실행 | `contest-harness-autorun.timer` → `contest-harness-autorun.service` | 6시간마다(00·06·12·18시) `podman exec contest-harness ach autorun`. 2026-12-05 현재 꺼져 있다: 게이트는 소유자가 [대시보드 명령](#대시보드-명령-dashboard-command)의 `gate`로 시킬 때만 돈다 |
 | 데이터 | VM의 `/home/contest/contest-harness/data` → 컨테이너의 `/data`(= `$HOME`) | 유일한 마운트. omp 로그인, git·gh 설정, 하네스 체크아웃(`/data/contests/Contest-Harness`, 그 안의 `data/`에 설정·레지스트리·프로필), 공모전 폴더(`/data/contests/<이름>`) |
 | GitHub 토큰 | podman secret `contest-harness-gh-token` → 환경변수 `GH_TOKEN` | 전용 조직에만 쓸 수 있는 fine-grained 토큰. 지금은 토큰이 아닌 자리 표시 값이 들어 있다(3단계에서 바꾼다) |
 | egress 규칙 | `contest-harness-egress.nft`(컨테이너의 네트워크 네임스페이스), `contest-egress.nft`(VM, uid 1006) | 아래 [격리](#격리) |
-| VM 준비 | `setup.sh` (VM에서 root로) | 패키지, 자동 보안 업데이트, 계정, egress 규칙, linger, 데이터 디렉터리, 대시보드 내보내기. 아래 [1](#1-vm-준비-eno74-한-번) |
+| VM 준비 | `setup.sh` (VM에서 root로) | 패키지, 자동 보안 업데이트, 계정, egress 규칙, linger, 데이터 디렉터리, 대시보드 내보내기와 명령. 아래 [1](#1-vm-준비-eno74-한-번) |
 | 대시보드 내보내기 | VM의 계정 `contest-export`, `/usr/local/bin/contest-export` | ser8의 대시보드가 ssh로 하네스 상태를 JSON으로 읽어 간다. 그 키로는 이 명령 하나만 실행된다. 아래 [대시보드 내보내기](#대시보드-내보내기-dashboard-export) |
+| 대시보드 명령 | VM의 계정 `contest-command`, `/usr/local/bin/contest-command` | ser8의 대시보드가 ssh로 소유자의 명령(답, 승인, 하지 않기, 실행, 게이트, 멈춤)을 JSON으로 보낸다. 그 키로는 이 명령 하나만 실행된다. 아래 [대시보드 명령](#대시보드-명령-dashboard-command) |
 
 ### VM에 닿는 길
 
@@ -128,7 +129,7 @@ ssh contest-vm sudo bash contest-harness-setup/setup.sh
 
 스크립트가 하는 일(하나하나 출력하고, 이미 되어 있으면 `ok`만 출력한다. 다시 돌려도 된다):
 
-1. 패키지: `podman`, `passt`(pasta), `uidmap`, `nftables`, `unattended-upgrades`, `python3`(내보내기 프로그램).
+1. 패키지: `podman`, `passt`(pasta), `uidmap`, `nftables`, `unattended-upgrades`, `python3`(내보내기·명령 프로그램), `logrotate`(명령의 감사 로그).
 2. `/etc/apt/apt.conf.d/52contest-harness-upgrades.conf`와 apt 타이머: 보안 업데이트를 매일 설치하고, 재시작이 필요한 업데이트(커널 등)가 있으면 05:30에 VM을 재시작한다. 00시 실행은 그때 끝나 있고(5시간 한도) 06시 실행은 아직이다. 재시작하면 컨테이너는 부팅 때 다시 뜬다. 그때 돌던 공모전 세션은 끝나고 `ach recover`로 다시 연다.
 3. rpcbind를 끈다. NFS를 쓰지 않는데 모든 주소에서 듣고 있다.
 4. 시간대를 `Asia/Seoul`로 한다. 타이머의 시각과 컨테이너의 시계가 이 시간대를 따른다.
@@ -139,8 +140,9 @@ ssh contest-vm sudo bash contest-harness-setup/setup.sh
 9. `/home/contest/contest-harness/data`(700, contest)를 만든다.
 10. podman secret `contest-harness-gh-token`이 없으면 자리 표시 값으로 만든다. 유닛은 이 secret이 있어야 뜨고, 토큰은 소유자가 만들 것이기 때문이다. 이미 있는 secret은 읽지도 바꾸지도 않는다.
 11. 대시보드 내보내기: 계정 `contest-export`, `/usr/local/bin/contest-export`, `/etc/sudoers.d/contest-export`. 키는 `--export-key`를 줄 때만 넣는다([대시보드 내보내기](#대시보드-내보내기-dashboard-export)).
+12. 대시보드 명령: 계정 `contest-command`, `/usr/local/bin/contest-command`, `/etc/sudoers.d/contest-command`, 결과를 두는 `/var/lib/contest-command/state`(contest, 700), 감사 로그 `/var/log/contest-command/audit.log`(디렉터리는 root, 파일은 `contest-command:adm` 640. 이미 있는 로그는 바꾸지 않는다)와 `/etc/logrotate.d/contest-command`. 키는 `--command-key`를 줄 때만 넣는다([대시보드 명령](#대시보드-명령-dashboard-command)).
 
-끝에 스크립트가 root와 contest로 연결을, contest-export로 내보내기를 시험하고, 결과가 다르면 실패로 끝난다:
+끝에 스크립트가 root와 contest로 연결을, contest-export로 내보내기를, contest-command로 명령 프로그램을 시험하고, 결과가 다르면 실패로 끝난다:
 
 ```
 root     127.0.0.1:22        open     expected: open
@@ -150,6 +152,8 @@ contest  169.254.169.254:80  blocked  expected: blocked
 contest  example.com:443     open     expected: open
 export   sudo, other command refused  expected: refused
 export   /usr/local/bin/contest-export json     expected: json (error: container_unavailable before the first deploy)
+command  sudo, other command refused  expected: refused
+command  /usr/local/bin/contest-command bad_request expected: bad_request (an empty request, as the account and as contest)
 ```
 
 ## 2. 배포 (eno74)
@@ -276,15 +280,15 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 | 키 | `authorized_keys`에 한 줄: `restrict,command="/usr/local/bin/contest-export" <키>`. `restrict`가 포트 포워딩, 에이전트·X11 포워딩, 터미널, `~/.ssh/rc`를 막고, `command=`가 클라이언트가 보낸 명령 대신 내보내기 프로그램을 실행한다 |
 | 프로그램 | `/usr/local/bin/contest-export`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. contest가 아니면 `sudo -n -u contest /usr/local/bin/contest-export`로 자기 자신을 다시 실행한다 |
 | sudoers | `/etc/sudoers.d/contest-export`: `contest-export`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령, 다른 계정으로는 안 된다 |
-| contest로 하는 일 | `podman exec contest-harness`로 세 가지: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표) |
+| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰과 승인할 수 있는지) |
 
 컨테이너가 내놓는 것은 모두 조종된 에이전트가 썼을 수 있다고 본다(레지스트리와 보드는 `/data`의 파일이다).
 
 - 받은 것은 어떤 셸도 거치지 않는다. 명령은 고정된 인자 목록이고, 보드 경로는 `/…/BOARD.md` 꼴(영문·숫자·`._-/`)일 때만 `head`의 인자가 된다.
-- 한 명령에서 16MB까지만 읽고, 전체 55초(ssh 쪽에서 60초) 안에 끝나지 않으면 죽이고 `timeout`으로 답한다. 한 번에 하나만 돈다(겹치면 `busy`).
+- 한 명령에서 16MB까지만 읽고, 전체 55초(ssh 쪽에서 60초) 안에 끝나지 않으면 죽이고 `timeout`으로 답한다. 한 번에 하나만 돈다(겹치면 `busy`). [대시보드 명령](#대시보드-명령-dashboard-command)과도 같은 잠금을 써서, 명령이 도는 동안의 내보내기도 `busy`다.
 - 출력의 필드는 아래 계약의 것뿐이고 하나씩 이름으로 꺼내 검사한다. 레지스트리의 다른 필드(이력의 메모, 폴더, 저장소, 세션, 제출 기록, 승인 원문, 게이트의 나머지)는 옮기지 않는다. `data/profile.md`, 토큰, 모델 로그인은 읽지 않는다. 명령의 표준 오류는 버린다.
 - 조종된 에이전트는 계약의 필드 값(제목, 판정 근거 문장 등)을 바꿀 수는 있다. 대시보드는 이 값을 믿을 수 없는 글로 다뤄야 한다(HTML로 넣지 않는다, `url`은 `http(s)://`로 시작하는 것만 나온다).
-- `ach approval-status`는 부르지 않는다. 부를 때마다 결과물 해시를 다시 계산하고 공모전 폴더와 git 이력을 훑기 때문이다. 승인 대기 항목의 막힘 코드와 다음 조치는 보드의 표에 있고, 그것이 `attention`으로 나온다.
+- `ach approval-status`는 `awaiting_approval`인 항목에만, 맨 마지막에, 많아야 20건에 부른다. 부를 때마다 결과물 해시를 다시 계산하고 공모전 폴더와 git 이력을 훑기 때문이다. 남은 시간 안에 답이 오지 않으면 거기서 그만두고 문서는 그대로 나간다: 묻지 못했거나 답을 읽지 못한 항목은 `"request_token":""`, `"approval_eligible":false`다. 그 밖의 항목의 막힘 코드와 다음 조치는 보드의 표에 있고, 그것이 `attention`으로 나온다.
 
 ### 계약 (표준 출력, UTF-8 JSON 한 줄, version 1)
 
@@ -296,7 +300,8 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
    "type":str|null,"level":1-5|null,"priority":number|null,
    "questions":[str],"reasons":[str],
    "latest_score":{"stage":str,"total":number,"target":number,"verdict":str}|null,
-   "updated_at":RFC 3339|null}],
+   "updated_at":RFC 3339|null,
+   "request_token":str,"approval_eligible":bool}],        ← 이 줄의 둘은 state가 awaiting_approval인 항목에만 있다
  "attention":[{"id":str,"code":str,"next":str}]}
 ```
 
@@ -310,6 +315,7 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 - `questions`: `hold` 항목의 게이트 질문, 최대 3개. 다른 상태에서는 `[]`. `reasons`: 게이트 판정 근거, 최대 5개.
 - `latest_score`: 점수 이력의 마지막 기록. `total`·`target`이 수가 아니거나 `stage`가 없으면 `null`.
 - `attention`: 보드의 "사용자 확인 필요" 표에서, `entries`의 `id`와 맞는 줄만(최대 500줄). `code`는 막힘 코드를 `, `로 이은 것(예: `readiness_missing, needs_user_input`. 없으면 `none`), `next`는 다음 조치 코드(예: `user_submit_approval`, `user_plan_review`, `user_input`, `inspect_runtime`). 코드는 `[a-z0-9_:]`만 받는다.
+- `request_token`, `approval_eligible`: `awaiting_approval`인 항목에만 있다(다른 항목에는 키가 없다). `request_token`은 `ach approval-status`의 값으로, 작업 판·제출 준비 기록·점수·규칙 기준 가운데 하나라도 바뀌면 달라진다(`[A-Za-z0-9._:-]{1,128}`, 읽지 못하면 `""`). 대시보드는 승인 요청에 이 값을 `expected_request`로 돌려보낸다. `approval_eligible`은 소유자가 지금 승인할 수 있는지다: 토큰이 있고 `ach approval-status`의 `reasons`에 `delegation_not_granted` 말고는 아무것도 없을 때 `true`. 그 명령의 `eligible`은 위임 승인의 자격이라 위임을 꺼 둔 이 배포에서는 늘 `false`이고, 그래서 쓰지 않는다.
 - 크기: 1,000,000바이트 이하. 넘으면 오래된 것부터 뺀다. 먼저 30일 넘게 바뀌지 않은 `discovered`·`skipped`·`duplicate`·`closed`, 다음에 그 네 상태의 나머지, `rejected`, 그 밖의 상태, 마지막에 `awaiting_approval`·`plan_review`·`hold`·`running`. 빠진 수는 `counts`의 합과 `entries`의 길이의 차다. 285건에서 0.11MB였다.
 
 ### 키 넣기, 바꾸기, 없애기
@@ -345,6 +351,141 @@ ssh -i <키> -N -L 18022:127.0.0.1:22 contest-export@<주소>  # 연결하면 op
 
 이 키가 새도 할 수 있는 일은 이 문서를 받는 것뿐이다. VM의 보안 목록이 ser8의 주소에서 오는 22번만 받으므로, 그것도 ser8에서만 된다. 프로그램을 고쳤을 때는 0단계의 두 줄로 다시 보내고 `setup.sh`를 돌린다(키는 그대로다).
 
+## 대시보드 명령 (dashboard command)
+
+내보내기가 읽는 길이고, 이것이 쓰는 길이다. 소유자가 대시보드에서 한 일(Discord 스레드의 "답하기" 버튼과 입력 창, 대시보드 화면의 버튼)을 ser8의 대시보드가 VM에 ssh로 보낸다. 요청 JSON 하나가 표준 입력으로 가고 응답 JSON 하나가 표준 출력으로 온다. 방향은 여전히 ser8 → VM의 ssh뿐이다. 소유자의 글은 공모전 세션으로만 간다: 이 길 위에서 그 글을 읽고 답을 지어내는 모델은 없다.
+
+```sh
+ssh -T -i <대시보드의 명령 키> contest-command@<VM의 주소> < request.json     # 명령을 붙여도 무시된다
+```
+
+### 계약 v1 (규범)
+
+아래는 계약의 원문이고, 대시보드 쪽 호출자와 VM 쪽 프로그램이 함께 따르는 기준이다. 바꿀 때는 여기와 프로그램과 호출자를 함께 바꾼다. 원문이 정하지 않았거나 나중에 덧붙은 줄이 앞 줄을 고친 곳을 VM 쪽이 어떻게 채웠는지는 그 아래 [VM 쪽이 계약을 채운 방식](#vm-쪽이-계약을-채운-방식)에 있다.
+
+**Contest command channel — contract v1 (ser8 dashboard → Oracle VM)**
+
+Transport: `ssh -i /home/dashboard/.ssh/contest-command -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/home/dashboard/.ssh/contest-export.known_hosts contest-command@<vm>`; the request JSON is written to stdin (≤ 16 KiB, UTF-8); the VM side is a forced command, SSH_ORIGINAL_COMMAND ignored. Timeout 90 s. One request per connection.
+
+Request:
+```
+{"version":1,
+ "request_id":"<uuid v4>",            // idempotency key; a repeated id returns the stored result, never re-executes
+ "id":"[a-z0-9-]+",                   // contest id
+ "action":"answer|choose_concept|approve_plan|approve_submit|skip|launch|gate|stop|stop_all|resume_all",
+ "text":"<owner's literal words, ≤4000 chars>",   // required for answer, approve_plan, approve_submit, skip; optional otherwise
+ "concept":1|2|3,                      // choose_concept only
+ "expected_request":"<request_token>", // approve_submit only; must equal current ach approval-status request_token
+ "by":"discord:<user id>|dashboard:<email>"}
+```
+Response (stdout, also on failure; exit 0 when ok, 1 otherwise):
+```
+{"version":1,"request_id":"...","ok":true|false,"code":"<stable code>","message":"<fixed Korean sentence chosen by the VM script, never model/page text>","state":"<contest state after>"|null}
+```
+Codes: ok, duplicate, bad_request, unknown_id, wrong_state, stale_request (token mismatch), busy, capacity, harness_error, timeout.
+
+Action semantics (VM side):
+- answer: deliver the owner's text to the contest session as a quoted user reply (stored under the contest folder `.private/user-replies.jsonl` with request_id, time, by). If the session is not running and the state is running/plan_review/awaiting_approval, reopen it with `ach restart <id>` (same conversation) and a fixed launch message telling it to read the new reply. Never interpreted as an approval.
+- choose_concept: same as answer with a fixed text "사용자가 콘셉트 N번을 골랐다".
+- approve_plan: only in plan_review; `ach approve <id> --note-file <file with the owner's text>`.
+- approve_submit: only in awaiting_approval and only if `ach approval-status` is eligible and its request_token == expected_request; `ach approve <id> --note-file ...` (never --delegated). Then notify the session the same way as answer (fixed text).
+- skip: `ach transition <id> skipped --note-file ...` from discovered/gate_pass/hold/routed only.
+- launch: only gate_pass/routed; `ach route` if needed then `ach launch` (capacity enforced by ach; no --force).
+The export (contract v1) gains, for awaiting_approval entries only, "request_token" (string) and "approval_eligible" (bool); additive, version stays 1.
+- gate (added 12-04, owner: gates run only on the owner's button): run one harness gate round on demand — `ach tick` (collect) + ContestGate for at most N=4 discovered entries nearest the deadline that are not already past due, as the scheduled automation would, but only when invoked; refuse with code `capacity` when `omp usage` shows the 5-hour window ≥ 70 % used. `id` is "all" for this action. Long-running: start it detached and return `ok` immediately; progress shows up in the export.
+- launch also refuses with `capacity` when the 5-hour window ≥ 70 % used.
+- 12-04 finding: headless sessions cannot be resumed in the same conversation (`omp --restore requires an interactive terminal`), so `ach restart` fails for runner omp + workspace headless. For answer/choose_concept/approve_* notifications, start a NEW headless run in the contest folder with a fixed prompt: read CONTEST.md, the last checkpoint, docs and `.private/user-replies.jsonl`, then continue from the checkpoint. (Or switch the workspace to tmux.)
+- stop (added 12-05, owner): stop the contest's running session (kill its process group via the recorded handle; state stays as is, a later answer/launch starts a new run). `id` = contest id.
+- stop_all (added 12-05, owner's emergency stop): `id` = "all". Set new_work_frozen true, stop every contest session and any running gate round. Always allowed (no capacity check).
+- resume_all: `id` = "all". Set new_work_frozen false (does not start anything by itself).
+
+### 무엇이 실행되는가
+
+내보내기와 같은 꼴이고, 계정과 키는 따로다. 내보내기 키로는 명령을 보낼 수 없고 명령 키로는 내보내기를 읽을 수 없다.
+
+| 무엇 | 어떻게 |
+|---|---|
+| 계정 | VM의 `contest-command`(시스템 계정, 암호 없음, 셸 `/bin/sh`). 홈 `/var/lib/contest-command`와 `.ssh/authorized_keys`는 root의 것이라 이 계정이 키를 더하지 못한다 |
+| 키 | `authorized_keys`에 한 줄: `restrict,command="/usr/local/bin/contest-command" <키>` |
+| 프로그램 | `/usr/local/bin/contest-command`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. 두 번 돈다. `contest-command`로는 표준 입력에서 16 KiB까지(10초 안에) 읽고, 모든 필드를 검사하고, 통과한 요청만 `sudo -n -u contest /usr/local/bin/contest-command`의 표준 입력으로 넘기고, 감사 로그에 한 줄을 쓴다. `contest`로는 잠금을 잡고, `request_id`를 찾아보고, 행동 하나를 `podman exec contest-harness`로 수행한다 |
+| sudoers | `/etc/sudoers.d/contest-command`: `contest-command`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령(내보내기 프로그램 포함), 다른 계정으로는 안 된다 |
+| 잠금 | 내보내기와 같은 파일(`/run/user/1006/contest-export.lock`). 명령끼리도, 명령과 내보내기도 겹치지 않는다. 기다리지 않고 `busy`로 답한다. `busy`는 결과로 남기지 않으므로 같은 `request_id`로 다시 보내면 된다 |
+| 결과 | `/var/lib/contest-command/state/results.json`(contest의 것, 컨테이너의 볼륨 밖). 마지막 1000건의 `request_id`와 요청의 해시와 응답. 수행하기 전에 "받았다"를 먼저 적고, 끝나면 응답을 적는다 |
+| 감사 로그 | `/var/log/contest-command/audit.log`. 디렉터리는 root의 것이고 파일은 `contest-command:adm` 640이다: contest가 되기 전의 계정이 쓰므로, 컨테이너를 돌리는 contest는 이 파일을 고치지 못한다. 요청마다 JSON 한 줄: `at`, `request_id`, `id`, `action`, `by`, `ok`, `code`, `detail`(걸린 단계의 코드. 예: `bad_text`, `frozen`, `approve_failed`, `first_ok`), `state`, `ms`. 소유자의 글은 적지 않고, 검사에서 떨어진 필드는 `null`이다. 이 파일을 열 수 없으면 아무것도 수행하지 않는다(`harness_error`). `logrotate`가 달마다 돌리고 12개를 남긴다 |
+| 컨테이너 안에서 | `ach`와 `omp usage`는 고정된 인자 목록으로 부른다. 파일과 프로세스를 다루는 일(답 붙이기, 세션 띄우기·찾기·끝내기, 게이트 회차)은 프로그램에 들어 있는 도우미를 `python3 -I -c <소스>`로 돌리고 지시를 JSON으로 표준 입력에 준다. VM 쪽 프로그램은 볼륨 아래의 경로를 스스로 열지 않으므로, 거기 심어 둔 링크는 컨테이너 밖으로 이어지지 않는다 |
+
+컨테이너는 조종됐다고 보고, 요청은 소유자의 권한이라고 본다.
+
+- **인자가 되는 것은 정규식을 통과한 값뿐이다.** 공모전 id(`[a-z0-9-]{1,100}`), `request_id`(소문자 UUID v4), `by`(`discord:<숫자>` 또는 `dashboard:<메일 주소>`). 소유자의 글은 어떤 셸도 인자도 거치지 않는다: `ach`에는 표준 입력으로 가고(`--note-file /dev/stdin`. 볼륨의 파일을 거치지 않으니 `ach`가 읽기 전에 바꿔치기할 틈이 없다), 세션에는 공모전 폴더의 `.private/user-replies.jsonl`로 간다.
+- **검사.** UTF-8 JSON 객체 하나, 16 KiB 이하, 같은 키 두 번 금지, 계약에 없는 키 금지. `version`은 정수 1, `action`은 열 가지 가운데 하나, `id`는 위의 꼴(`gate`·`stop_all`·`resume_all`은 `"all"`만). `text`는 4000자 이하이고 탭·줄바꿈 말고는 제어 문자가, 그리고 짝 없는 서로게이트가 없어야 하며, 필요한 행동에서는 공백뿐이면 안 된다. `concept`은 `choose_concept`에만, 정수 1~3. `expected_request`는 `approve_submit`에만, `[A-Za-z0-9._:-]{1,128}`. 하나라도 어긋나면 `bad_request`이고 메시지 끝에 걸린 곳이 붙는다(`size`, `json`, `fields`, `version`, `request_id`, `action`, `id`, `by`, `text`, `concept`, `expected_request`).
+- **컨테이너가 내놓는 것**은 크기를 재고(목록 16MB, 그 밖 64KB) JSON으로 읽어 이름으로 꺼낸다. 표준 오류는 버린다. 응답의 `message`는 프로그램에 적힌 문장 가운데 하나이고 `state`는 13개 상태 가운데 하나이거나 `null`이다.
+- **넘지 않는 선.** 승인에 `--delegated`를, 실행에 `--force`를 붙이지 않는다. 설정을 바꾸는 행동은 `stop_all`과 `resume_all`뿐이고 바꾸는 키는 `new_work_frozen` 하나다. `delegation`과 그 밖의 설정은 어떤 행동도 건드리지 않는다.
+- **시간.** 요청 하나의 모든 명령이 80초(ssh 쪽에서 86초, 호출자는 90초) 안에 끝나지 않으면 `timeout`이다. 컨테이너 안의 명령도 `timeout`으로 감싸 같이 끝낸다. 중간에 끊긴 요청의 `request_id`는 다시 수행되지 않으므로(아래), 상태를 본 뒤 새 `request_id`로 보낸다.
+- 여기서 띄운 세션과 게이트 회차는 정기 실행처럼 `oom_score_adj` 500으로 돈다.
+
+### VM 쪽이 계약을 채운 방식
+
+| 행동 | 받는 상태 | 하는 일 |
+|---|---|---|
+| `answer` | `running`, `plan_review`, `awaiting_approval` | `.private/user-replies.jsonl`에 `{"request_id","at","by","action":"answer","text"}` 한 줄을 붙이고, 세션이 돌고 있지 않으면 새 실행을 띄운다. 다른 상태는 `wrong_state`다(읽을 세션이 없는 답을 말없이 쌓아 두지 않는다) |
+| `choose_concept` | 같다 | 같다. `text`는 고정 문장 `사용자가 콘셉트 N번을 골랐다`, 그리고 `"concept":N`. 요청에 `text`가 있으면 `note`로 붙는다 |
+| `approve_plan` | `plan_review` | `ach approve <id> --note-file /dev/stdin --by <by>`. 상태가 `running`이 된 것을 확인한 뒤, 고정 문장과 소유자의 글(`note`)을 한 줄로 붙이고 새 실행을 띄운다 |
+| `approve_submit` | `awaiting_approval` | `ach approval-status`의 토큰이 `expected_request`와 다르면 `stale_request`, 막힘이 있으면 `wrong_state`. 아니면 `ach approve <id> --note-file /dev/stdin --by <by>`, 그리고 다시 `ach approval-status`: 토큰이 그대로이고 `submit_approval_valid`여야 `ok`다. 그 뒤 `approve_plan`처럼 세션에 알린다 |
+| `skip` | `discovered`, `gate_pass`, `hold`, `routed` | `ach transition <id> skipped --note-file /dev/stdin --by <by>` |
+| `launch` | `gate_pass`, `routed`, 그리고 도는 세션이 없는 `running` | 동결 중이면 `wrong_state`, 5시간 사용량이 70% 이상이면 `capacity`. `gate_pass`·`routed`: `ach capacity`에서 그 레벨의 빈자리가 0이면 `capacity`, 아니면 (`gate_pass`일 때 `ach route <id>` 뒤) `ach launch <id>`. `running`: 새 실행을 띄운다. 세션이 돌고 있으면 `wrong_state` |
+| `gate` | (`id`는 `"all"`) | 동결 중이면 `wrong_state`, 5시간 사용량이 70% 이상이면 `capacity`, 회차가 이미 돌고 있으면 `wrong_state`. 아니면 회차를 떼어 띄우고 바로 `ok` |
+| `stop` | 어느 상태든 | 그 공모전의 세션을 끝낸다. 도는 것이 없어도 `ok`다(메시지가 다르다). 상태는 그대로다 |
+| `stop_all` | (`"all"`) | `ach config set new_work_frozen true`를 먼저 하고, 모든 공모전 세션과 게이트 회차를 끝낸다 |
+| `resume_all` | (`"all"`) | `ach config set new_work_frozen false`. 아무것도 띄우지 않는다 |
+
+- **메모.** `ach`가 기록하는 메모는 소유자의 글 그대로이고, 그 아래에 한 줄이 붙는다: `(contest-command: by <by>, request <request_id>, at <시각>)`. `--by`는 요청의 `by`다. 승인 기록과 이력에 누가 언제 보냈는지가 남는다.
+- **새 실행.** 계약의 12-04 줄대로 `ach restart`를 쓰지 않는다. `ach launch`가 만드는 것과 같은 명령을 컨테이너 안에서 새 세션으로 띄운다: `ACH_SESSION=<id>`와 함께 `omp --cwd <폴더> -p [--config .harness/omp-preset.yml | --model <model_by_level>] <runner_args.omp> @.harness/launch-prompt.md "<고정 문장>"`. 프리셋은 실행 때 쓴 파일이 남아 있을 때만, 지시문은 있을 때만 붙는다. 고정 문장은 이것이 새 실행이고 이전 대화가 이어지지 않음을 알리고, `CONTEST.md`, 마지막 체크포인트(`ach checkpoint <id>`), `docs/`와 산출물, `.private/user-replies.jsonl`을 읽고 체크포인트에서 이어 가라고 하며, 사용자의 말은 인용으로만 다루고 승인은 `ach`에 기록된 것만 유효하다고, 멈추기 전에 답 파일에 새 줄이 있는지 다시 보라고 한다. 들어가는 값은 id와 `request_id`뿐이다. 출력은 `ach launch`의 세션처럼 `.harness/session.log`에 붙으므로 `ach peek`으로 보인다. 띄운 프로세스는 `.private/command-session.json`에 적어 둔다(`ach`의 레지스트리에는 적을 길이 없어 `ach reconcile`은 이 실행을 보지 못하고 `missing`이라고 한다). 러너가 `omp`, 작업 환경이 `headless`일 때만 한다(아니면 `harness_error`).
+- **세션이 도는지.** `ach`가 기록한 handle(`pid:<pid>/<시작 시각>:…`)과 `.private/command-session.json`의 프로세스 그룹이 살아 있고 그 pid의 시작 시각이 기록과 같은지, 또는 `ACH_SESSION=<id>`를 환경에 가진 프로세스가 있는지로 본다. `stop`은 그 그룹들과 그 프로세스들에 SIGTERM을 보내고, 5초 뒤에도 남은 것에 SIGKILL을 보낸다. 시작 시각이 다른 pid(다시 쓰인 번호)와 pid 1은 건드리지 않는다. 모두 컨테이너 안에서 컨테이너의 사용자로 한다.
+- **게이트 회차.** 컨테이너 안에서 `flock -n -o /tmp/contest-harness-autorun.lock timeout -k 60 3h …`로 떼어 돈다. 정기 실행(`contest-harness-autorun.service`)과 같은 잠금이라 둘이 겹치지 않는다. 차례: `ach tick --json`(수집) → `ach list --state discovered --json`에서 마감이 지나지 않은 항목을 마감이 가까운 순으로(마감 없는 것은 맨 뒤) 4건까지 고름 → 그 id만 적은 고정 지시문으로 `omp -p` 한 번(항목 하나에 `ContestGate` 하나. 지시문은 포크의 `automation.md`에서 가져온 글 다루는 규칙과 게이트 단계만이고, 수집·실행·승인·정리·설정 변경을 하지 말라고 한다) → `ach board --json`. 고르는 것은 모델이 아니라 도우미다. 로그는 `data/logs/gate-<시각>.log`. 결과는 내보내기의 `counts`와 항목 상태로 보인다.
+- **`stop_all`이 끝내는 것.** `ACH_SESSION`을 환경에 가진 모든 프로세스, 기록된 세션의 프로세스 그룹, 이 채널이 띄운 게이트 회차(`CONTEST_COMMAND_ROUND`), `ach autorun`과 그 아래의 프로세스. 컨테이너의 첫 프로세스와 손으로 `podman exec`한 다른 것(예: `ach chat`)은 그대로다.
+- **승인할 수 있는지.** `approve_submit`과 내보내기의 `approval_eligible`은 같은 기준이다: `ach approval-status`의 `reasons`에 `delegation_not_granted` 말고는 없을 것. 그 명령의 `eligible`은 위임 승인의 자격이라 위임을 꺼 둔 이 배포에서는 늘 `false`다. `ach approve`가 쓰기 직전에 제 조건을 다시 검사한다.
+- **같은 `request_id`.** 수행은 한 번이다. 다시 오면 `code`는 `duplicate`, `ok`와 `state`는 처음 결과의 것, `message`는 "이미 처리한 요청입니다. 처음 결과: <처음 메시지>"다. 같은 `request_id`인데 요청 내용이 다르면 `duplicate`에 `ok: false`다. 처음 요청이 끝나기 전에 끊겼어도(결과를 적지 못함) 다시 수행하지 않고 `duplicate`에 `ok: false`로 답한다. `bad_request`와 `busy`는 남기지 않는다.
+- **`state`.** 행동 뒤의 상태다. `"all"` 행동, `bad_request`, `busy`, `unknown_id`, 그리고 어디까지 갔는지 모르는 실패(`timeout`, 대부분의 `harness_error`)에서는 `null`이다.
+- **표준 오류의 한 줄.** 명령 없이 ssh를 부르면 클라이언트가 터미널을 청하고 `Pseudo-terminal will not be allocated…`를 찍는다. `-T`를 주면 찍지 않는다.
+
+### 한계
+
+- **도는 세션에 보낸 답.** headless 세션에는 말을 넣을 길이 없다. 세션이 돌고 있으면 답은 파일에 붙기만 하고, 그 세션이 파일을 볼 때 읽힌다. 이 채널이 띄운 실행은 멈추기 전에 다시 보라는 말을 들었지만, `ach launch`로 뜬 첫 실행은 그 파일을 모른다. 그 실행이 끝난 뒤 `launch`(또는 답을 한 번 더)로 새 실행을 띄우면 읽는다.
+- **`approve_submit`의 틈.** `ach approve`는 사용자 승인에 기대 토큰을 받지 않는다(위임 승인에만 받는다). 그래서 앞뒤로 토큰을 본다. 사이에 바뀌었으면 `stale_request`로 답하고 기록된 승인을 확인하라고 알린다. 이 확인이 잡는 것은 승인하려는 사이 세션이 새 점수나 준비 기록을 남긴 경우다. 조종된 에이전트는 레지스트리를 직접 고칠 수 있고([막지 못하는 것](#막지-못하는-것)), 그것은 이 채널이 막지 못한다.
+- **`stop`, `stop_all`.** 프로세스 그룹과 환경의 표지로 찾는다. 표지를 지우고 세션을 떠난 프로세스는 찾지 못한다. 컨테이너 안을 남김없이 끝내려면 `vm systemctl --user restart contest-harness`다.
+- **`--score-ok`로 들어온 승인 대기.** `ach approval-status`가 점수 이유를 내므로 `approval_eligible`이 `false`이고 이 채널로 승인되지 않는다. 터미널에서 `ach approve`로 한다.
+- **이 키가 새면.** 할 수 있는 일은 계약의 열 가지이고, 거기에는 승인(사용자 승인으로 기록된다)과 실행이 들어 있다. 내보내기 키보다 무거운 키다. ser8의 `dashboard` 계정에만 두고, 의심되면 바로 `--no-command-key`로 지운다. VM의 보안 목록이 ser8의 주소에서 오는 22번만 받으므로 ser8 밖에서는 쓰지 못한다.
+
+### 키 넣기, 바꾸기, 없애기 (명령)
+
+내보내기 키와 같은 절차이고 옵션 이름만 다르다. 두 키는 서로 다른 파일에 있고, 한 옵션은 제 파일만 바꾼다.
+
+```sh
+# 소유자, ser8에서 dashboard로: 암호 없는 전용 키
+sudo -u dashboard ssh-keygen -t ed25519 -N '' -C dashboard-contest-command -f /home/dashboard/.ssh/contest-command
+sudo cat /home/dashboard/.ssh/contest-command.pub        # 이 한 줄을 eno74에게
+
+# eno74, ser8의 저장소 루트에서: 공개 키를 VM에 보내고 넣는다
+git archive HEAD deploy/podman/contest-harness | ssh contest-vm 'rm -rf contest-harness-setup && mkdir contest-harness-setup && tar -x -C contest-harness-setup --strip-components=3'
+ssh contest-vm 'cat > contest-harness-setup/command.pub' < <공개 키 파일>
+ssh contest-vm sudo bash contest-harness-setup/setup.sh --dry-run --command-key contest-harness-setup/command.pub
+ssh contest-vm sudo bash contest-harness-setup/setup.sh --command-key contest-harness-setup/command.pub
+```
+
+- **바꾸기**: 새 공개 키로 같은 명령. **없애기**: `ssh contest-vm sudo bash contest-harness-setup/setup.sh --no-command-key`(급하면 `ssh contest-vm sudo rm /var/lib/contest-command/.ssh/authorized_keys`). 옵션 없이 돌리면 있는 키를 그대로 둔다.
+- 대시보드 쪽(소유자): 호스트 키는 내보내기에 쓰는 `known_hosts` 파일을 같이 쓴다(계약의 Transport 줄).
+
+확인(키를 가진 쪽에서):
+
+```sh
+ssh -T -i <키> contest-command@<주소> < /dev/null          # {"version":1,"request_id":null,"ok":false,"code":"bad_request",...
+ssh -T -i <키> contest-command@<주소> id < /dev/null       # 같은 응답. id는 실행되지 않는다
+printf '%s' '{"version":1,"request_id":"<새 uuid v4>","id":"no-such-id","action":"stop","by":"discord:1"}' | ssh -T -i <키> contest-command@<주소>   # "code":"unknown_id"
+ssh contest-vm sudo tail -n 3 /var/log/contest-command/audit.log
+```
+
+프로그램을 고쳤을 때는 0단계의 두 줄로 다시 보내고 `setup.sh`를 돌린다(키, 결과, 감사 로그는 그대로다).
+
 ## 옛 러너에서 옮기기 (나중에, 소유자)
 
 옛 러너는 ser8의 `contest` 계정에서 돈다(`docs/deploy.md`). 새 하네스의 게이트 판정을 충분히 본 뒤에 한다. 새 하네스는 대시보드에 보고하지 않고 대시보드가 읽어 간다([대시보드 내보내기](#대시보드-내보내기-dashboard-export)). 옛 러너를 멈추면 대시보드의 러너 상태는 30분 뒤부터 "보고 없음"이 된다. 아래는 모두 ser8에서 한다.
@@ -370,6 +511,8 @@ vm systemctl --user daemon-reload
 
 소유자: GitHub에서 토큰을 폐기하고, 모델 제공자 쪽에서 이 로그인을 끊는다. VM에 남는 것은 데이터(`/home/contest/contest-harness/data`)와 secret(`vm podman secret rm contest-harness-gh-token`)이다. 다 없애려면 클라우드 콘솔에서 VM을 지운다. `setup.sh`에는 되돌리는 옵션이 없다.
 
+대시보드가 더 들어오지 못하게만 하려면 두 키를 지운다: `ssh contest-vm sudo bash contest-harness-setup/setup.sh --no-export-key --no-command-key`.
+
 ## 확인한 것
 
 VM에서 본 것이다(2026-12-04, Ubuntu 24.04 arm64, podman 4.9.3). ser8에서는 이미지를 빌드하지 않았고 컨테이너도 띄우지 않았으며 root로 실행한 것이 없다.
@@ -392,6 +535,7 @@ VM에서 본 것이다(2026-12-04, Ubuntu 24.04 arm64, podman 4.9.3). ser8에서
 | 정기 실행 | 타이머가 켜져 있고 다음 실행이 잡혀 있음. 로그인 전에 손으로 돌리면 규칙을 다시 넣은 뒤 omp가 `No default model selected`로 끝나고 유닛은 종료 코드 1 |
 | 하네스 | `ach doctor`: 체크아웃·버전·설정·runner·workspace ok, 저장소는 `eno74-contests`에 만든다(남는 실패는 git 작성자 정보, 4단계. `gh` 줄은 토큰이 있는지만 본다). `ach capacity`: 세션 1개, 워커 1명, 메모리 5.1GB에서 1.5GB를 뺀 예산 3.6GB |
 | 대시보드 내보내기 | `setup.sh --export-key`로 시험용 키를 넣고 ser8에서: 명령 없이 0.11MB의 JSON(285건, 모두 `discovered`, `attention` 0건), 1.3초. `id; cat /etc/passwd`나 `$(id >&2); sh -i`를 붙여도 같은 문서. `-tt`: `PTY allocation request failed`. `-L`: `open failed: administratively prohibited`. `-R`: `remote port forwarding failed`. sftp·scp: 문서만 돌아와 실패. 관리자 키로 `contest-export` 로그인: `Permission denied`. 셋을 동시에: 하나는 문서, 둘은 `busy`. `contest-export`로 `sudo -n -u contest id`, 인자를 붙인 실행, `sudo -n id`: 거절. 다시 실행: `done: 0 change(s)`. 그 뒤 `--no-export-key`로 시험용 키를 지웠고 그 키는 `Permission denied`. 지금 VM에는 키가 없다(소유자의 키를 넣기 전) |
+| 대시보드 명령 (2026-12-05) | `setup.sh`: `--dry-run`이 바꿀 것 10건, 실행 10건, 다시 실행 `done: 0 change(s)`, 끝의 시험은 [1](#1-vm-준비-eno74-한-번)의 `command` 두 줄. `--command-key`로 시험용 키를 넣고 ser8에서: `id; cat /etc/passwd`나 `$(id >&2); sh -i`를 붙여도 `bad_request` 응답이고, 요청과 함께 `ach config set …`을 붙여도 요청만 처리된다. `-tt`: `PTY allocation request failed`. `-L`: `open failed: administratively prohibited`. `-R`: `remote port forwarding failed`. sftp·scp: 응답만 돌아와 실패. 관리자 키로 `contest-command`, 시험용 키로 `contest-export`·`ubuntu`·`contest`: `Permission denied`. 깨진 JSON, 17 KiB, 없는 행동, 계약에 없는 키(`dry_run`): `bad_request`(0.7초). 없는 id: `unknown_id`. 그리고 시험용 레지스트리 항목 하나(`ach add`, 저장소 없이 라우팅)로 행동마다: **skip** `routed`→`skipped`, 메모에 넣은 `$(touch …)`·백틱·따옴표가 글자 그대로 기록되고 실행되지 않음. 같은 `request_id`를 다시: `duplicate`이고 한 번만 수행됨. 같은 `request_id`로 다른 요청: `duplicate`, `ok: false`. **launch** `routed`→`running`(실제 `ach launch`, 3.9초), 다시 launch는 `wrong_state`. **stop**: omp가 SIGTERM으로 끝남, 다시 stop은 `ok`("돌고 있는 세션이 없습니다"). `running`에서 launch: 새 실행(`ACH_SESSION`, `oom_score_adj` 500). 도는 동안 **answer**: 파일에 붙기만 함. 멈춘 뒤 answer: 새 실행이 10초 안에 `.private/user-replies.jsonl`을 읽고 답이 시킨 파일을 씀(먼저 온 답 안의 `$(id)`는 실행하지 않았고 승인으로 보지 않았다고 스스로 적음). **choose_concept**: 고정 문장과 `concept`, `note`. `plan_review`에서 **approve_plan**: `running`, 승인 기록에 `by`와 원문. `awaiting_approval`에서 내보내기에 `request_token`과 `approval_eligible: true`(그 항목에만. `ach approval-status`의 `eligible`은 `false`, `reasons`는 `delegation_not_granted`). 옛 토큰으로 **approve_submit**: `stale_request`, 승인 기록 없음. 맞는 토큰: `ok`, `submit_approval_valid: true`, 위임 표시 없음. 그 뒤의 answer는 승인을 더하지 않음. 상태가 맞지 않는 행동(`discovered`에서 approve_plan·answer·launch·approve_submit, 건너뛴 뒤의 skip, `plan_review`에서 skip, `running`에서 approve_plan): `wrong_state`. 셋을 동시에: 하나는 `ok`, 둘은 `busy`. 잠금을 쥐고 있는 동안: 내보내기도 명령도 `busy`. 동결 중 **gate**: `wrong_state`. **resume_all** 뒤 gate: 회차가 뜸(`flock … timeout … ach tick --json`), 다시 gate는 `wrong_state`. **stop_all**: 동결되고 회차와 세션이 끝남, 레지스트리는 그대로(수집이 끝나기 전에 멈췄다). 요청 하나에 0.7~2초. 끝난 뒤: 시험 항목(`manual-example-invalid-contest-command-test`)은 `skipped`로 남겼고 그 폴더는 지웠다. 시험용 키는 `--no-command-key`로 지웠고 그 키는 `Permission denied`. 동결은 시험 전처럼 켜져 있다. 지금 VM에는 명령 키가 없다(소유자의 키를 넣기 전) |
 
 일회용 컨테이너 시험을 다시 하려면(VM의 관리자 로그인으로 한다. root도 contest도 쓰지 않고, 유닛 파일에서 플래그를 읽어 일회용 컨테이너를 띄우고 지운다. 이미지 뒤에 주소를 더 적으면 그 주소도 답하지 않는지 본다):
 
@@ -402,6 +546,6 @@ git archive HEAD | ssh contest-vm 'rm -rf harness-src && mkdir harness-src && ta
   podman rmi localhost/harness-contest-harness:test; cd .. && rm -rf harness-src'
 ```
 
-CI(`container` 작업, x86-64 러너)는 버리는 러너에서 `setup.sh`를 실제로 돌린다: `--dry-run`이 아무것도 바꾸지 않는지, 실행 뒤 uid 1006이 `127.0.0.1:22`와 `169.254.169.254:80`에 닿지 못하고 `example.com:443`에는 닿는지, 두 번째 실행이 아무것도 바꾸지 않는지, `contest-export`가 내보내기 말고는 sudo로 실행하지 못하고 컨테이너가 없을 때 `container_unavailable`로 답하는지, `--export-key`가 키 한 줄만 넣고 옵션이 붙은 줄·개인 키·두 줄을 거절하는지. 내보내기 문서를 만드는 부분은 `test-export.py`가 시험한다(필드 고르기, 문자열·시각·주소 정리, 보드 표 읽기, 크기 한도). 그리고 이미지를 빌드해 `test-isolation.sh`를 돌린다. arm64 이미지는 CI가 아니라 VM의 배포가 빌드한다.
+CI(`container` 작업, x86-64 러너)는 버리는 러너에서 `setup.sh`를 실제로 돌린다: `--dry-run`이 아무것도 바꾸지 않는지, 실행 뒤 uid 1006이 `127.0.0.1:22`와 `169.254.169.254:80`에 닿지 못하고 `example.com:443`에는 닿는지, 두 번째 실행이 아무것도 바꾸지 않는지, `contest-export`가 내보내기 말고는 sudo로 실행하지 못하고 컨테이너가 없을 때 `container_unavailable`로 답하는지, `--export-key`가 키 한 줄만 넣고 옵션이 붙은 줄·개인 키·두 줄을 거절하는지. `contest-command`도 같은 식으로: sudo로 제 프로그램만 실행하는지, 컨테이너가 없을 때 검사를 통과한 요청이 `harness_error`로, 같은 `request_id`가 다시 오면 `duplicate`로, 없는 행동이 `bad_request`로 답하고 셋 다 감사 로그에 남는지, `--command-key`가 제 파일만 바꾸는지. 내보내기 문서를 만드는 부분은 `test-export.py`가 시험한다(필드 고르기, 문자열·시각·주소 정리, 보드 표 읽기, 크기 한도, 승인 대기 항목의 토큰). 명령 프로그램은 `test-command.py`가 `podman`·`ach`·`omp`의 대역을 두고 실제로 돌려 시험한다: 요청 검사, 행동마다 `ach`에 가는 인자와 표준 입력, 답 파일과 띄운 실행의 인자·환경, 상태·토큰·사용량·동결에 따른 거절, 세션 끝내기(다시 쓰인 pid는 건드리지 않음), 게이트 회차가 고르는 항목, `request_id`당 한 번, 잠금, 시간 초과, 감사 로그. 그리고 이미지를 빌드해 `test-isolation.sh`를 돌린다. arm64 이미지는 CI가 아니라 VM의 배포가 빌드한다.
 
-시험하지 않은 것: 모델 로그인, 실제 토큰으로 하는 `ach route`, 게이트 실행(소유자의 계정이 있어야 한다). 업데이트 뒤의 자동 재시작은 설정이 읽히는 것만 보았다(`apt-config dump`).
+시험하지 않은 것: 모델 로그인, 실제 토큰으로 하는 `ach route`(명령 채널의 `gate_pass`에서 시작하는 launch도 그래서 대역으로만), 게이트 실행(소유자의 계정이 있어야 한다. 명령 채널의 게이트 회차는 띄운 뒤 수집 중에 멈췄고, 게이트 단계는 소유자가 누를 때 처음 돈다), 5시간 사용량 70%에서의 거절과 `timeout`(대역으로만). 업데이트 뒤의 자동 재시작은 설정이 읽히는 것만 보았다(`apt-config dump`).
