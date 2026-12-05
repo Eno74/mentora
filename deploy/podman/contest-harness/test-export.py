@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -179,6 +180,68 @@ class Document(unittest.TestCase):
             ce.harness = saved
         self.assertEqual(found, {"ok-1": (TOKEN, True), "ok-2": (TOKEN, True)})
         self.assertEqual(asked, [["ach", "approval-status", i, "--json"] for i in ("ok-1", "odd-1", "odd-2", "ok-2", "slow-1")])
+
+
+class Host(unittest.TestCase):
+    """The VM's own figures: read from files and podman, each part None when it cannot be read."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def file(self, name, content):
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return path
+
+    def podman(self, out, status=0):
+        """A stand-in podman that prints OUT and exits with STATUS."""
+        path = self.file("podman", f"#!/bin/sh\ncat <<'EOF'\n{out}\nEOF\nexit {status}\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def test_the_host_part_rides_on_the_document(self):
+        host = {"uptime": 1.5, "cpu": None, "memory": None, "disk": None, "container": None}
+        d = json.loads(ce.build([raw()], "", NOW, None, host))
+        self.assertEqual(list(d)[-1], "host")
+        self.assertEqual(d["host"], host)
+
+    def test_proc_files(self):
+        stat = "cpu  10 2 3 100 5 0 1 0 0 0\ncpu0 5 1 1 50 2 0 1 0 0 0\ncpu1 5 1 2 50 3 0 0 0 0 0\nintr 1 2\n"
+        got = ce.cpu(self.file("stat", stat))
+        self.assertEqual((got["cores"], got["total"], got["idle"]), (2, 121, 105))
+        self.assertEqual(len(got["load"]), 3)
+        for bad in ("", "intr 1\n", "cpu  1 2 x 4 5\ncpu0 1 2 3 4 5\n", "cpu  1 2 3 4 5\n"):
+            self.assertIsNone(ce.cpu(self.file("stat", bad)), bad)
+        meminfo = "MemTotal:       6000 kB\nMemFree:  10 kB\nMemAvailable:   5000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n"
+        self.assertEqual(ce.memory(self.file("meminfo", meminfo)),
+                         {"total": 6000 * 1024, "available": 5000 * 1024, "swap_total": 0, "swap_free": 0})
+        self.assertIsNone(ce.memory(self.file("meminfo", "MemTotal: 6000 kB\n")))
+        self.assertEqual(ce.uptime(self.file("uptime", "3600.57 100.00\n")), 3600.6)
+        self.assertIsNone(ce.uptime(self.file("uptime", "nan 1\n")))
+        self.assertIsNone(ce.uptime(os.path.join(self.dir.name, "missing")))
+
+    def test_root_disk(self):
+        d = ce.disk("/")
+        self.assertTrue(0 <= d["available"] <= d["free"] <= d["total"], d)
+        self.assertIsNone(ce.disk(os.path.join(self.dir.name, "missing")))
+
+    def test_the_container_as_podman_lists_it(self):
+        listed = [
+            {"Names": ["other"], "State": "running", "Status": "Up", "StartedAt": 5},
+            {"Names": ["contest-harness"], "State": "running", "Status": "Up 3 hours (healthy)", "StartedAt": 1796400000,
+             "Labels": {"secret": "x"}, "Command": ["ach", "--token", "x"]},
+        ]
+        self.assertEqual(ce.container({}, self.podman(json.dumps(listed))),
+                         {"state": "running", "health": "healthy", "started_at": 1796400000})
+        odd = [{"Names": ["contest-harness"], "State": "Running!", "Status": "Exited (1) (unhealthy)", "StartedAt": -1}]
+        self.assertEqual(ce.container({}, self.podman(json.dumps(odd))), {"state": "unknown", "health": "unhealthy", "started_at": None})
+        self.assertEqual(ce.container({}, self.podman("[]")), {"state": "not-found", "health": "", "started_at": None})
+        self.assertIsNone(ce.container({}, self.podman("[]", 125)))
+        self.assertIsNone(ce.container({}, self.podman("not json")))
+        self.assertIsNone(ce.container({}, self.podman('{"Names": []}')))
+        self.assertIsNone(ce.container({}, os.path.join(self.dir.name, "missing")))
 
 
 if __name__ == "__main__":
