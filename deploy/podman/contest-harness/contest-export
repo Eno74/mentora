@@ -8,13 +8,17 @@ contest-export: whatever the client asks for, sshd runs this, without
 arguments. The account may run it once more as contest (the only sudoers rule
 it has), and as contest it asks the harness in the container:
 
-    ach list --json     the registry entries
-    ach board --json    rewrites BOARD.md from the registry, prints its path
-    head BOARD.md       the board's "user attention" table
+    ach list --json               the registry entries
+    ach board --json              rewrites BOARD.md from the registry, prints its path
+    head BOARD.md                 the board's "user attention" table
+    ach approval-status <id>      for the entries in awaiting_approval only: the
+                                  token an approval is bound to, and whether the
+                                  owner may approve now
 
-`ach approval-status` is not called: it hashes the contest's files and scans
-its folder and git history on every call, and the board already carries the
-blocker codes and the next action of an entry that waits for approval.
+`ach approval-status` hashes the contest's files and scans its folder and git
+history on every call. So it is asked last, for at most MAX_APPROVALS entries
+and only while time is left: an entry it was not asked about, or did not
+answer for, leaves with an empty token and "approval_eligible": false.
 
 Everything the container prints may be written by an agent that someone else
 steers. So no shell sees any of it, the amount read is bounded, each field of
@@ -57,12 +61,14 @@ CONTAINER = "contest-harness"
 SAFE_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 
 TOTAL_SECONDS = 60  # the account's side, sudo included
-WORK_SECONDS = 55  # contest's side: the three commands together
+WORK_SECONDS = 55  # contest's side: every command together
 MAX_OUTPUT = 1_000_000
 MAX_INPUT = 16 * 1024 * 1024  # what one command may print (the registry is 0.3 MB at 285 entries)
 MAX_BOARD = 1024 * 1024  # the attention table is the first one in the file
 MAX_TEXT = 300
 MAX_ATTENTION = 500
+MAX_APPROVALS = 20  # entries `ach approval-status` is asked about
+MAX_STATUS = 1024 * 1024  # what it may print for one
 
 STATES = (
     "discovered", "gate_pass", "rejected", "hold", "routed", "running", "plan_review",
@@ -83,6 +89,10 @@ ATTENTION_HEAD = "## 사용자 확인 필요"
 ATTENTION_ROW = re.compile(
     r"\| `([a-z0-9-]{1,100})` \| [a-z_]{1,32} \| ([a-z0-9_:]{1,64}(?:, [a-z0-9_:]{1,64}){0,15}|-) \| ([a-z0-9_]{1,64}) \| [^|]{0,64} \|\Z"
 )
+TOKEN = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
+# The reason codes of `ach approval-status` that do not stand in the way of the
+# owner's own approval: the one that only says no delegation covers the contest.
+NOT_THE_OWNERS = {"delegation_not_granted"}
 
 
 class Failure(Exception):
@@ -173,8 +183,21 @@ def score(scores):
     return {"stage": stage, "total": total, "target": target, "verdict": verdict}
 
 
-def entry(raw):
-    """(the contract's entry, when it last changed) for one registry entry, else None."""
+def approval(status):
+    """(request_token, approval_eligible) from what `ach approval-status` printed (parsed)."""
+    if not isinstance(status, dict):
+        return "", False
+    token, reasons = status.get("request_token"), status.get("reasons")
+    if not isinstance(token, str) or not TOKEN.match(token):
+        return "", False
+    return token, isinstance(reasons, list) and all(isinstance(r, str) for r in reasons) and not set(reasons) - NOT_THE_OWNERS
+
+
+def entry(raw, approvals):
+    """(the contract's entry, when it last changed) for one registry entry, else None.
+
+    APPROVALS maps the id of an entry in awaiting_approval to its approval().
+    """
     if not isinstance(raw, dict):
         return None
     ident, state = raw.get("id"), raw.get("state")
@@ -187,24 +210,24 @@ def entry(raw):
     if updated is None:
         updated, updated_at = moment(raw.get("discovered_at"))
     level = raw.get("level")
-    return (
-        {
-            "id": ident,
-            "title": text(raw.get("title")),
-            "organizer": text(raw.get("organizer")),
-            "url": link(raw.get("url")),
-            "deadline": moment(raw.get("deadline"))[0],
-            "state": state,
-            "type": text(raw.get("type"), 32) or None,
-            "level": level if type(level) is int and 1 <= level <= 5 else None,
-            "priority": number(raw.get("priority")),
-            "questions": texts(gate.get("questions"), 3) if state == "hold" else [],
-            "reasons": texts(gate.get("reasons"), 5),
-            "latest_score": score(raw.get("scores")),
-            "updated_at": updated,
-        },
-        updated_at,
-    )
+    item = {
+        "id": ident,
+        "title": text(raw.get("title")),
+        "organizer": text(raw.get("organizer")),
+        "url": link(raw.get("url")),
+        "deadline": moment(raw.get("deadline"))[0],
+        "state": state,
+        "type": text(raw.get("type"), 32) or None,
+        "level": level if type(level) is int and 1 <= level <= 5 else None,
+        "priority": number(raw.get("priority")),
+        "questions": texts(gate.get("questions"), 3) if state == "hold" else [],
+        "reasons": texts(gate.get("reasons"), 5),
+        "latest_score": score(raw.get("scores")),
+        "updated_at": updated,
+    }
+    if state == "awaiting_approval":
+        item["request_token"], item["approval_eligible"] = approvals.get(ident, ("", False))
+    return item, updated_at
 
 
 def attention(board, known):
@@ -230,14 +253,14 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
-def build(listing, board, now):
-    """The document, as bytes, from what `ach list --json` printed (parsed) and the board's text."""
+def build(listing, board, now, approvals=None):
+    """The document, as bytes, from what `ach list --json` printed (parsed), the board's text and approvals()."""
     if not isinstance(listing, list):
         raise Failure("list_invalid")
     counts = dict.fromkeys(STATES, 0)
     made = []
     for raw in listing:
-        got = entry(raw)
+        got = entry(raw, approvals or {})
         if got:
             counts[got[0]["state"]] += 1
             made.append(got)
@@ -333,6 +356,26 @@ def parsed(data, step):
         raise Failure(step + "_invalid") from None
 
 
+def approvals(listing, deadline, env):
+    """{id: approval()} for the entries of LISTING in awaiting_approval, as far as the time goes."""
+    found = {}
+    for raw in listing if isinstance(listing, list) else []:
+        if len(found) == MAX_APPROVALS:
+            break
+        if not isinstance(raw, dict) or raw.get("state") != "awaiting_approval":
+            continue
+        ident = raw.get("id")
+        if not isinstance(ident, str) or not ID.match(ident):
+            continue
+        try:
+            status = harness(["ach", "approval-status", ident, "--json"], deadline, env, "approval", MAX_STATUS)
+            found[ident] = approval(parsed(status, "approval"))
+        except Failure as failure:
+            if failure.code in ("timeout", "container_unavailable"):
+                break  # the document leaves without the rest
+    return found
+
+
 def export(account):
     """As contest: ask the harness, print the document."""
     deadline = time.monotonic() + WORK_SECONDS
@@ -354,7 +397,8 @@ def export(account):
     if not isinstance(path, str) or not BOARD_PATH.match(path) or "/../" in path:
         raise Failure("board_invalid")
     board = harness(["head", "-c", str(MAX_BOARD), "--", path], deadline, env, "board", MAX_BOARD)
-    return build(listing, board.decode("utf-8", "replace"), datetime.now().astimezone())
+    board = board.decode("utf-8", "replace")
+    return build(listing, board, datetime.now().astimezone(), approvals(listing, deadline, env))
 
 
 def relay():

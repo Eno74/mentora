@@ -1,0 +1,15 @@
+# /etc/logrotate.d/contest-command, installed by deploy/podman/contest-harness/setup.sh.
+# The audit log of the dashboard's command channel (docs/contest-harness.md,
+# "dashboard command"): one line per request, a few hundred bytes. A year of
+# months is kept. The program opens the file for every line, so the new file
+# only has to be there with the same owner.
+/var/log/contest-command/audit.log {
+	monthly
+	rotate 12
+	maxsize 10M
+	compress
+	delaycompress
+	missingok
+	notifempty
+	create 640 contest-command adm
+}
