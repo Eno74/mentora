@@ -148,10 +148,21 @@ jobs:
           grep -q '^done: 0 change(s)' "$out"
           # The dashboard's export: its account may run the export program as
           # contest and nothing else, and with no container here the program
-          # answers with the error document.
+          # answers with the error document, which still carries the VM's own
+          # figures (podman answers; the container is not running).
           grep -q '^export   sudo, other command refused ' "$out"
           grep -q '^export   /usr/local/bin/contest-export error: container_unavailable ' "$out"
-          test "$(sudo -u contest-export /usr/local/bin/contest-export ignored arguments || true)" = '{"version":1,"error":"container_unavailable"}'
+          sudo -u contest-export /usr/local/bin/contest-export ignored arguments > "$RUNNER_TEMP/export.json" || true
+          python3 - "$RUNNER_TEMP/export.json" <<'EOF'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          assert set(d) == {"version", "error", "host"} and d["error"] == "container_unavailable", d
+          h = d["host"]
+          assert set(h) == {"uptime", "cpu", "memory", "disk", "container"}, h
+          assert h["uptime"] > 0 and h["cpu"]["cores"] >= 1 and 0 < h["memory"]["available"] <= h["memory"]["total"], h
+          assert 0 < h["disk"]["available"] <= h["disk"]["free"] <= h["disk"]["total"], h
+          assert h["container"] is not None and h["container"]["state"] != "running", h
+          EOF
           test "$(sudo grep -v '^#' /etc/sudoers.d/contest-export)" = 'contest-export ALL=(contest) NOPASSWD: /usr/local/bin/contest-export ""'
           sudo test ! -e /var/lib/contest-export/.ssh/authorized_keys
           # One key, and only its type, its body and its comment are taken.
