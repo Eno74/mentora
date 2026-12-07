@@ -66,8 +66,6 @@ type Input struct {
 	Toolbox []Tool
 	// Task is the first user message: what this particular job is about.
 	Task string
-	// Images go with the task, for a provider that reads pictures.
-	Images []llm.Image
 }
 
 // Result is the outcome of a run. On failure Value is nil and the counters
@@ -122,7 +120,7 @@ func Run(ctx context.Context, in Input) (*Result, error) {
 		return nil, fmt.Errorf("agent: kind %q has a limit that is not positive", in.Kind.Name)
 	}
 	res := &Result{}
-	messages := []llm.Message{{Role: llm.RoleUser, Text: in.Task, Images: in.Images}}
+	messages := []llm.Message{{Role: llm.RoleUser, Text: in.Task}}
 	for step := 1; step <= limits.MaxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return res, err

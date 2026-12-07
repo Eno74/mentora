@@ -4,8 +4,6 @@
 
 **ser8의 `contest` 계정에 올리는 방식은 쓰지 않는다.** 처음에는 그렇게 하려 했으나(PR #7), ser8에는 다른 서비스와 LAN과 tailnet이 있고 이 컨테이너의 에이전트는 조종될 수 있다고 본다. 전용 VM에는 닿을 것이 없다. ser8에서는 준비 스크립트를 돌린 적이 없고 uid 규칙, 유닛, 이미지 어느 것도 넣지 않았으므로 되돌릴 것도 없다. ser8용이던 파일(`setup.sh`, `contest-egress.nft`)은 VM용으로 바꿨다. ser8용 판은 커밋 `69b83a3`에 남아 있다.
 
-지금의 `contest-runner`(ser8의 system 유닛과 타이머, `docs/deploy.md`)를 나중에 대신한다. 옛 러너는 ser8에서 그대로 돌고, 이 문서의 어떤 단계도 ser8의 것을 바꾸지 않는다. 옮기는 것은 소유자가 따로 한다([옛 러너에서 옮기기](#옛-러너에서-옮기기-나중에-소유자)).
-
 - 명령은 모두 ser8에서 eno74가 저장소 루트에서 실행한다. ser8에서 root로 하는 일은 없다. VM에서 root가 필요한 일은 VM의 관리자 로그인(`ubuntu`, 암호 없는 sudo)으로 한다.
 - VM 준비와 배포는 끝나 있다(**eno74**, 2026-12-04). 남은 것은 GitHub 토큰과 모델 로그인이다(**소유자**, [3](#3-github-조직과-토큰-소유자)과 [4](#4-설정과-로그인-소유자)).
 - 저장소와 이미지에는 토큰, 로그인 정보, API 키, VM의 주소가 없다.
@@ -493,21 +491,11 @@ ssh contest-vm sudo tail -n 3 /var/log/contest-command/audit.log
 
 프로그램을 고쳤을 때는 0단계의 두 줄로 다시 보내고 `setup.sh`를 돌린다(키, 결과, 감사 로그는 그대로다).
 
-## 옛 러너에서 옮기기 (나중에, 소유자)
+## 이전 완료
 
-옛 러너는 ser8의 `contest` 계정에서 돈다(`docs/deploy.md`). 새 하네스의 게이트 판정을 충분히 본 뒤에 한다. 새 하네스는 대시보드에 보고하지 않고 대시보드가 읽어 간다([대시보드 내보내기](#대시보드-내보내기-dashboard-export)). 옛 러너를 멈추면 대시보드의 러너 상태는 30분 뒤부터 "보고 없음"이 된다. 아래는 모두 ser8에서 한다.
-
-1. 옛 러너를 멈춘다: `sudo systemctl disable --now contest-runner.timer`, 그리고 돌고 있으면 끝나기를 기다린다(`systemctl is-active contest-runner.service`).
-2. 러너 토큰을 폐기한다: 대시보드 `server.env`의 `DASHBOARD_RUNNER_TOKEN`을 지우거나 새 값으로 바꾸고 대시보드를 다시 시작한다(대시보드 저장소의 절차). 옛 값으로는 더 인증되지 않는다.
-3. 옛 환경 파일을 지운다: `sudo rm /etc/harness/contest-runner.env`. 그 안의 대체 백엔드 키(`CONTEST_FALLBACK_API_KEY`)를 다른 곳에서 쓰지 않으면 제공자 쪽에서도 폐기한다.
-4. 옛 러너의 Claude CLI 로그인(`/home/contest/.claude`)을 더 쓰지 않으면 로그아웃한다.
-5. 되돌릴 일이 없다고 판단한 뒤: `sudo rm /etc/systemd/system/contest-runner.service /etc/systemd/system/contest-runner.timer && sudo systemctl daemon-reload`, `sudo rm -rf /home/contest/harness-contest`.
-
-옮긴 뒤 옛 러너로 돌아가려면: 5를 하기 전이라면 토큰과 환경 파일을 되살리고 `sudo systemctl enable --now contest-runner.timer`.
+공모전 작업은 Oracle VM의 contest-harness가 맡는다. ser8의 contest-runner는 영구 종료했고 서비스 유닛, 타이머, 환경 파일을 삭제했다.
 
 ## 되돌리기
-
-새 하네스만 내린다. 옛 러너는 다른 기계에 있고 이 배포가 건드리지 않았으므로 그대로다.
 
 ```sh
 vm systemctl --user disable --now contest-harness-autorun.timer

@@ -2,7 +2,6 @@ package openai
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -106,33 +105,6 @@ func TestEachProviderGetsItsOwnEndpointAndRequestDialect(t *testing.T) {
 		}
 		if resp.Message.Text != "ok" || resp.Stop != llm.StopEnd || resp.Usage != (llm.Usage{InputTokens: 7, OutputTokens: 3}) {
 			t.Errorf("%s: response %+v", c.name, resp)
-		}
-	}
-}
-
-func TestPicturesGoOnlyToAnEndpointThatTakesThem(t *testing.T) {
-	jpeg, png := []byte("\xff\xd8\xff jpeg bytes"), []byte("\x89PNG png bytes")
-	req := llm.Request{Model: "deepseek-ai/deepseek-v4.1-flash-1017", Messages: []llm.Message{{Role: llm.RoleUser, Text: "describe the poster", Images: []llm.Image{
-		{MediaType: "image/jpeg", Data: jpeg},
-		{MediaType: "image/png", Data: png},
-	}}}}
-	p, _, got := serve(t, "deploy", 200, plainReply)
-	if _, err := p.Complete(context.Background(), req); err != nil {
-		t.Fatal(err)
-	}
-	want := `[{"type":"text","text":"describe the poster"},` +
-		`{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,` + base64.StdEncoding.EncodeToString(jpeg) + `"}},` +
-		`{"type":"image_url","image_url":{"url":"data:image/png;base64,` + base64.StdEncoding.EncodeToString(png) + `"}}]`
-	if msgs := messages(t, (*got)[0]); len(msgs) != 1 || string(msgs[0]["role"]) != `"user"` || string(msgs[0]["content"]) != want {
-		t.Errorf("user turn: %v", msgs)
-	}
-	// The others refuse the request rather than drop the pictures unseen.
-	for _, name := range []string{"deepseek", "openai", "openrouter"} {
-		p, _, got := serve(t, name, 200, plainReply)
-		_, err := p.Complete(context.Background(), req)
-		var e *llm.Error
-		if !errors.As(err, &e) || e.Code != "images_not_supported" || len(*got) != 0 {
-			t.Errorf("%s: err=%v, %d requests sent", name, err, len(*got))
 		}
 	}
 }

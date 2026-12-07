@@ -38,11 +38,11 @@ const maxWorkerInput = 64 << 20
 
 func workerMain(args []string) int {
 	limitResources()
-	if len(args) != 3 {
+	if len(args) != 2 {
 		return 2
 	}
-	maxPages, err1 := strconv.Atoi(args[1])
-	maxChars, err2 := strconv.Atoi(args[2])
+	maxPages, err1 := strconv.Atoi(args[0])
+	maxChars, err2 := strconv.Atoi(args[1])
 	if err1 != nil || err2 != nil {
 		return 2
 	}
@@ -50,7 +50,7 @@ func workerMain(args []string) int {
 	if err != nil || len(data) > maxWorkerInput {
 		return 2
 	}
-	out := read(Kind(args[0]), data, maxPages, maxChars)
+	out := read(data, maxPages, maxChars)
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		return 1
 	}
@@ -64,7 +64,7 @@ var (
 
 // read parses one document. The parsers report malformed input by panicking
 // or by error; either way the outcome is an error code, never a crash.
-func read(kind Kind, data []byte, maxPages, maxChars int) (out workerOutput) {
+func read(data []byte, maxPages, maxChars int) (out workerOutput) {
 	fail := func(err error) workerOutput {
 		switch {
 		case errors.Is(err, errTooManyPages):
@@ -81,21 +81,7 @@ func read(kind Kind, data []byte, maxPages, maxChars int) (out workerOutput) {
 		}
 	}()
 	text := &textWriter{left: maxChars}
-	var err error
-	switch kind {
-	case KindPDF:
-		return readPDF(data, maxPages, text)
-	case KindHWP:
-		err = readHWP(data, text)
-	case KindHWPX:
-		err = readHWPX(data, text)
-	default:
-		return workerOutput{Error: "unreadable"}
-	}
-	if err != nil {
-		return fail(err)
-	}
-	return workerOutput{Text: strings.TrimSpace(text.b.String())}
+	return readPDF(data, maxPages, text)
 }
 
 func readPDF(data []byte, maxPages int, text *textWriter) workerOutput {

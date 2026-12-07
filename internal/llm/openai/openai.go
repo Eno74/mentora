@@ -5,7 +5,6 @@ package openai
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -22,9 +21,6 @@ type endpoint struct {
 	systemRole string
 	// outputLimit is the name of the field that caps output tokens.
 	outputLimit string
-	// images: a user turn may carry pictures, sent as image_url parts with a
-	// base64 data URI. The other endpoints refuse a request with pictures.
-	images bool
 	// billingStatus, when set, is an HTTP status the service answers with when
 	// the account is out of credit (besides 402).
 	billingStatus int
@@ -38,11 +34,11 @@ var endpoints = map[string]endpoint{
 	"openai":     {url: "https://api.openai.com/v1/chat/completions", systemRole: "developer", outputLimit: "max_completion_tokens"},
 	"openrouter": {url: "https://openrouter.ai/api/v1/chat/completions", systemRole: "system", outputLimit: "max_tokens"},
 	// Deploy serves DeepSeek and GLM models. Its docs (2026-11-25) list
-	// max_completion_tokens, take pictures as image_url data URIs, return
+	// max_completion_tokens, return
 	// DeepSeek's reasoning_content, and answer 405 when the organization's
 	// balance is used up. The CDN address is the one Deploy names for callers
 	// outside the US.
-	"deploy": {url: "https://api-cdn.deploy.com/api/v1/chat/completions", systemRole: "system", outputLimit: "max_completion_tokens", images: true, billingStatus: http.StatusMethodNotAllowed},
+	"deploy": {url: "https://api-cdn.deploy.com/api/v1/chat/completions", systemRole: "system", outputLimit: "max_completion_tokens", billingStatus: http.StatusMethodNotAllowed},
 }
 
 // replayed are the fields of a response message sent back as the assistant
@@ -89,22 +85,6 @@ type wireMessage struct {
 	ToolCallID string         `json:"tool_call_id,omitempty"`
 }
 
-// wireUserParts is a user turn with pictures: its content is a list of parts.
-type wireUserParts struct {
-	Role    string     `json:"role"`
-	Content []wirePart `json:"content"`
-}
-
-type wirePart struct {
-	Type     string        `json:"type"`
-	Text     string        `json:"text,omitempty"`
-	ImageURL *wireImageURL `json:"image_url,omitempty"`
-}
-
-type wireImageURL struct {
-	URL string `json:"url"`
-}
-
 type wireTool struct {
 	Type     string `json:"type"`
 	Function struct {
@@ -139,11 +119,6 @@ type wireAssistant struct {
 }
 
 func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
-	if !p.ep.images {
-		if err := llm.RefuseImages(p.name, req); err != nil {
-			return nil, err
-		}
-	}
 	var messages []any
 	if req.System != "" {
 		messages = append(messages, wireMessage{Role: p.ep.systemRole, Content: &req.System})
@@ -310,18 +285,7 @@ func encodeMessage(m llm.Message) []any {
 		}
 		out = append(out, wireMessage{Role: "tool", ToolCallID: r.CallID, Content: &content})
 	}
-	switch {
-	case len(m.Images) > 0:
-		parts := make([]wirePart, 0, 1+len(m.Images))
-		if m.Text != "" {
-			parts = append(parts, wirePart{Type: "text", Text: m.Text})
-		}
-		for _, img := range m.Images {
-			uri := "data:" + img.MediaType + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
-			parts = append(parts, wirePart{Type: "image_url", ImageURL: &wireImageURL{URL: uri}})
-		}
-		out = append(out, wireUserParts{Role: "user", Content: parts})
-	case m.Text != "":
+	if m.Text != "" {
 		out = append(out, wireMessage{Role: "user", Content: &m.Text})
 	}
 	return out

@@ -192,8 +192,7 @@ for f in "$apt_src" "$nft_src" "$unit_src" "$export_src" "$sudoers_src" "$comman
 	[ -f "$f" ] || { echo "setup: $f is missing; run it from a copy of deploy/podman/contest-harness" >&2; exit 1; }
 done
 # Before anything is changed: the account is this script's own (step 5) or not
-# there yet. A contest account of another kind means another machine (ser8 has
-# one with a login, for the old runner), and nothing here is for that one.
+# there yet. Refuse an unrelated account before installing any VM configuration.
 exists=0
 if entry=$(getent passwd "$account"); then
 	exists=1

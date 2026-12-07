@@ -2,7 +2,7 @@
 
 ser8의 서비스를 하나씩 rootless Podman 컨테이너로 옮긴다. 첫 번째는 study이고(옮기는 절차: `docs/study-container-cutover.md`), stocks, 대시보드가 같은 방식으로 뒤따른다. 이 문서는 그 방식과, 다음 서비스를 더하는 순서다.
 
-contest-runner의 뒤를 잇는 contest-harness는 같은 방식과 같은 배포 스크립트를 쓰되 ser8이 아니라 전용 VM의 `contest` 계정에서 돌고, 격리를 더 건다(셸을 쓰는 에이전트라서). 그쪽은 `docs/contest-harness.md`에 따로 적었다.
+contest-harness는 같은 방식과 같은 배포 스크립트를 쓰되 ser8이 아니라 전용 VM의 `contest` 계정에서 돌고, 격리를 더 건다(셸을 쓰는 에이전트라서). 그쪽은 `docs/contest-harness.md`에 따로 적었다.
 
 ## 방식
 
