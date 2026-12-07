@@ -72,7 +72,7 @@ func TestProcessStartedAsAWorkerNeverRunsTheTests(t *testing.T) {
 // the extraction code starts nothing, so workers can never form a chain.
 func TestProcessWithTheWorkerMarkStartsNoWorker(t *testing.T) {
 	t.Setenv(workerEnv, "1")
-	_, err := Bytes(context.Background(), KindPDF, pdftest.Text("A page of the lecture handout."), testLimits)
+	_, err := readPDF2(t, pdftest.Text("A page of the lecture handout."), testLimits)
 	if !errors.Is(err, errInsideWorker) {
 		t.Fatalf("err=%v, want the refusal", err)
 	}

@@ -34,15 +34,11 @@ jobs:
         run: scripts/test.sh -race ./...
       - name: Test the dev builds (test login, fake provider, runner against local stand-ins)
         run: scripts/test.sh -race -tags dev ./cmd/... ./internal/...
-      - name: Production binaries hold no dev code
+      - name: Production study binary holds no dev code
         run: |
           go build -trimpath -o "$RUNNER_TEMP/study" ./cmd/study
-          go build -trimpath -o "$RUNNER_TEMP/contest-runner" ./cmd/contest-runner
           if grep -a -q "api/dev/login" "$RUNNER_TEMP/study"; then
             echo "the production study binary contains the dev login route"; exit 1
-          fi
-          if grep -a -q "CONTEST_DEV_" "$RUNNER_TEMP/contest-runner"; then
-            echo "the production contest-runner binary contains the dev switches"; exit 1
           fi
           if go list -deps ./cmd/... | grep -q "harness/internal/llm/fake"; then
             echo "a production binary links the fake provider"; exit 1

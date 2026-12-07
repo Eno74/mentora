@@ -1,7 +1,4 @@
-// Package child runs the programs this repository starts: its own executable
-// as a document parser, and the Claude CLI. It is the only place that starts a
-// process, so every one of them gets the same fences and no caller can leave
-// one out:
+// Package child runs the study document parser with the following limits:
 //
 //   - a deadline, after which the program is killed together with everything
 //     it started (it runs in a process group of its own);

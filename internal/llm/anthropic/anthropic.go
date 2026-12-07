@@ -80,9 +80,6 @@ type wireError struct {
 }
 
 func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response, error) {
-	if err := llm.RefuseImages(Name, req); err != nil {
-		return nil, err
-	}
 	body := wireRequest{Model: req.Model, MaxTokens: req.MaxTokens, System: req.System}
 	for _, m := range req.Messages {
 		body.Messages = append(body.Messages, encodeMessage(m))

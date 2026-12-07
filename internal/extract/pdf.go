@@ -38,43 +38,24 @@ type workerOutput struct {
 	Text      string `json:"text"`
 }
 
-// PDF extracts the text of the PDF in f. See parse for how.
+// PDF extracts text in a bounded child process of this executable.
 func PDF(ctx context.Context, f *os.File, limits Limits) (Document, error) {
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return Document{}, fmt.Errorf("extract: rewind: %w", err)
-	}
-	return parse(ctx, KindPDF, child.Spec{StdinFile: f}, limits)
-}
-
-// Bytes extracts the text of a PDF, HWP or HWPX document held in memory.
-func Bytes(ctx context.Context, kind Kind, data []byte, limits Limits) (Document, error) {
-	switch kind {
-	case KindPDF, KindHWP, KindHWPX:
-		return parse(ctx, kind, child.Spec{Stdin: data}, limits)
-	}
-	return Document{}, ErrUnreadable
-}
-
-// parse runs the parser for kind in a child process of this same executable
-// (see init in worker.go), not in the caller's process. The document comes
-// from a stranger, and a parser can be driven into endless loops or huge
-// allocations by a crafted file; a child can be given a memory ceiling and be
-// killed when its time is up, a goroutine cannot. The child gets the document
-// as its standard input (input says from where), the worker mark as its only
-// environment variable, and nothing else.
-func parse(ctx context.Context, kind Kind, input child.Spec, limits Limits) (Document, error) {
 	// A worker never gets here: it exits in init. Should an executable ever be
 	// started with the mark and still reach this line, it must not start
 	// workers of its own, or each of those would do the same.
 	if os.Getenv(workerEnv) != "" {
 		return Document{}, errInsideWorker
 	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return Document{}, fmt.Errorf("extract: rewind: %w", err)
+	}
+	input := child.Spec{StdinFile: f}
 	exe, err := os.Executable()
 	if err != nil {
 		return Document{}, fmt.Errorf("extract: locate executable: %w", err)
 	}
 	input.Path = exe
-	input.Args = []string{string(kind), strconv.Itoa(limits.MaxPages), strconv.Itoa(limits.MaxChars)}
+	input.Args = []string{strconv.Itoa(limits.MaxPages), strconv.Itoa(limits.MaxChars)}
 	input.Env = []string{workerEnv + "=1"}
 	// The worker's output is bounded by MaxChars; reading stops a little above
 	// that, whatever the worker does.
@@ -84,12 +65,12 @@ func parse(ctx context.Context, kind Kind, input child.Spec, limits Limits) (Doc
 	if err != nil {
 		// A crash, a kill at the deadline or at the memory ceiling: all mean the
 		// same to the caller. The reason is logged without any file content.
-		log.Printf("extract: %s worker failed: %v", kind, err)
+		log.Printf("extract: PDF worker failed: %v", err)
 		return Document{}, ErrUnreadable
 	}
 	var out workerOutput
 	if err := json.Unmarshal(stdout, &out); err != nil {
-		log.Printf("extract: %s worker output not understood", kind)
+		log.Printf("extract: PDF worker output not understood")
 		return Document{}, ErrUnreadable
 	}
 	switch out.Error {
@@ -106,7 +87,7 @@ func parse(ctx context.Context, kind Kind, input child.Spec, limits Limits) (Doc
 	if !utf8.ValidString(out.Text) || out.Pages < 0 || out.TextPages < 0 || out.TextPages > out.Pages {
 		return Document{}, ErrUnreadable
 	}
-	if kind == KindPDF && (out.Pages < 1 || out.Pages > limits.MaxPages) {
+	if out.Pages < 1 || out.Pages > limits.MaxPages {
 		return Document{}, ErrUnreadable
 	}
 	if chars > limits.MaxChars {

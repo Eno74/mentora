@@ -26,16 +26,14 @@ func TestUnknownModelIsPlannedWithASmallWindow(t *testing.T) {
 	}
 }
 
-// Pictures go only to the Deploy models documented to read them; a model
-// whose input is not known gets none.
-func TestOnlyModelsThatReadPicturesAreSentThem(t *testing.T) {
+func TestDeployDefaultAndModelWindows(t *testing.T) {
 	deploy, _ := Lookup("deploy")
 	for _, model := range []string{deploy.DefaultModel, "zai-org/glm-5.3-flash"} {
-		if !deploy.ReadsImages(model) || deploy.ContextWindow(model) != 1_000_000 {
-			t.Errorf("deploy %s: images %t, window %d", model, deploy.ReadsImages(model), deploy.ContextWindow(model))
+		if deploy.ContextWindow(model) != 1_000_000 {
+			t.Errorf("deploy %s: window %d", model, deploy.ContextWindow(model))
 		}
 	}
-	if deploy.DefaultModel != "deepseek-ai/deepseek-v4.1-flash-1017" || deploy.ReadsImages("some-future-model") {
-		t.Errorf("deploy: default %q, unknown model reads pictures: %t", deploy.DefaultModel, deploy.ReadsImages("some-future-model"))
+	if deploy.DefaultModel != "deepseek-ai/deepseek-v4.1-flash-1017" {
+		t.Errorf("deploy: default %q", deploy.DefaultModel)
 	}
 }

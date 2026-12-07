@@ -19,10 +19,6 @@ type Info struct {
 	// windows holds the context window, in tokens, of the models whose size was
 	// read from the provider's documentation.
 	windows map[string]int
-	// images lists the models that are sent pictures: the provider's
-	// documentation says they read them, and this harness's implementation of
-	// the provider sends them.
-	images map[string]bool
 }
 
 // unknownWindow is assumed for a model ID that is not in a provider's table. It
@@ -42,9 +38,6 @@ var list = []Info{
 	{Name: "deploy", Label: "Deploy", DefaultModel: "deepseek-ai/deepseek-v4.1-flash-1017", windows: map[string]int{
 		"deepseek-ai/deepseek-v4.1-flash-1017": 1_000_000,
 		"zai-org/glm-5.3-flash":                1_000_000,
-	}, images: map[string]bool{
-		"deepseek-ai/deepseek-v4.1-flash-1017": true,
-		"zai-org/glm-5.3-flash":                true,
 	}},
 	{Name: anthropic.Name, Label: "Anthropic", DefaultModel: "claude-sonnet-5-5", windows: map[string]int{
 		"claude-fable-5-2":  1_000_000,
@@ -82,10 +75,6 @@ func (i Info) ContextWindow(model string) int {
 	}
 	return unknownWindow
 }
-
-// ReadsImages reports whether pictures are sent to model on this provider. A
-// model not listed is sent none.
-func (i Info) ReadsImages(model string) bool { return i.images[model] }
 
 // New builds the provider called name for one API key. client nil means the
 // hardened default; tests pass one that points at a local server.
