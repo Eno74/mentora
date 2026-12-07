@@ -40,7 +40,7 @@
 | `deploy/`, `scripts/deploy.ps1` | systemd 유닛과 환경변수 예시, 배포 스크립트 |
 | `deploy/podman/` | study와 contest-harness의 Containerfile, Quadlet 유닛, 배포 설정과 스크립트 |
 | `scripts/test.sh` | 테스트를 메모리·프로세스 수·시간 한도 안에서 돌리는 스크립트. 테스트는 이것으로만 돌린다 |
-| `docs/` | `deploy.md`(배포 절차), `containers.md`(컨테이너 방식), `study-container-cutover.md`(study를 컨테이너로 옮기기), `contest-harness.md`(Autocontest-Harness 컨테이너: 전용 VM, 격리, 배포, 로그인, 옮기기), `widget-api.md`(위젯 엔드포인트 계약) |
+| `docs/` | `deploy.md`(배포 절차), `containers.md`(컨테이너 방식), `study-container-cutover.md`(study를 컨테이너로 옮기기), `contest-harness.md`(Autocontest-Harness 컨테이너: 전용 VM, 격리, 배포, 로그인, 운영), `widget-api.md`(위젯 엔드포인트 계약) |
 
 ## 하니스 코어
 
@@ -164,7 +164,7 @@ STUDY_MASTER_KEY="$(openssl rand -base64 32)" go run -tags dev ./cmd/study
 
 1. 파서인지 아닌지는 `internal/extract`가 초기화될 때 환경변수 표식(`HARNESS_EXTRACT_WORKER`)으로 정한다. 파서를 띄울 수 있는 실행 파일은 모두 이 패키지를 링크하므로, `main`·플래그·테스트보다 먼저 빠짐없이 적용된다. 불러야 하는 함수가 없으니 빠뜨릴 수 없다(`TestProcessStartedAsAWorkerNeverRunsTheTests`).
 2. 표식을 가진 프로세스는 파서를 띄우지 못한다(`TestProcessWithTheWorkerMarkStartsNoWorker`). 1이 언젠가 깨져도 자식은 한 단계에서 끝난다.
-3. 자식 프로세스는 `internal/child` 한 곳에서만 띄운다: 시간 제한이 필수이고, 시간이 되거나 호출이 취소되면 프로세스 그룹 전체를 SIGKILL하며, 끝난 프로그램이 남긴 프로세스도 죽이고, 부모가 먼저 죽으면 자식도 죽는다(Linux `PDEATHSIG`). 입력은 정해진 바이트나 일반 파일뿐이고 출력에는 상한이 있다(`TestHangingProgramIsKilledAtTheDeadlineWithWhatItStarted`, `TestWhatAProgramLeavesBehindIsKilled`, `TestOutputPastTheLimitEndsTheProgram`).
+3. 자식 프로세스는 `internal/child` 한 곳에서만 띄운다: 시간 제한이 필수이고, 시간이 되거나 호출이 취소되면 프로세스 그룹 전체를 SIGKILL하며, 끝난 프로그램이 남긴 프로세스도 죽이고, 부모가 먼저 죽으면 자식도 죽는다(Linux `PDEATHSIG`). 입력은 일반 파일 또는 빈 입력이고 출력에는 상한이 있다(`TestHangingProgramIsKilledAtTheDeadlineWithWhatItStarted`, `TestWhatAProgramLeavesBehindIsKilled`, `TestOutputPastTheLimitEndsTheProgram`).
 
 실행 환경:
 

@@ -3,7 +3,7 @@
 //   - a deadline, after which the program is killed together with everything
 //     it started (it runs in a process group of its own);
 //   - an environment that holds only what the caller lists;
-//   - an input that is given bytes or a regular file, never the caller's
+//   - an input that is a regular file or empty, never the caller's
 //     terminal or an open pipe;
 //   - an output that is read up to a limit.
 //
@@ -15,7 +15,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"time"
@@ -29,19 +28,12 @@ var ErrTooMuchOutput = errors.New("child: the program printed more than allowed"
 type Spec struct {
 	Path string
 	Args []string
-	// Dir is the working directory; empty is the caller's.
-	Dir string
 	// Env is the whole environment of the program. Nothing of the caller's
 	// environment passes unless it is listed here.
 	Env []string
-	// Stdin is everything the program can read. StdinFile instead gives it a
-	// regular file to read directly, from the file's current position. With
-	// neither the input is empty.
-	Stdin     []byte
+	// StdinFile gives the program a regular file at its current position.
+	// Without one it reads empty input.
 	StdinFile *os.File
-	// Stdout receives what the program prints, at most MaxStdout bytes. When a
-	// Write returns an error the program is killed and Run returns that error.
-	Stdout    io.Writer
 	MaxStdout int64
 	// Timeout is the wall time of the run. When it is over, or the context
 	// ends, the program and every process it started are killed.
@@ -51,7 +43,7 @@ type Spec struct {
 // output passes the program's output on, stops at the limit, and ends the
 // program when it is not wanted any more.
 type output struct {
-	to   io.Writer
+	to   *bytes.Buffer
 	left int64
 	kill func()
 	err  error
@@ -76,62 +68,46 @@ func (o *output) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Run runs the program to its end. It returns nil when the program ended
-// successfully, the context's error when the deadline or the caller ended it,
-// the error of Stdout or ErrTooMuchOutput when the output ended it, and
-// otherwise how the program failed (*exec.ExitError when it ran).
-//
-// Nothing the program started is running when Run returns.
-func Run(ctx context.Context, s Spec) error {
-	if s.Timeout <= 0 || s.MaxStdout <= 0 || s.Stdout == nil {
-		return errors.New("child: a run needs a timeout and a bounded place for its output")
+// Output runs the program and returns its bounded output, including any
+// partial output on failure. It kills the process group before returning.
+func Output(ctx context.Context, s Spec) ([]byte, error) {
+	if s.Timeout <= 0 || s.MaxStdout <= 0 {
+		return nil, errors.New("child: a run needs a timeout and a bounded place for its output")
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.Path, s.Args...)
-	cmd.Dir = s.Dir
 	cmd.Env = append([]string{}, s.Env...) // never nil: nil would mean "inherit"
-	switch {
-	case s.StdinFile != nil:
+	if s.StdinFile != nil {
 		// A file has an end. A terminal or a pipe does not, and is not passed on.
-		if info, err := s.StdinFile.Stat(); err != nil || !info.Mode().IsRegular() || len(s.Stdin) > 0 {
-			return errors.New("child: the input must be either bytes or a regular file")
+		if info, err := s.StdinFile.Stat(); err != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("child: the input must be a regular file")
 		}
 		cmd.Stdin = s.StdinFile
-	case len(s.Stdin) > 0:
-		cmd.Stdin = bytes.NewReader(s.Stdin)
 	}
 	cmd.SysProcAttr = ownGroup()
 	cmd.Cancel = func() error { return killGroup(cmd.Process.Pid) }
 	// A process that left the group and kept the output open cannot hold Wait
 	// longer than this past the program's end or the deadline.
 	cmd.WaitDelay = time.Second
-	out := &output{to: s.Stdout, left: s.MaxStdout, kill: func() { _ = killGroup(cmd.Process.Pid) }}
+	var buf bytes.Buffer
+	out := &output{to: &buf, left: s.MaxStdout, kill: func() { _ = killGroup(cmd.Process.Pid) }}
 	cmd.Stdout = out
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("child: start: %w", err)
+		return nil, fmt.Errorf("child: start: %w", err)
 	}
 	err := cmd.Wait()
 	// The program is gone; whatever it started is not allowed to stay.
 	_ = killGroup(cmd.Process.Pid)
 	switch {
 	case out.err != nil:
-		return out.err
+		return buf.Bytes(), out.err
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return buf.Bytes(), ctx.Err()
 	case errors.Is(err, exec.ErrWaitDelay):
 		// The program itself ended well; something it left behind held the
 		// output open and has just been killed.
-		return nil
+		return buf.Bytes(), nil
 	}
-	return err
-}
-
-// Output runs the program like Run and returns what it printed, also when the
-// program ran and failed.
-func Output(ctx context.Context, s Spec) ([]byte, error) {
-	var out bytes.Buffer
-	s.Stdout = &out
-	err := Run(ctx, s)
-	return out.Bytes(), err
+	return buf.Bytes(), err
 }

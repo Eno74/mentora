@@ -32,7 +32,7 @@ jobs:
           done
       - name: Test
         run: scripts/test.sh -race ./...
-      - name: Test the dev builds (test login, fake provider, runner against local stand-ins)
+      - name: Test study with the dev login and fake provider
         run: scripts/test.sh -race -tags dev ./cmd/... ./internal/...
       - name: Production study binary holds no dev code
         run: |
