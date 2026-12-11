@@ -7,6 +7,7 @@ describe('parseRoute', () => {
     expect(parseRoute('#/')).toEqual({ page: 'courses' });
     expect(parseRoute('#/courses/3')).toEqual({ page: 'course', id: 3 });
     expect(parseRoute('#/jobs/12')).toEqual({ page: 'job', id: 12 });
+    expect(parseRoute('#/materials/7')).toEqual({ page: 'material', id: 7 });
     expect(parseRoute('#/settings')).toEqual({ page: 'settings' });
     expect(parseRoute('#/courses/3/edit')).toEqual({ page: 'course-edit', id: 3 });
     expect(parseRoute('#/courses/3/import/12')).toEqual({ page: 'course-import', id: 3, job: 12 });

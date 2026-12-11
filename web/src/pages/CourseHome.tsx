@@ -155,11 +155,17 @@ export function CourseHome({
                   {w.question && <span className="muted">{w.question}</span>}
                 </span>
                 <span>
-                  {w.material_ids.map((id) => (
-                    <span className="muted" key={id}>
-                      {materialName.get(id)}
-                    </span>
-                  ))}
+                  {w.material_ids.map((id) =>
+                    course.material_list.find((m) => m.id === id)?.kind === 'pdf' ? (
+                      <a key={id} href={`#/materials/${id}`}>
+                        {materialName.get(id)}
+                      </a>
+                    ) : (
+                      <span className="muted" key={id}>
+                        {materialName.get(id)}
+                      </span>
+                    ),
+                  )}
                   {notesOf(w.material_ids).map((j) => (
                     <a key={j.id} href={`#/jobs/${j.id}`}>
                       {j.result?.title || '노트'}

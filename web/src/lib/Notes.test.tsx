@@ -90,3 +90,10 @@ describe('safeUrl', () => {
     }
   });
 });
+
+describe('highlight', () => {
+  it('marks ==guessed blanks== and leaves code and stray signs alone', () => {
+    const html = render('지구는 ==구형==이다. a == b, `==x==`');
+    expect(html).toContain('지구는 <mark>구형</mark>이다. a == b, <code>==x==</code>');
+  });
+});

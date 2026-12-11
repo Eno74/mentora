@@ -45,14 +45,18 @@ func TestUploadedPDFIsStoredUnderARandomNameAndReadAsText(t *testing.T) {
 	if stored, err := os.ReadFile(filepath.Join(e.dataDir, "materials", files[0])); err != nil || !bytes.Equal(stored, pdf) {
 		t.Fatalf("the stored file is not the upload: %v", err)
 	}
-	// The upload directory is not the web root, and no URL reaches a stored file.
+	// The upload directory is not the web root, and no URL reaches a stored file by its stored name. The owner gets
+	// the original back only from its material's file address, as an attachment (TestLectureNoteFromPDFToPageMappedBlocks).
 	if strings.HasPrefix(filepath.Join(e.dataDir, "materials"), e.webDir) {
 		t.Fatal("uploads are stored under the web root")
 	}
-	for _, path := range []string{"/" + files[0], "/materials/" + files[0], "/data/materials/" + files[0], "/api/materials/" + files[0], fmt.Sprintf("/api/materials/%d", m.ID)} {
+	for _, path := range []string{"/" + files[0], "/materials/" + files[0], "/data/materials/" + files[0], "/api/materials/" + files[0]} {
 		if rec := alice.do(http.MethodGet, path, nil); rec.Code == http.StatusOK || bytes.Contains(rec.Body.Bytes(), []byte("%PDF")) {
 			t.Errorf("GET %s serves an uploaded file (%d)", path, rec.Code)
 		}
+	}
+	if rec := alice.do(http.MethodGet, fmt.Sprintf("/api/materials/%d", m.ID), nil); bytes.Contains(rec.Body.Bytes(), []byte("%PDF")) {
+		t.Errorf("the material's description carries the file")
 	}
 	// The text reached the job through the tool.
 	model := &reader{}

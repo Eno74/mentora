@@ -134,6 +134,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/courses/{id}", s.authed(s.deleteCourse))
 	mux.HandleFunc("POST /api/courses/{id}/materials", s.authed(s.uploadMaterial))
 	mux.HandleFunc("DELETE /api/materials/{id}", s.authed(s.deleteMaterial))
+	mux.HandleFunc("GET /api/materials/{id}", s.authed(s.getMaterial))
+	mux.HandleFunc("GET /api/materials/{id}/file", s.authed(s.materialFile))
+	mux.HandleFunc("POST /api/materials/{id}/notes", s.authed(s.startNote))
+	mux.HandleFunc("GET /api/notes/{id}", s.authed(s.getNote))
+	mux.HandleFunc("POST /api/notes/{id}/resume", s.authed(s.resumeNote))
+	mux.HandleFunc("PUT /api/courses/{id}/note-rules", s.authed(s.putNoteRules))
 
 	mux.HandleFunc("PUT /api/courses/{id}/info", s.authed(s.saveCourseInfo))
 	mux.HandleFunc("PUT /api/courses/{id}/goal", s.authed(s.setGoal))

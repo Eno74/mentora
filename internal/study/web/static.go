@@ -13,6 +13,7 @@ import (
 var contentTypes = map[string]string{
 	".html": "text/html; charset=utf-8",
 	".js":   "text/javascript; charset=utf-8",
+	".mjs":  "text/javascript; charset=utf-8", // the PDF viewer's worker
 	".css":  "text/css; charset=utf-8",
 	".json": "application/json; charset=utf-8",
 	".map":  "application/json; charset=utf-8",

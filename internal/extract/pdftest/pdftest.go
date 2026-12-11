@@ -130,3 +130,63 @@ func stream(data string) string {
 	_ = z.Close()
 	return fmt.Sprintf("<< /Length %d /Filter /FlateDecode >>\nstream\n%s\nendstream", packed.Len(), packed.String())
 }
+
+// Page is one page of Pages: a content stream, the annotations drawn over it
+// (dictionaries such as "<< /Type /Annot /Subtype /Ink … >>") and the image
+// objects it may paint with "/Name Do" (see FlateImage and JPEGImage).
+type Page struct {
+	Content string
+	Annots  []string
+	Images  map[string]string
+}
+
+// Pages returns a PDF of the given pages. Besides /F1 and /F2 (see Raw) the
+// content may use /F3, Helvetica-Bold.
+func Pages(pages ...Page) []byte {
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"", // the page tree root, filled in below
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+		"<< /Type /Font /Subtype /Type0 /BaseFont /Test /Encoding /Identity-H /DescendantFonts [5 0 R] /ToUnicode 6 0 R >>",
+		"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Test /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>",
+		stream(toUnicode),
+		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+	}
+	var kids []string
+	for _, p := range pages {
+		var images strings.Builder
+		for name, object := range p.Images {
+			objects = append(objects, object)
+			fmt.Fprintf(&images, " /%s %d 0 R", name, len(objects))
+		}
+		pageID := len(objects) + 1
+		kids = append(kids, fmt.Sprintf("%d 0 R", pageID))
+		annots := ""
+		if len(p.Annots) > 0 {
+			annots = " /Annots [" + strings.Join(p.Annots, " ") + "]"
+		}
+		objects = append(objects,
+			fmt.Sprintf("<< /Type /Page /Parent 2 0 R /Contents %d 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 7 0 R >> /XObject <<%s >> >>%s >>",
+				pageID+1, images.String(), annots),
+			stream(p.Content))
+	}
+	objects[1] = fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d /MediaBox [0 0 612 792] >>", strings.Join(kids, " "), len(pages))
+	return Assemble(objects, "")
+}
+
+// FlateImage is an image object of 8-bit RGB samples (width*height*3 bytes),
+// Flate-compressed the way PNG pictures end up in a PDF.
+func FlateImage(width, height int, rgb []byte) string {
+	var packed bytes.Buffer
+	z := zlib.NewWriter(&packed)
+	_, _ = z.Write(rgb)
+	_ = z.Close()
+	return fmt.Sprintf("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream",
+		width, height, packed.Len(), packed.String())
+}
+
+// JPEGImage is an image object holding a JPEG file as it is.
+func JPEGImage(width, height int, jpeg []byte) string {
+	return fmt.Sprintf("<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n%s\nendstream",
+		width, height, len(jpeg), jpeg)
+}

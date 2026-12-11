@@ -19,6 +19,9 @@ type Info struct {
 	// windows holds the context window, in tokens, of the models whose size was
 	// read from the provider's documentation.
 	windows map[string]int
+	// images names the models whose documentation says they take image input.
+	// A model that is not named gets text only.
+	images map[string]bool
 }
 
 // unknownWindow is assumed for a model ID that is not in a provider's table. It
@@ -29,7 +32,8 @@ const unknownWindow = 128_000
 // Windows as documented on 2026-11-25: DeepSeek "Models & Pricing" (1M for both
 // models), Deploy "Models & Pricing" (1M for both, text and image input),
 // Anthropic "Models overview" (1M), OpenRouter's model list for the OpenAI and
-// OpenRouter defaults.
+// OpenRouter defaults. Image input from the same pages; DeepSeek's API takes
+// text only.
 var list = []Info{
 	{Name: "deepseek", Label: "DeepSeek", DefaultModel: "deepseek-flash", windows: map[string]int{
 		"deepseek-flash":  1_000_000,
@@ -38,19 +42,30 @@ var list = []Info{
 	{Name: "deploy", Label: "Deploy", DefaultModel: "deepseek-ai/deepseek-v4.1-flash-1017", windows: map[string]int{
 		"deepseek-ai/deepseek-v4.1-flash-1017": 1_000_000,
 		"zai-org/glm-5.3-flash":                1_000_000,
+	}, images: map[string]bool{
+		"deepseek-ai/deepseek-v4.1-flash-1017": true,
+		"zai-org/glm-5.3-flash":                true,
 	}},
 	{Name: anthropic.Name, Label: "Anthropic", DefaultModel: "claude-sonnet-5-5", windows: map[string]int{
 		"claude-fable-5-2":  1_000_000,
 		"claude-opus-5-5":   1_000_000,
 		"claude-sonnet-5-5": 1_000_000,
 		"claude-haiku-5-5":  1_000_000,
+	}, images: map[string]bool{
+		"claude-fable-5-2":  true,
+		"claude-opus-5-5":   true,
+		"claude-sonnet-5-5": true,
+		"claude-haiku-5-5":  true,
 	}},
 	{Name: "openai", Label: "OpenAI", DefaultModel: "gpt-6.2-astra", windows: map[string]int{
 		"gpt-6.2-astra": 1_050_000,
-	}},
+	}, images: map[string]bool{"gpt-6.2-astra": true}},
 	{Name: "openrouter", Label: "OpenRouter", DefaultModel: "anthropic/claude-sonnet-5.5", windows: map[string]int{
 		"anthropic/claude-sonnet-5.5": 1_000_000,
 		"openai/gpt-6.2-astra":        1_050_000,
+	}, images: map[string]bool{
+		"anthropic/claude-sonnet-5.5": true,
+		"openai/gpt-6.2-astra":        true,
 	}},
 }
 
@@ -75,6 +90,9 @@ func (i Info) ContextWindow(model string) int {
 	}
 	return unknownWindow
 }
+
+// Images reports whether model takes image input on this provider.
+func (i Info) Images(model string) bool { return i.images[model] }
 
 // New builds the provider called name for one API key. client nil means the
 // hardened default; tests pass one that points at a local server.

@@ -1,0 +1,429 @@
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { api } from '../lib/api.ts';
+import {
+  blocksOfPage,
+  initialLecture,
+  type LectureAction,
+  type LectureState,
+  lectureReducer,
+  type NotePlace,
+  pageLabel,
+  type View,
+} from '../lib/lecture.ts';
+import { dateTime, failureText, problemText, statusText } from '../lib/messages.ts';
+import type { Config, LectureNote, MaterialDetail, NoteBlock, StoredKey } from '../lib/model.ts';
+import { Notes } from '../lib/Notes.tsx';
+import { PdfView } from '../lib/PdfView.tsx';
+
+const POLL_MS = 2000;
+/** Below this width of the lecture area the PDF and the note are tabs; from it on they can be side by side. */
+const SPLIT_MIN_WIDTH = 960;
+
+const noBlocks: NoteBlock[] = [];
+
+/**
+ * A lecture: the original PDF and its note, as tabs or side by side, kept at the same place. Tab switches between
+ * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF.
+ */
+export function LecturePage({ id, config }: { id: number; config: Config }) {
+  const [material, setMaterial] = useState<MaterialDetail | null>(null);
+  const [note, setNote] = useState<LectureNote | null>(null);
+  const [noteId, setNoteId] = useState<number | null>(null);
+  const [keys, setKeys] = useState<StoredKey[]>([]);
+  const [provider, setProvider] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [splitWanted, setSplitWanted] = useState(true);
+  const [wide, setWide] = useState(false);
+  const area = useRef<HTMLDivElement>(null);
+  const pdfSide = useRef<HTMLElement>(null);
+  const noteSide = useRef<HTMLElement>(null);
+  const notePane = useRef<HTMLDivElement>(null);
+
+  const blocks = note?.blocks ?? noBlocks;
+  const split = wide && splitWanted;
+  const [state, dispatch] = useReducer(
+    (s: LectureState, a: LectureAction) => lectureReducer(blocks, split, s, a),
+    undefined,
+    initialLecture,
+  );
+
+  const loadMaterial = useCallback(async () => {
+    try {
+      const m = await api.material(id);
+      setMaterial(m);
+      setNoteId((current) => current ?? m.notes.find((n) => n.status === 'done')?.id ?? m.notes[0]?.id ?? null);
+      setError('');
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  }, [id]);
+
+  const loadNote = useCallback(async () => {
+    if (noteId === null) return;
+    try {
+      setNote(await api.note(noteId));
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  }, [noteId]);
+
+  useEffect(() => {
+    void loadMaterial();
+    api.keys().then(
+      (list) => {
+        setKeys(list);
+        setProvider((current) => current || (list[0]?.provider ?? ''));
+      },
+      () => {},
+    );
+  }, [loadMaterial]);
+
+  useEffect(() => {
+    void loadNote();
+  }, [loadNote]);
+
+  // While the note is being written, ask again; finished parts show up as they are saved.
+  const active = note?.status === 'queued' || note?.status === 'running';
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      void loadNote();
+      void loadMaterial();
+    }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [active, loadNote, loadMaterial]);
+
+  // The lecture area decides between tabs and side by side by its own width. It exists once the material is loaded.
+  const loaded = material !== null;
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!loaded || !el) return;
+    const observer = new ResizeObserver(() => setWide(el.clientWidth >= SPLIT_MIN_WIDTH));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loaded]);
+
+  const switchTo = useCallback(
+    (to: View) => {
+      dispatch({ type: 'switch', to });
+      if (split) (to === 'pdf' ? pdfSide : noteSide).current?.focus({ preventScroll: true });
+    },
+    [split],
+  );
+
+  // The shortcut. Shift+Tab is left alone, so the focus can still be moved by keyboard; so is Tab in a text field.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      event.preventDefault();
+      switchTo(state.view === 'pdf' ? 'note' : 'pdf');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [state.view, switchTo]);
+
+  // Bring the note to the paragraph the state points at.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when asked to
+  useEffect(() => {
+    if (state.scroll?.pane !== 'note' || !state.place) return;
+    const box = notePane.current;
+    // The first paragraph of a block is shown with the block's page label above it.
+    const target =
+      (state.place.paragraph > 0 && paragraphs(box, state.place.block)[state.place.paragraph]) ||
+      blockElement(box, state.place.block);
+    if (box && target) box.scrollTop = offsetIn(box, target);
+  }, [state.scroll]);
+
+  // The paragraph at the top of the note pane. A block's first paragraph starts at the block, with its page label.
+  const onNoteScroll = () => {
+    const box = notePane.current;
+    if (!box || blocks.length === 0) return;
+    const line = box.scrollTop + 8;
+    let place: NotePlace = { block: 0, paragraph: 0 };
+    for (const block of box.querySelectorAll<HTMLElement>('[data-block]')) {
+      if (offsetIn(box, block) > line) break;
+      const index = Number(block.dataset.block);
+      place = { block: index, paragraph: 0 };
+      paragraphs(box, index).forEach((p, paragraph) => {
+        if (paragraph > 0 && offsetIn(box, p) <= line) place = { block: index, paragraph };
+      });
+    }
+    dispatch({ type: 'note-scrolled', place });
+  };
+
+  if (material === null) {
+    return error ? (
+      <p className="error">
+        {error} <a href="#/">과목 목록으로</a>
+      </p>
+    ) : (
+      <p className="muted">불러오는 중…</p>
+    );
+  }
+
+  const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
+  const act = async (work: () => Promise<LectureNote>) => {
+    setBusy(true);
+    setError('');
+    try {
+      const n = await work();
+      setNoteId(n.id);
+      setNote(n);
+      await loadMaterial();
+    } catch (failure) {
+      setError(problemText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = async () => {
+    if (!note) return;
+    try {
+      await api.cancelJob(note.job_id);
+      await loadNote();
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  const onPage = blocksOfPage(blocks, state.page);
+  const showPdf = split || state.view === 'pdf';
+  const showNote = split || state.view === 'note';
+
+  return (
+    <>
+      <p className="crumb">
+        <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name} / {state.page}쪽
+      </p>
+      <div className="title-row">
+        <h1>{note?.title || material.name}</h1>
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
+        >
+          {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `원문 PDF ${state.page}쪽 보기`}
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+
+      <div className="lecture-tabs" role="tablist" aria-label="보기">
+        <button
+          type="button"
+          role="tab"
+          className="button button-quiet"
+          aria-selected={state.view === 'pdf'}
+          onClick={() => switchTo('pdf')}
+        >
+          원문 PDF
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="button button-quiet"
+          aria-selected={state.view === 'note'}
+          onClick={() => switchTo('note')}
+        >
+          정리 노트
+        </button>
+        {wide && (
+          <label className="check lecture-split">
+            <input type="checkbox" checked={splitWanted} onChange={(e) => setSplitWanted(e.target.checked)} />
+            <span>나란히 보기</span>
+          </label>
+        )}
+        <span className="muted">Tab: 원문 ↔ 노트</span>
+      </div>
+
+      <div className={split ? 'lecture lecture-split-view' : 'lecture'} ref={area}>
+        <section
+          className="card lecture-side"
+          hidden={!showPdf}
+          aria-label="원문 PDF"
+          ref={pdfSide}
+          tabIndex={-1}
+          onPointerDown={() => dispatch({ type: 'lead', view: 'pdf' })}
+          onWheel={() => dispatch({ type: 'lead', view: 'pdf' })}
+          onFocus={() => dispatch({ type: 'lead', view: 'pdf' })}
+        >
+          <h2>원문 PDF</h2>
+          <p className="muted">
+            {material.name} · {state.page} / {material.pages}쪽
+          </p>
+          {material.kind === 'pdf' ? (
+            <PdfView
+              materialId={material.id}
+              pages={material.pages}
+              page={state.page}
+              scroll={state.scroll?.pane === 'pdf' ? state.scroll.seq : 0}
+              onPage={(page) => dispatch({ type: 'pdf-scrolled', page })}
+            />
+          ) : (
+            <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
+          )}
+        </section>
+
+        <section
+          className="card lecture-side"
+          hidden={!showNote}
+          aria-label="정리 노트"
+          ref={noteSide}
+          tabIndex={-1}
+          onPointerDown={() => dispatch({ type: 'lead', view: 'note' })}
+          onWheel={() => dispatch({ type: 'lead', view: 'note' })}
+          onFocus={() => dispatch({ type: 'lead', view: 'note' })}
+        >
+          <h2>정리 노트</h2>
+          <NoteControls
+            material={material}
+            note={note}
+            keys={keys}
+            provider={provider}
+            busy={busy}
+            providerLabel={providerLabel}
+            onProvider={setProvider}
+            onChoose={setNoteId}
+            onStart={() => act(() => api.startNote(material.id, provider))}
+            onResume={() => note && act(() => api.resumeNote(note.id, provider))}
+            onCancel={cancel}
+          />
+          <div className="note-pane" ref={notePane} onScroll={onNoteScroll}>
+            {blocks.map((block, index) => (
+              <div
+                // Blocks of a note never change order; a note is replaced as a whole.
+                // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                key={index}
+                className={onPage.includes(index) ? 'note-block note-block-current' : 'note-block'}
+                data-block={index}
+              >
+                <button
+                  type="button"
+                  className="button button-quiet note-page"
+                  onClick={() => dispatch({ type: 'open-page', page: block.from })}
+                >
+                  원문 {pageLabel(block)}
+                </button>
+                {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
+/** The top-level elements of a block's rendered note: its paragraphs, headings, lists and tables. */
+function paragraphs(box: HTMLElement | null, block: number): HTMLElement[] {
+  const notes = box?.querySelector(`[data-block="${block}"] .notes`);
+  return notes ? Array.from(notes.children as HTMLCollectionOf<HTMLElement>) : [];
+}
+
+function blockElement(box: HTMLElement | null, block: number): HTMLElement | null {
+  return box?.querySelector<HTMLElement>(`[data-block="${block}"]`) ?? null;
+}
+
+/** Where an element sits in a scrolling box, in the box's scroll coordinates. */
+function offsetIn(box: HTMLElement, el: HTMLElement): number {
+  return el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+}
+
+function NoteControls({
+  material,
+  note,
+  keys,
+  provider,
+  busy,
+  providerLabel,
+  onProvider,
+  onChoose,
+  onStart,
+  onResume,
+  onCancel,
+}: {
+  material: MaterialDetail;
+  note: LectureNote | null;
+  keys: StoredKey[];
+  provider: string;
+  busy: boolean;
+  providerLabel: (name: string) => string;
+  onProvider: (name: string) => void;
+  onChoose: (id: number) => void;
+  onStart: () => void;
+  onResume: () => void;
+  onCancel: () => void;
+}) {
+  const active = note?.status === 'queued' || note?.status === 'running';
+  return (
+    <div className="note-controls">
+      {material.notes.length > 0 && (
+        <label className="field">
+          <span>판</span>
+          <select value={note?.id ?? ''} onChange={(e) => onChoose(Number(e.target.value))}>
+            {material.notes.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.version}판 · {statusText(n.status)} · {dateTime(n.created_at)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {note && (
+        <p className="muted">
+          <span className={`badge badge-${note.status}`}>{statusText(note.status)}</span> {note.pages_done} /{' '}
+          {note.pages}쪽 작성{note.model && ` · ${note.model}`}
+          {note.input_tokens + note.output_tokens > 0 &&
+            ` · 토큰 ${(note.input_tokens + note.output_tokens).toLocaleString('ko-KR')}개`}
+        </p>
+      )}
+      {note?.status === 'failed' && (
+        <p className="error">
+          {failureText({ error: note.error })} {note.pages_done}쪽까지는 저장돼 있어 이어서 만들 수 있습니다.
+        </p>
+      )}
+      {material.kind !== 'pdf' ? null : keys.length === 0 ? (
+        <p className="notice">
+          저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
+        </p>
+      ) : (
+        <div className="inline-form">
+          <label className="field">
+            <span>제공자</span>
+            <select value={provider} onChange={(e) => onProvider(e.target.value)}>
+              {keys.map((key) => (
+                <option key={key.provider} value={key.provider}>
+                  {providerLabel(key.provider)} · {key.model}
+                </option>
+              ))}
+            </select>
+          </label>
+          {active ? (
+            <button type="button" className="button" onClick={onCancel}>
+              취소
+            </button>
+          ) : (
+            <>
+              {note?.status === 'failed' && (
+                <button type="button" className="button button-primary" disabled={busy} onClick={onResume}>
+                  {note.pages_done + 1}쪽부터 이어서 만들기
+                </button>
+              )}
+              <button type="button" className="button" disabled={busy} onClick={onStart}>
+                {material.notes.length === 0 ? '노트 만들기' : '새 판 만들기'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {material.notes.length === 0 && material.kind === 'pdf' && (
+        <p className="muted">
+          모든 쪽을 빠짐없이 옮기고, 가려진 빈칸은 원문에서 되살리고, 볼드는 원본 볼드만 남긴 노트를 만듭니다. 쪽마다
+          모델을 부르므로 시작 버튼을 눌러야 만들어집니다.
+        </p>
+      )}
+    </div>
+  );
+}
