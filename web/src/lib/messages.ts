@@ -57,6 +57,7 @@ const problems: Record<string, string> = {
   note_busy: '이 노트는 이미 끝났거나 지금 만드는 중입니다.',
   cli_missing: '이 PC에서 CLI를 찾지 못했습니다. 설치한 뒤 다시 확인하세요.',
   key_unreadable: '저장된 API 키를 읽을 수 없습니다. 설정에서 키를 다시 저장하세요.',
+  cli_off: '이 CLI는 Mentora에서 꺼져 있습니다. 설정의 로컬 AI CLI에서 켠 뒤 다시 보내세요.',
   chat_busy: '이 대화의 답을 아직 쓰는 중입니다. 끝나거나 중지한 뒤 보내세요.',
   no_vision: '고른 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림을 빼거나 그림을 읽는 모델을 고르세요.',
   invalid_page: '자료에 없는 쪽입니다.',

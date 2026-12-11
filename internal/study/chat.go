@@ -2,6 +2,7 @@ package study
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -46,6 +47,23 @@ Pages of the lecture material are below, each between "=== page N ===" and "=== 
 - Answer from those pages. Right after something that comes from a page, cite it as [p.N], N being the number in its page marker; one page per mark ([p.3][p.4]). Cite only pages given below. If the pages do not answer the question, say so, and say which part of your answer is general knowledge.
 - A question may come with text the student selected (in the original PDF, the lecture note or a class transcript) or a picture cut out of a page, with its page number. The question is about that.
 - Answer in the language of the question, clearly and briefly. Use Markdown (lists, tables, formulas between $ signs) where it helps. No HTML, no images.`
+
+// ChatAnswer is an answer handed whole to an AI CLI on the student's computer
+// (a local provider): the CLI writes it as one task and its result is the
+// answer. Nothing the CLI prints on the way is passed on, so such an answer
+// arrives in one piece, not streamed. Its System is ChatSystem with the
+// pages, set for each answer.
+var ChatAnswer = agent.Kind{
+	Name: "chat_answer",
+	Result: agent.Schema{
+		Type:     "object",
+		Required: []string{"answer"},
+		Properties: map[string]agent.Schema{
+			"answer": {Type: "string", Description: "The answer to the student's question, in Markdown, citing pages as [p.N].", MaxLength: 40_000},
+		},
+	},
+	Limits: agent.Limits{MaxSteps: 2, MaxTokens: 400_000, MaxOutputTokens: chatOutputTokens, MaxToolOutput: 1 << 16},
+}
 
 // ChatAsk is a question as the student sends it.
 type ChatAsk struct {
@@ -184,14 +202,14 @@ func (s *Service) Ask(ctx context.Context, us *store.UserStore, sessionID int64,
 	if err != nil {
 		return store.ChatMessage{}, err
 	}
-	provider, info, model, err := s.chatProvider(ctx, us, in.Provider)
+	cm, err := s.chatModel(ctx, us, in.Provider)
 	if err != nil {
 		return store.ChatMessage{}, err
 	}
 	for _, a := range question.Attachments {
-		if a.Kind == "image" && !info.Images(model) {
+		if a.Kind == "image" && !cm.info.Images(cm.model) {
 			return store.ChatMessage{}, problem(http.StatusUnprocessableEntity, "no_vision",
-				"The model %s does not read pictures. Remove the picture or pick a model that does.", model)
+				"The model %s does not read pictures. Remove the picture or pick a model that does.", cm.model)
 		}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
@@ -210,7 +228,7 @@ func (s *Service) Ask(ctx context.Context, us *store.UserStore, sessionID int64,
 		return store.ChatMessage{}, storeError(err)
 	}
 	out.Question(saved)
-	return s.answer(ctx, runCtx, us, session, m, in.Provider, provider, info, model, in.Page, out.Text)
+	return s.answer(ctx, runCtx, us, session, m, cm, in.Page, out.Text)
 }
 
 // Reanswer answers the last question of one of the user's sessions again: one
@@ -224,7 +242,7 @@ func (s *Service) Reanswer(ctx context.Context, us *store.UserStore, sessionID i
 	if err != nil {
 		return store.ChatMessage{}, storeError(err)
 	}
-	provider, info, model, err := s.chatProvider(ctx, us, providerName)
+	cm, err := s.chatModel(ctx, us, providerName)
 	if err != nil {
 		return store.ChatMessage{}, err
 	}
@@ -247,28 +265,53 @@ func (s *Service) Reanswer(ctx context.Context, us *store.UserStore, sessionID i
 	if page < 1 || page > max(m.Pages, 1) {
 		page = session.Page
 	}
-	return s.answer(ctx, runCtx, us, session, m, providerName, provider, info, model, page, out.Text)
+	return s.answer(ctx, runCtx, us, session, m, cm, page, out.Text)
 }
 
-// chatProvider opens the user's key for a provider and builds the provider.
-func (s *Service) chatProvider(ctx context.Context, us *store.UserStore, name string) (llm.Provider, providers.Info, string, error) {
+// chatModel is what answers a question: a provider built with the user's
+// key, which streams, or a local AI CLI that takes the answer as one task.
+type chatModel struct {
+	name     string
+	info     providers.Info
+	model    string
+	provider llm.Provider
+	delegate agent.Delegate
+}
+
+// chatModel opens the user's key for a provider and builds the provider, or
+// hands the answer to a local CLI the user turned on.
+func (s *Service) chatModel(ctx context.Context, us *store.UserStore, name string) (chatModel, error) {
+	unknown := problem(http.StatusBadRequest, "unknown_provider", "This provider is not available.")
 	info, ok := s.provider(name)
 	if !ok {
-		return nil, providers.Info{}, "", problem(http.StatusBadRequest, "unknown_provider", "This provider is not available.")
+		return chatModel{}, unknown
+	}
+	if info.Local {
+		model, _, err := us.SealedKey(ctx, name)
+		if errors.Is(err, store.ErrNotFound) {
+			return chatModel{}, problem(http.StatusConflict, "cli_off", "This local CLI is not turned on.")
+		}
+		if err != nil {
+			return chatModel{}, err
+		}
+		if s.Delegate == nil {
+			return chatModel{}, unknown
+		}
+		return chatModel{name: name, info: info, model: model, delegate: s.Delegate(name, model)}, nil
 	}
 	key, model, err := s.openKey(ctx, us, name)
 	if errors.Is(err, errNoKey) {
-		return nil, providers.Info{}, "", problem(http.StatusConflict, "key_missing", "No API key is stored for this provider.")
+		return chatModel{}, problem(http.StatusConflict, "key_missing", "No API key is stored for this provider.")
 	}
 	if err != nil {
 		log.Printf("study: chat: stored key of user %d cannot be opened", us.UserID())
-		return nil, providers.Info{}, "", problem(http.StatusConflict, "key_unreadable", "The stored API key cannot be read. Save it again.")
+		return chatModel{}, problem(http.StatusConflict, "key_unreadable", "The stored API key cannot be read. Save it again.")
 	}
 	provider, err := s.NewProvider(name, key)
 	if err != nil {
-		return nil, providers.Info{}, "", problem(http.StatusBadRequest, "unknown_provider", "This provider is not available.")
+		return chatModel{}, unknown
 	}
-	return provider, info, model, nil
+	return chatModel{name: name, info: info, model: model, provider: provider}, nil
 }
 
 // chatQuestion checks a question and shapes it for the store.
@@ -334,7 +377,7 @@ func chatText(s string, limit int) string {
 // answer writes the answer to the last question of a session and saves it.
 // run is the model call's context: StopAnswer ends it.
 func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session store.ChatSession, m store.Material,
-	providerName string, provider llm.Provider, info providers.Info, model string, page int, text func(string)) (store.ChatMessage, error) {
+	cm chatModel, page int, text func(string)) (store.ChatMessage, error) {
 	_, inherited, own, err := us.ChatContext(ctx, session.ID, true)
 	if err != nil {
 		return store.ChatMessage{}, storeError(err)
@@ -355,33 +398,64 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 		}
 	}
 	pagesBlock, read := chatPages(texts[0].Text, focus, chatPageTokens)
-	images := info.Images(model)
+	images := cm.info.Images(cm.model)
 	system := fmt.Sprintf("%s\n\nCourse: %s\nMaterial: %s (%d pages). The student is on page %d.\n\n%s",
 		ChatSystem, course.Name, m.Name, m.Pages, page, pagesBlock)
-	req := llm.Request{Model: model, System: system, Messages: chatTurns(conversation, images, chatHistoryTokens), MaxTokens: chatOutputTokens}
 
 	var written strings.Builder
-	resp, err := llm.Answer(run, provider, req, func(piece string) {
-		written.WriteString(piece)
-		text(piece)
-	})
-	answer := store.ChatMessage{Role: "assistant", Status: "done", ReadPages: read, Provider: providerName, Model: model}
+	var usage llm.Usage
+	if cm.delegate != nil {
+		// One task for the CLI: the conversation as text, with the pictures of
+		// the question only (it numbers them from #1).
+		turns := chatTurns(conversation, images, true, chatHistoryTokens)
+		kind := ChatAnswer
+		kind.System = system
+		var res *agent.Result
+		res, err = agent.Run(run, agent.Input{Kind: kind, Task: chatTask(turns), Images: turns[len(turns)-1].Images, Delegate: cm.delegate,
+			Check: func(raw json.RawMessage) error {
+				var out struct{ Answer string }
+				if json.Unmarshal(raw, &out) != nil || strings.TrimSpace(out.Answer) == "" {
+					return errors.New("answer is empty")
+				}
+				return nil
+			}})
+		if res != nil {
+			usage = res.Usage
+		}
+		if err == nil {
+			var out struct{ Answer string }
+			_ = json.Unmarshal(res.Value, &out)
+			written.WriteString(out.Answer)
+			text(out.Answer)
+		}
+	} else {
+		req := llm.Request{Model: cm.model, System: system, Messages: chatTurns(conversation, images, false, chatHistoryTokens), MaxTokens: chatOutputTokens}
+		var resp *llm.Response
+		resp, err = llm.Answer(run, cm.provider, req, func(piece string) {
+			written.WriteString(piece)
+			text(piece)
+		})
+		if err == nil {
+			written.Reset()
+			written.WriteString(resp.Message.Text)
+			usage = resp.Usage
+		}
+	}
+	answer := store.ChatMessage{Role: "assistant", Status: "done", ReadPages: read, Provider: cm.name, Model: cm.model,
+		Text: written.String(), InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens}
 	switch {
 	case err == nil:
-		answer.Text = resp.Message.Text
-		answer.InputTokens, answer.OutputTokens = resp.Usage.InputTokens, resp.Usage.OutputTokens
 	case run.Err() != nil:
-		answer.Text, answer.Status = written.String(), "stopped"
+		answer.Status = "stopped"
 	default:
+		// Describe answers with fixed words: a provider's error carries no
+		// upstream text, a CLI's names its own code and nothing it printed.
 		code, _ := agent.Describe(err)
 		var perr *llm.Error
-		if errors.As(err, &perr) {
-			log.Printf("study: chat session %d: provider call failed: %v", session.ID, err)
-		} else {
-			log.Printf("study: chat session %d: %v", session.ID, err)
-			code = "internal"
+		if errors.As(err, &perr) || code == "internal" {
+			log.Printf("study: chat session %d: answer failed: %v", session.ID, err)
 		}
-		answer.Text, answer.Status, answer.Error = written.String(), "failed", code
+		answer.Status, answer.Error = "failed", code
 	}
 	answer.Cites = citedPages(answer.Text, read)
 	// Saved even when the student stopped it or left: what was written is kept.
@@ -449,13 +523,14 @@ func chatPages(text string, focus []int, budget int) (string, []int) {
 
 // chatTurns turns a conversation into the model's messages, newest last, as
 // many as fit budget (the newest question always does). Failed answers are
-// left out; pictures go in as pictures only to a model that reads them.
-func chatTurns(conversation []store.ChatMessage, images bool, budget int) []llm.Message {
+// left out; pictures go in as pictures only to a model that reads them, and
+// with onlyLast only those of the newest message.
+func chatTurns(conversation []store.ChatMessage, images, onlyLast bool, budget int) []llm.Message {
 	var turns []llm.Message
 	used := 0
 	for i := len(conversation) - 1; i >= 0; i-- {
 		m := conversation[i]
-		turn, ok := chatTurn(m, images)
+		turn, ok := chatTurn(m, images && (!onlyLast || i == len(conversation)-1))
 		if !ok {
 			continue
 		}
@@ -483,6 +558,24 @@ func chatTurns(conversation []store.ChatMessage, images bool, budget int) []llm.
 		out = append(out, t)
 	}
 	return out
+}
+
+// chatTask writes a conversation as one task for a local CLI: the turns
+// before, then the question to answer.
+func chatTask(turns []llm.Message) string {
+	var b strings.Builder
+	if len(turns) > 1 {
+		b.WriteString("The conversation so far, oldest first:\n\n")
+		for _, t := range turns[:len(turns)-1] {
+			who := "Student"
+			if t.Role == llm.RoleAssistant {
+				who = "Mentora (you)"
+			}
+			fmt.Fprintf(&b, "--- %s ---\n%s\n\n", who, t.Text)
+		}
+	}
+	fmt.Fprintf(&b, "The student's question to answer now:\n\n%s\n\nPut the whole answer, as you would write it to the student, in answer.", turns[len(turns)-1].Text)
+	return b.String()
 }
 
 var sourceNames = map[string]string{"pdf": "the original PDF", "note": "the lecture note", "transcript": "the class transcript"}

@@ -540,6 +540,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           page={state.page}
           keys={keys}
           providerLabel={providerLabel}
+          isLocal={(name) => config.providers.some((p) => p.name === name && p.local)}
           drafts={drafts}
           onDrafts={setDrafts}
           focus={askFocus}

@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api.ts';
 import { chipLabel, citeMarkdown, layoutTree, sourceLabel } from './chat.ts';
-import { dateTime, failureText, problemText } from './messages.ts';
+import { dateTime, failureText, modelText, problemText } from './messages.ts';
 import type {
   ChatDetail,
   ChatEvent,
@@ -30,6 +30,7 @@ export function ChatPanel({
   page,
   keys,
   providerLabel,
+  isLocal,
   drafts,
   onDrafts,
   focus,
@@ -42,6 +43,8 @@ export function ChatPanel({
   page: number;
   keys: StoredKey[];
   providerLabel: (name: string) => string;
+  /** The provider is an AI CLI on this computer: it answers in one piece, not streamed. */
+  isLocal: (name: string) => boolean;
   /** Attachments of the next question, added by "질문하기" on the lecture. */
   drafts: DraftAttachment[];
   onDrafts: (drafts: DraftAttachment[]) => void;
@@ -355,7 +358,11 @@ export function ChatPanel({
                 {streaming.text ? (
                   <Notes markdown={citeMarkdown(streaming.text)} />
                 ) : (
-                  <p className="muted">답을 쓰는 중…</p>
+                  <p className="muted">
+                    {key && isLocal(key.provider)
+                      ? '이 PC의 CLI가 답을 쓰는 중… 다 쓰면 한 번에 보입니다.'
+                      : '답을 쓰는 중…'}
+                  </p>
                 )}
               </div>
             )}
@@ -412,8 +419,8 @@ export function ChatPanel({
             />
             {visionBlocked && (
               <p className="error">
-                {key.model} 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림 첨부를 빼거나 그림을 읽는
-                모델의 키를 고르세요.
+                {modelText(key.model)} 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림 첨부를 빼거나 그림을
+                읽는 모델의 키를 고르세요.
               </p>
             )}
             {keys.length === 0 ? (
@@ -427,7 +434,7 @@ export function ChatPanel({
                   <select value={key?.provider ?? ''} onChange={(e) => choose(e.target.value)}>
                     {keys.map((k) => (
                       <option key={k.provider} value={k.provider}>
-                        {providerLabel(k.provider)} · {k.model}
+                        {providerLabel(k.provider)} · {modelText(k.model)}
                         {k.images ? '' : ' (글만)'}
                       </option>
                     ))}

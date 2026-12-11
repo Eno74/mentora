@@ -14,10 +14,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"harness/internal/agent"
 	"harness/internal/extract/pdftest"
 	"harness/internal/llm"
+	"harness/internal/llm/providers"
 )
 
 // chatModel streams scripted answers and keeps every request.
@@ -379,5 +382,63 @@ func TestIsolationChats(t *testing.T) {
 	}
 	if d := c.alice.chat(id); len(d.Messages) != 2 || d.Session.Title != "mine" {
 		t.Errorf("alice's chat changed: %+v", d)
+	}
+}
+
+// A local AI CLI answers a question as one task: the conversation and the
+// question in its task, the question's picture with it, and the answer in one
+// piece. Its failures keep their own reason; turned off, it is refused.
+func TestChatOnALocalCLI(t *testing.T) {
+	var mu sync.Mutex
+	var runs []agent.Input
+	var failing atomic.Bool
+	delegate := func(provider, model string) agent.Delegate {
+		return func(_ context.Context, in agent.Input) (*agent.Result, error) {
+			mu.Lock()
+			runs = append(runs, in)
+			mu.Unlock()
+			if failing.Load() {
+				return &agent.Result{Steps: 1}, limitReached{}
+			}
+			return &agent.Result{Value: json.RawMessage(`{"answer":"From the CLI [p.2]."}`), Usage: llm.Usage{InputTokens: 9, OutputTokens: 4}, Steps: 1}, nil
+		}
+	}
+	model := &chatModel{answers: []string{"unused"}}
+	e := newEnv(t, func(o *options) {
+		o.provider = model.provider
+		o.local = []providers.Info{providers.LocalInfo("cli-test", "Test CLI", 200_000)}
+		o.delegate = delegate
+	})
+	alice := e.signIn("alice@example.com")
+	course := alice.course("Statistics")
+	material := alice.pdf(course, "week6.pdf", pdftest.Text("Sampling error.", "Standard error over the square root of n."))
+	c := &chatEnv{env: e, alice: alice, model: model, material: material}
+	s := c.session(alice, 2)
+
+	refused(t, "a CLI that is off", alice.ask(s.ID, map[string]any{"text": "q", "provider": "cli-test", "page": 2}), http.StatusConflict, "cli_off")
+	expect[keyView](t, alice.do(http.MethodPut, "/api/keys/cli-test", map[string]string{"key": ""}), http.StatusOK)
+
+	alice.key("anthropic", testKey("alice"))
+	model.answers = []string{"first answer"}
+	readStream(t, alice.ask(s.ID, map[string]any{"text": "first", "page": 2}))
+	got := readStream(t, alice.ask(s.ID, map[string]any{"text": "왜?", "provider": "cli-test", "page": 2, "attachments": []any{
+		map[string]any{"kind": "image", "source": "pdf", "page": 2, "media_type": "image/png", "data": pngPicture(t)},
+	}}))
+	if got.answer == nil || got.answer.Status != "done" || got.text != "From the CLI [p.2]." || !slices.Equal(got.answer.Cites, []int{2}) || got.answer.Model != providers.LocalDefaultModel {
+		t.Fatalf("answer %+v, text %q", got.answer, got.text)
+	}
+	mu.Lock()
+	run := runs[0]
+	mu.Unlock()
+	if run.Kind.Name != "chat_answer" || run.Provider != nil || len(run.Images) != 1 ||
+		!strings.Contains(run.Kind.System, "=== page 2 ===") || !strings.Contains(run.Task, "--- Student ---\nfirst") ||
+		!strings.Contains(run.Task, "first answer") || !strings.Contains(run.Task, "question to answer now:\n\n[The attached picture #1") {
+		t.Fatalf("run: kind %s, %d pictures, task:\n%s", run.Kind.Name, len(run.Images), run.Task)
+	}
+
+	failing.Store(true)
+	failed := readStream(t, alice.ask(s.ID, map[string]any{"text": "again", "provider": "cli-test", "page": 2}))
+	if failed.answer == nil || failed.answer.Status != "failed" || failed.answer.Error != "cli_limit" {
+		t.Fatalf("failed answer: %+v", failed.answer)
 	}
 }
