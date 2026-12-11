@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, problemText } from '../lib/messages.ts';
 import type { Config, Provider, StoredKey, WidgetToken } from '../lib/model.ts';
+import { DriveSection } from './DriveSection.tsx';
 
 export function SettingsPage({ config }: { config: Config }) {
   const [keys, setKeys] = useState<StoredKey[] | null>(null);
@@ -10,14 +11,15 @@ export function SettingsPage({ config }: { config: Config }) {
 
   const refresh = useCallback(async () => {
     try {
-      const [keyList, tokenList] = await Promise.all([api.keys(), api.tokens()]);
+      // The desktop app has no widget tokens: nothing outside the PC can reach it.
+      const [keyList, tokenList] = await Promise.all([api.keys(), config.desktop ? [] : api.tokens()]);
       setKeys(keyList);
       setTokens(tokenList);
       setError('');
     } catch (failure) {
       setError(problemText(failure));
     }
-  }, []);
+  }, [config.desktop]);
 
   useEffect(() => {
     void refresh();
@@ -30,7 +32,9 @@ export function SettingsPage({ config }: { config: Config }) {
       <section className="card">
         <h2>LLM API 키</h2>
         <p className="muted">
-          요약은 여기 저장한 내 키로 제공자를 호출합니다. 키는 암호화해 저장하고, 저장한 뒤에는 끝 4자리만 보여 줍니다.
+          {config.desktop
+            ? '요약은 여기 저장한 내 키로 이 PC에서 제공자를 바로 호출합니다. 키는 Windows 자격 증명 관리자에 저장하고, 저장한 뒤에는 끝 4자리만 보여 줍니다.'
+            : '요약은 여기 저장한 내 키로 제공자를 호출합니다. 키는 암호화해 저장하고, 저장한 뒤에는 끝 4자리만 보여 줍니다.'}{' '}
           다시 꺼내 볼 수 없으니 바꾸려면 새 키를 저장하세요.
         </p>
         {keys === null ? (
@@ -46,14 +50,17 @@ export function SettingsPage({ config }: { config: Config }) {
           ))
         )}
       </section>
-      <section className="card">
-        <h2>위젯 토큰</h2>
-        <p className="muted">
-          대시보드 같은 다른 프로그램이 내 최근 노트 제목을 읽어 갈 때 쓰는 토큰입니다. 읽기만 되고, 노트 본문이나
-          키에는 닿지 않습니다.
-        </p>
-        {tokens === null ? <p className="muted">불러오는 중…</p> : <Tokens tokens={tokens} onChanged={refresh} />}
-      </section>
+      {config.desktop && <DriveSection />}
+      {!config.desktop && (
+        <section className="card">
+          <h2>위젯 토큰</h2>
+          <p className="muted">
+            대시보드 같은 다른 프로그램이 내 최근 노트 제목을 읽어 갈 때 쓰는 토큰입니다. 읽기만 되고, 노트 본문이나
+            키에는 닿지 않습니다.
+          </p>
+          {tokens === null ? <p className="muted">불러오는 중…</p> : <Tokens tokens={tokens} onChanged={refresh} />}
+        </section>
+      )}
     </>
   );
 }

@@ -76,6 +76,14 @@ export default function App() {
     );
   }
   if (account === null) {
+    if (config.desktop) {
+      // The app opens its window with a session; without one, only a restart makes a new one.
+      return (
+        <main className="page">
+          <p className="error">앱의 세션이 끝났습니다. Mentora를 닫았다가 다시 실행해 주세요.</p>
+        </main>
+      );
+    }
     return <SignInPage config={config} onSignedIn={loadAccount} />;
   }
 
@@ -93,12 +101,16 @@ export default function App() {
             설정
           </a>
         </nav>
-        <span className="account" title={account.email}>
-          {account.email}
-        </span>
-        <button type="button" className="button button-quiet" onClick={signOut}>
-          로그아웃
-        </button>
+        {!config.desktop && (
+          <>
+            <span className="account" title={account.email}>
+              {account.email}
+            </span>
+            <button type="button" className="button button-quiet" onClick={signOut}>
+              로그아웃
+            </button>
+          </>
+        )}
       </header>
       <main className="page">
         {route.page === 'courses' && <CoursesPage />}

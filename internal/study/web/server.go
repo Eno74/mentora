@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"harness/internal/study"
@@ -26,6 +27,9 @@ type Config struct {
 	Allowed   Allowlist
 	// WebDir holds the built page (web/dist). Empty serves no page.
 	WebDir string
+	// Desktop, when set, makes this the local backend of the desktop app
+	// instead of the web service (see Desktop). Nil for the web service.
+	Desktop *Desktop
 }
 
 // Allowlist is the set of Google accounts that may use the service.
@@ -60,12 +64,16 @@ func (a Allowlist) Empty() bool { return !a.everyone && len(a.emails) == 0 }
 type Server struct {
 	cfg    Config
 	origin string // scheme://host[:port] of PublicURL
+	host   string // host[:port] of PublicURL
 	svc    *study.Service
 	google *http.Client
 
 	authLimit   *rateLimiter
 	widgetLimit *rateLimiter
 	uploadLimit *rateLimiter
+
+	launchMu sync.Mutex
+	launched bool // the desktop launch token was used
 }
 
 // devRoutes is set by dev.go, which only a build with the "dev" tag contains.
@@ -82,9 +90,17 @@ func New(cfg Config, svc *study.Service) (*Server, error) {
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
 		return nil, errors.New("web: the public URL must be https (http is accepted for localhost only)")
 	}
+	if cfg.Desktop != nil {
+		if err := cfg.Desktop.check(local); err != nil {
+			return nil, err
+		}
+		// The one account of the app, and nobody else.
+		cfg.Allowed = ParseAllowlist(cfg.Desktop.User.Email)
+	}
 	return &Server{
 		cfg:    cfg,
 		origin: u.Scheme + "://" + u.Host,
+		host:   u.Host,
 		svc:    svc,
 		// No redirects: the token request carries the client secret.
 		google: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
@@ -133,6 +149,9 @@ func (s *Server) Handler() http.Handler {
 	if devRoutes != nil {
 		devRoutes(s, mux)
 	}
+	if s.cfg.Desktop != nil {
+		s.desktopRoutes(mux)
+	}
 	// An unknown API path is a 404, never the page.
 	mux.HandleFunc("/api/", http.NotFound)
 	return s.guard(mux)
@@ -156,6 +175,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		if strings.HasPrefix(s.origin, "https://") {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		// The desktop backend answers only at its own address. A page of another
+		// site whose name was pointed at the loopback address (DNS rebinding)
+		// arrives with that name.
+		if s.cfg.Desktop != nil && r.Host != s.host {
+			http.Error(w, "misdirected request", http.StatusMisdirectedRequest)
+			return
 		}
 		if strings.ContainsAny(r.URL.Path, "\\\x00") {
 			http.NotFound(w, r)

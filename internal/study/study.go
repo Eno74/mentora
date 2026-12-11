@@ -38,7 +38,10 @@ const (
 type Service struct {
 	Store *store.Store
 	Queue *queue.Queue
-	Box   *secretbox.Box
+	// Box seals API keys into the database. Unused when Vault is set.
+	Box *secretbox.Box
+	// Vault, when set, keeps API keys instead of the database (see KeyVault).
+	Vault KeyVault
 	Files *Files
 	// Providers are the providers a user may store a key for, in display order.
 	Providers []providers.Info
