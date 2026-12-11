@@ -278,7 +278,7 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 | 키 | `authorized_keys`에 한 줄: `restrict,command="/usr/local/bin/contest-export" <키>`. `restrict`가 포트 포워딩, 에이전트·X11 포워딩, 터미널, `~/.ssh/rc`를 막고, `command=`가 클라이언트가 보낸 명령 대신 내보내기 프로그램을 실행한다 |
 | 프로그램 | `/usr/local/bin/contest-export`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. contest가 아니면 `sudo -n -u contest /usr/local/bin/contest-export`로 자기 자신을 다시 실행한다 |
 | sudoers | `/etc/sudoers.d/contest-export`: `contest-export`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령, 다른 계정으로는 안 된다 |
-| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰과 승인할 수 있는지). 그 전에 VM 자체를 읽는다(`host`): `/proc/uptime`·`/proc/stat`·`/proc/meminfo`·`/`의 statvfs와 `podman ps --all --filter name=^contest-harness$ --format json`(10초까지) |
+| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), `routed`·`running`·`plan_review`·`awaiting_approval`·`hold`인 항목(많아야 40건)의 공모전 폴더를 한 번에 읽는 `python3 -I -c <프로그램에 든 읽기 코드> /data/contests <[[id, 폴더 이름], …]>`(15초까지. 세션의 마지막 답), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰과 승인할 수 있는지). 그 전에 VM 자체를 읽는다(`host`): `/proc/uptime`·`/proc/stat`·`/proc/meminfo`·`/`의 statvfs와 `podman ps --all --filter name=^contest-harness$ --format json`(10초까지) |
 
 컨테이너가 내놓는 것은 모두 조종된 에이전트가 썼을 수 있다고 본다(레지스트리와 보드는 `/data`의 파일이다).
 
@@ -300,7 +300,8 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
    "questions":[str],"reasons":[str],
    "latest_score":{"stage":str,"total":number,"target":number,"verdict":str}|null,
    "updated_at":RFC 3339|null,
-   "request_token":str,"approval_eligible":bool}],        ← 이 줄의 둘은 state가 awaiting_approval인 항목에만 있다
+   "request_token":str,"approval_eligible":bool,           ← 이 줄의 둘은 state가 awaiting_approval인 항목에만 있다
+   "last_reply":{"run_id":"[0-9a-f]{64}","at":RFC 3339,"text":str,"answered_request_id":uuid}}],   ← routed·running·plan_review·awaiting_approval·hold이고 답이 있을 때만. answered_request_id는 있을 때만
  "attention":[{"id":str,"code":str,"next":str}],
  "host":{"uptime":초|null,
    "cpu":{"cores":n,"total":jiffies,"idle":jiffies,"load":[1분,5분,15분]}|null,
@@ -321,7 +322,12 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 - `latest_score`: 점수 이력의 마지막 기록. `total`·`target`이 수가 아니거나 `stage`가 없으면 `null`.
 - `attention`: 보드의 "사용자 확인 필요" 표에서, `entries`의 `id`와 맞는 줄만(최대 500줄). `code`는 막힘 코드를 `, `로 이은 것(예: `readiness_missing, needs_user_input`. 없으면 `none`), `next`는 다음 조치 코드(예: `user_submit_approval`, `user_plan_review`, `user_input`, `inspect_runtime`). 코드는 `[a-z0-9_:]`만 받는다.
 - `request_token`, `approval_eligible`: `awaiting_approval`인 항목에만 있다(다른 항목에는 키가 없다). `request_token`은 `ach approval-status`의 값으로, 작업 판·제출 준비 기록·점수·규칙 기준 가운데 하나라도 바뀌면 달라진다(`[A-Za-z0-9._:-]{1,128}`, 읽지 못하면 `""`). 대시보드는 승인 요청에 이 값을 `expected_request`로 돌려보낸다. `approval_eligible`은 소유자가 지금 승인할 수 있는지다: 토큰이 있고 `ach approval-status`의 `reasons`에 `delegation_not_granted` 말고는 아무것도 없을 때 `true`. 그 명령의 `eligible`은 위임 승인의 자격이라 위임을 꺼 둔 이 배포에서는 늘 `false`이고, 그래서 쓰지 않는다.
-- 크기: 1,000,000바이트 이하. 넘으면 오래된 것부터 뺀다. 먼저 30일 넘게 바뀌지 않은 `discovered`·`skipped`·`duplicate`·`closed`, 다음에 그 네 상태의 나머지, `rejected`, 그 밖의 상태, 마지막에 `awaiting_approval`·`plan_review`·`hold`·`running`. 빠진 수는 `counts`의 합과 `entries`의 길이의 차다. 285건에서 0.11MB였다.
+- `last_reply`: 공모전 세션의 마지막 답. 세션(`ach launch`와 [대시보드 명령](#대시보드-명령-dashboard-command)이 띄운 `omp -p`)은 `<폴더>/.harness/session.log`에 이어 쓴다. 실행마다 처음에 `Working...` 한 줄을 쓰고, 끝날 때 마지막 메시지를 한꺼번에 쓴다. 그래서 파일 끝 1MB에서 마지막 `Working...` 줄 뒤의 글(32KB까지)이 가장 최근 실행의 마지막 답이다. 그 실행이 아직 돌고 있으면 비어 있고, 그러면 키가 없다. 그 줄이 없으면 읽은 부분 전체다. 실행이 끝난 뒤 같은 파일에 붙은 오류(`Error: …`, `[Stopped by SIGTERM]`)도 그 실행의 글에 들어간다.
+  - `text`: 터미널 이스케이프, 제어·서식·사설 영역 문자를 지우고(줄바꿈과 탭은 남긴다) 앞뒤 빈 줄을 뺀 것. 3,500자(코드 포인트)를 넘으면 그 안의 마지막 줄 끝에서 자르고 다음 줄에 `…(대시보드에서 전체 보기)`를 붙인다(합해서 3,500자 이하). 깨진 UTF-8은 U+FFFD가 된다. 조종된 에이전트가 쓴 글이므로 대시보드는 믿을 수 없는 글로 다룬다(멘션, 링크, 마크다운).
+  - `run_id`: `sha256("<id>\n<그 실행이 session.log에서 시작하는 바이트 위치>\n<읽은 글>")`의 16진수. 같은 실행은 내보낼 때마다 같은 값이고, 새 실행이 끝나면 바뀐다. 끝난 실행 뒤에 오류가 붙어도 바뀐다.
+  - `at`: `session.log`의 수정 시각. `answered_request_id`: `.private/user-replies.jsonl`(대시보드 명령이 사용자의 답을 적는 곳)의 마지막 줄의 `request_id`(UUID v4일 때만). 답의 글은 옮기지 않는다.
+  - 폴더를 읽는 코드는 컨테이너 안에서 돌고, 폴더 이름(`[A-Za-z0-9][A-Za-z0-9._-]*`)만 인자로 받으며, `/data/contests` 바로 아래 디렉터리가 아니면 건너뛴다. 실패하거나 15초 안에 끝나지 않으면 문서는 `last_reply` 없이 나간다.
+- 크기: 1,000,000바이트 이하. 넘으면 먼저 `last_reply`를 `at`이 오래된 것부터 빼고, 그래도 넘으면 항목을 오래된 것부터 뺀다. 먼저 30일 넘게 바뀌지 않은 `discovered`·`skipped`·`duplicate`·`closed`, 다음에 그 네 상태의 나머지, `rejected`, 그 밖의 상태, 마지막에 `awaiting_approval`·`plan_review`·`hold`·`running`. 빠진 수는 `counts`의 합과 `entries`의 길이의 차다. 285건에서 0.11MB였다.
 
 ### 키 넣기, 바꾸기, 없애기
 
