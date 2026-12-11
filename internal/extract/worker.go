@@ -38,6 +38,9 @@ const maxWorkerInput = 64 << 20
 
 func workerMain(args []string) int {
 	limitResources()
+	if len(args) > 0 && args[0] == lectureMode {
+		return lectureMain(args[1:])
+	}
 	if len(args) != 2 {
 		return 2
 	}

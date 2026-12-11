@@ -1,0 +1,233 @@
+package web
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+
+	"harness/internal/queue"
+	"harness/internal/study/store"
+)
+
+// noteView is one version of a lecture note. Blocks are there only when one
+// note is read.
+type noteView struct {
+	ID           int64       `json:"id"`
+	MaterialID   int64       `json:"material_id"`
+	Version      int         `json:"version"`
+	JobID        int64       `json:"job_id"`
+	Status       string      `json:"status"` // queued, running, done or failed
+	Error        *jobError   `json:"error,omitempty"`
+	Title        string      `json:"title"`
+	Pages        int         `json:"pages"`
+	PagesDone    int         `json:"pages_done"`
+	Provider     string      `json:"provider"`
+	Model        string      `json:"model"`
+	InputTokens  int         `json:"input_tokens"`
+	OutputTokens int         `json:"output_tokens"`
+	CreatedAt    int64       `json:"created_at"`
+	FinishedAt   int64       `json:"finished_at"`
+	Blocks       []blockView `json:"blocks,omitempty"`
+}
+
+type blockView struct {
+	From     int    `json:"from"`
+	To       int    `json:"to"`
+	Markdown string `json:"markdown"`
+	Skipped  string `json:"skipped,omitempty"`
+}
+
+// viewNote shapes a note with the state of the job writing it. A finished
+// note is done whatever became of its job.
+func (s *Server) viewNote(r *http.Request, a account, n store.LectureNote) (noteView, error) {
+	v := noteView{
+		ID: n.ID, MaterialID: n.MaterialID, Version: n.Version, JobID: n.JobID, Title: n.Title, Pages: n.Pages, PagesDone: n.PagesDone,
+		Provider: n.Provider, Model: n.Model, InputTokens: n.InputTokens, OutputTokens: n.OutputTokens, CreatedAt: n.CreatedAt, FinishedAt: n.FinishedAt,
+	}
+	if n.FinishedAt != 0 {
+		v.Status = string(queue.Done)
+		return v, nil
+	}
+	job, err := s.svc.Queue.ForUser(a.user.ID).Get(r.Context(), n.JobID)
+	switch {
+	case errors.Is(err, queue.ErrNotFound):
+		v.Status, v.Error = string(queue.Failed), &jobError{"interrupted", "The job writing this note is gone. Resume it."}
+	case err != nil:
+		return noteView{}, err
+	case job.Status == queue.Done:
+		// The job ended without writing the last page; it cannot, but say so.
+		v.Status, v.Error = string(queue.Failed), &jobError{"internal", "Internal error."}
+	default:
+		v.Status = string(job.Status)
+		if job.Status == queue.Failed {
+			v.Error = &jobError{job.ErrorCode, job.ErrorMessage}
+		}
+	}
+	return v, nil
+}
+
+// getMaterial returns a material with its course and the versions of its
+// lecture note, which is what the lecture screen shows.
+func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	m, _, err := a.us.MaterialFile(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "No such item.")
+		return
+	}
+	if err != nil {
+		fail(w, "read material", err)
+		return
+	}
+	c, err := a.us.Course(r.Context(), m.CourseID)
+	if err != nil {
+		fail(w, "read course", err)
+		return
+	}
+	notes, err := a.us.LectureNotes(r.Context(), id)
+	if err != nil {
+		fail(w, "list notes", err)
+		return
+	}
+	out := struct {
+		materialView
+		CourseID   int64      `json:"course_id"`
+		CourseName string     `json:"course_name"`
+		Notes      []noteView `json:"notes"`
+	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name, Notes: make([]noteView, len(notes))}
+	for i, n := range notes {
+		if out.Notes[i], err = s.viewNote(r, a, n); err != nil {
+			fail(w, "read note job", err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// materialFile sends the original of a PDF material for the page's own
+// viewer to draw. It is sent as an attachment of no particular type, so a
+// browser that opens the address directly saves it instead of rendering a
+// document someone else made inside this site.
+func (s *Server) materialFile(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	m, f, err := s.svc.OpenMaterialFile(r.Context(), a.us, id)
+	if err != nil {
+		fail(w, "open material", err)
+		return
+	}
+	defer f.Close()
+	if m.Kind != "pdf" {
+		writeError(w, http.StatusNotFound, "not_found", "No such item.")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
+	h.Set("Content-Disposition", "attachment")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Content-Length", strconv.FormatInt(m.Size, 10))
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.CopyN(w, f, m.Size)
+}
+
+func (s *Server) startNote(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Provider string `json:"provider"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	n, err := s.svc.StartLectureNote(r.Context(), a.us, id, in.Provider)
+	if err != nil {
+		fail(w, "start note", err)
+		return
+	}
+	s.writeNote(w, r, a, n, http.StatusCreated, false)
+}
+
+func (s *Server) resumeNote(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Provider string `json:"provider"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	n, err := s.svc.ResumeLectureNote(r.Context(), a.us, id, in.Provider)
+	if err != nil {
+		fail(w, "resume note", err)
+		return
+	}
+	s.writeNote(w, r, a, n, http.StatusOK, false)
+}
+
+func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	n, err := a.us.LectureNote(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "No such item.")
+		return
+	}
+	if err != nil {
+		fail(w, "read note", err)
+		return
+	}
+	s.writeNote(w, r, a, n, http.StatusOK, true)
+}
+
+func (s *Server) writeNote(w http.ResponseWriter, r *http.Request, a account, n store.LectureNote, status int, blocks bool) {
+	v, err := s.viewNote(r, a, n)
+	if err != nil {
+		fail(w, "read note job", err)
+		return
+	}
+	if blocks {
+		list, err := a.us.NoteBlocks(r.Context(), n.ID)
+		if err != nil {
+			fail(w, "read note blocks", err)
+			return
+		}
+		v.Blocks = make([]blockView, len(list))
+		for i, b := range list {
+			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped}
+		}
+	}
+	writeJSON(w, status, v)
+}
+
+func (s *Server) putNoteRules(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		NoteRules string `json:"note_rules"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := s.svc.SetNoteRules(r.Context(), a.us, id, in.NoteRules); err != nil {
+		fail(w, "save note rules", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

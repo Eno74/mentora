@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -70,6 +71,9 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"weeks"`) {
 			return fake.Reply("", fake.Call("submit", agent.SubmitTool, syllabusFrom(req.Messages[0].Text))), nil
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"blocks"`) {
+			return lectureNote(req.Messages[0].Text), nil
+		}
 		if len(req.Tools) == 1 {
 			// Only the submit tool is offered: this is a merge call.
 			return submit("합친 노트", mergedNotes(req.Messages[0].Text)), nil
@@ -98,6 +102,41 @@ func fakeProvider(key string) llm.Provider {
 		title, notes := notesFrom(text)
 		return submit(title, notes), nil
 	})
+}
+
+var (
+	devPage    = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n=== end of page \d+ ===`)
+	devCovered = regexp.MustCompile(`\[\[covered: ([^\]]*)\]\]`)
+)
+
+// lectureNote writes a lecture note the way the instructions ask, one block
+// per page, out of the pages' own lines: bold stays, covered text is put back
+// and listed.
+func lectureNote(task string) *llm.Response {
+	var blocks []map[string]any
+	for _, m := range devPage.FindAllStringSubmatch(task, -1) {
+		page, _ := strconv.Atoi(m[1])
+		var b strings.Builder
+		var restored []string
+		b.WriteString("> 개발용 가짜 제공자가 이 쪽의 줄을 그대로 옮긴 블록입니다.\n\n")
+		for _, line := range strings.Split(m[2], "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || (strings.HasPrefix(line, "[") && !strings.HasPrefix(line, "[[")) {
+				continue
+			}
+			line = devCovered.ReplaceAllStringFunc(line, func(s string) string {
+				text := devCovered.FindStringSubmatch(s)[1]
+				restored = append(restored, text)
+				return text
+			})
+			fmt.Fprintf(&b, "- %s\n", line)
+		}
+		if len(restored) > 0 {
+			fmt.Fprintf(&b, "\n> 가려진 칸 복원: %s\n", strings.Join(restored, ", "))
+		}
+		blocks = append(blocks, map[string]any{"from": page, "to": page, "markdown": b.String()})
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"title": "개발용 강의 노트", "blocks": blocks, "skipped": []any{}}))
 }
 
 func submit(title, notes string) *llm.Response {

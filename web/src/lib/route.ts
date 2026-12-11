@@ -6,6 +6,7 @@ export type Route =
   | { page: 'course-edit'; id: number }
   | { page: 'course-import'; id: number; job: number }
   | { page: 'job'; id: number }
+  | { page: 'material'; id: number }
   | { page: 'planner' }
   | { page: 'replan' }
   | { page: 'calendar' }
@@ -28,6 +29,9 @@ export function parseRoute(hash: string): Route {
   if (head === 'planner' && parts.length === 2) {
     if (rawId === 'replan') return { page: 'replan' };
     if (rawId === 'time') return { page: 'time' };
+  }
+  if (head === 'materials' && rawId !== undefined && ID.test(rawId) && rest.length === 0) {
+    return { page: 'material', id: Number(rawId) };
   }
   if ((head === 'courses' || head === 'jobs') && rawId !== undefined && ID.test(rawId)) {
     const id = Number(rawId);

@@ -7,6 +7,7 @@ import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
 import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
+import { LecturePage } from './pages/LecturePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 
@@ -120,7 +121,7 @@ export default function App() {
           </>
         )}
       </header>
-      <main className="page">
+      <main className={route.page === 'material' ? 'page page-wide' : 'page'}>
         {route.page === 'courses' && <CoursesPage />}
         {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
         {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
@@ -132,6 +133,7 @@ export default function App() {
         {route.page === 'replan' && <ReplanPage />}
         {route.page === 'calendar' && <CalendarPage />}
         {route.page === 'time' && <TimePage />}
+        {route.page === 'material' && <LecturePage key={route.id} id={route.id} config={config} />}
         {route.page === 'settings' && <SettingsPage config={config} />}
         {route.page === 'missing' && (
           <p className="muted">

@@ -9,6 +9,41 @@ export function safeUrl(url: string): string {
   return /^https?:\/\//i.test(url.trim()) ? url.trim() : '';
 }
 
+interface MdNode {
+  type: string;
+  value?: string;
+  children?: MdNode[];
+  data?: { hName?: string };
+}
+
+const highlight = /==([^=\n]+)==/g;
+
+/**
+ * Turns `==text==` into a highlight (<mark>). In a lecture note it marks a real blank of the handout that was filled
+ * in by guessing, which a reader must be able to tell from the handout's own text. Code keeps the characters.
+ */
+export function remarkHighlight() {
+  const visit = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child): MdNode[] => {
+      if (child.type !== 'text' || !child.value?.includes('==')) {
+        visit(child);
+        return [child];
+      }
+      const out: MdNode[] = [];
+      let last = 0;
+      for (const match of child.value.matchAll(highlight)) {
+        if (match.index > last) out.push({ type: 'text', value: child.value.slice(last, match.index) });
+        out.push({ type: 'highlight', data: { hName: 'mark' }, children: [{ type: 'text', value: match[1] }] });
+        last = match.index + match[0].length;
+      }
+      if (last < child.value.length) out.push({ type: 'text', value: child.value.slice(last) });
+      return out;
+    });
+  };
+  return (tree: MdNode) => visit(tree);
+}
+
 /**
  * Renders notes written by a model as Markdown.
  *
@@ -20,7 +55,7 @@ export function Notes({ markdown }: { markdown: string }) {
   return (
     <div className="notes">
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkHighlight]}
         urlTransform={safeUrl}
         components={{
           a: ({ href, children }) =>

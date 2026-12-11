@@ -66,8 +66,13 @@ type Input struct {
 	Toolbox []Tool
 	// Task is the first user message: what this particular job is about.
 	Task string
-	// Images go with Task in the first user message (a picture of a timetable).
+	// Images go with Task in the first user message (a picture of a timetable,
+	// the pictures of lecture pages).
 	Images []llm.Image
+	// Check, when set, judges a result that matches Kind.Result. Its error
+	// text goes back to the model, which submits again; keep it to words a
+	// model can act on.
+	Check func(result json.RawMessage) error
 }
 
 // Result is the outcome of a run. On failure Value is nil and the counters
@@ -159,7 +164,11 @@ func Run(ctx context.Context, in Input) (*Result, error) {
 		}
 		for _, call := range resp.Message.ToolCalls {
 			if call.Name == SubmitTool {
-				if err := in.Kind.Result.Validate(call.Input); err != nil {
+				err := in.Kind.Result.Validate(call.Input)
+				if err == nil && in.Check != nil {
+					err = in.Check(call.Input)
+				}
+				if err != nil {
 					next.ToolResults = append(next.ToolResults, llm.ToolResult{CallID: call.ID, Content: fmt.Sprintf(rejectedPattern, err), IsError: true})
 					continue
 				}

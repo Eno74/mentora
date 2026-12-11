@@ -1,0 +1,268 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"harness/internal/agent"
+	"harness/internal/extract/pdftest"
+	"harness/internal/llm"
+	"harness/internal/llm/fake"
+)
+
+// noteModel plays a model writing a lecture note the way the instructions say:
+// one block per page of the run, the page's text as it is. It also does what a
+// careless model does: it bolds a word the original does not.
+type noteModel struct {
+	mu    sync.Mutex
+	tasks []string // first message of every run
+	// failOn makes the run that covers this page fail with a provider error.
+	failOn int
+	// skipFirst makes the first answer of each run leave out its last page.
+	skipFirst bool
+	rejected  []string
+}
+
+var pageText = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n(?:\[.*?\]\n)*=== end of page \d+ ===`)
+
+func (m *noteModel) runs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.tasks...)
+}
+
+func (m *noteModel) provider(string, string) (llm.Provider, error) {
+	return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
+		task := req.Messages[0].Text
+		pages := pageText.FindAllStringSubmatch(task, -1)
+		m.mu.Lock()
+		if len(req.Messages) == 1 {
+			m.tasks = append(m.tasks, task)
+		} else {
+			m.rejected = append(m.rejected, req.Messages[len(req.Messages)-1].ToolResults[0].Content)
+		}
+		m.mu.Unlock()
+		for _, p := range pages {
+			if p[1] == strconv.Itoa(m.failOn) {
+				return nil, &llm.Error{Provider: "anthropic", Kind: llm.KindUnavailable, Status: 529}
+			}
+		}
+		if m.skipFirst && len(req.Messages) == 1 {
+			pages = pages[:len(pages)-1]
+		}
+		var blocks []map[string]any
+		for _, p := range pages {
+			n, _ := strconv.Atoi(p[1])
+			text := strings.Replace(p[2], "Threads", "**Threads**", 1)
+			blocks = append(blocks, map[string]any{"from": n, "to": n, "markdown": "## Page\n\n" + text})
+		}
+		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Processes", "blocks": blocks, "skipped": []any{}})), nil
+	}), nil
+}
+
+func (c *client) pdf(courseID int64, name string, data []byte) int64 {
+	c.e.t.Helper()
+	return expect[materialView](c.e.t, c.upload(courseID, name, data), http.StatusCreated).ID
+}
+
+func (c *client) startNote(materialID int64, provider string) noteView {
+	c.e.t.Helper()
+	return expect[noteView](c.e.t, c.do(http.MethodPost, fmt.Sprintf("/api/materials/%d/notes", materialID), map[string]string{"provider": provider}), http.StatusCreated)
+}
+
+// awaitNote polls a note as the lecture screen does until its job settles.
+func (c *client) awaitNote(id int64) noteView {
+	c.e.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		n := expect[noteView](c.e.t, c.do(http.MethodGet, fmt.Sprintf("/api/notes/%d", id), nil), http.StatusOK)
+		if n.Status == "done" || n.Status == "failed" {
+			return n
+		}
+		if time.Now().After(deadline) {
+			c.e.t.Fatalf("note %d still %s", id, n.Status)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// handout is a fill-in-the-blank lecture PDF: page 1 has bold, page 2 an
+// answer under white ink, page 3 an answer under a white box.
+func handout() []byte {
+	return pdftest.Pages(
+		pdftest.Page{Content: "BT /F1 12 Tf 72 700 Td (A process is ) Tj /F3 12 Tf (a program in execution) Tj /F1 12 Tf (. Threads share its memory.) Tj ET"},
+		pdftest.Page{
+			Content: "BT /F1 12 Tf 1 0 0 1 72 700 Tm (The scheduler picks the next ) Tj 1 0 0 1 250 700 Tm (process) Tj 1 0 0 1 310 700 Tm ( to run on the CPU.) Tj ET",
+			Annots:  []string{"<< /Type /Annot /Subtype /Ink /Rect [245 695 305 715] /C [1 1 1] >>"},
+		},
+		pdftest.Page{Content: "BT /F1 12 Tf 1 0 0 1 72 700 Tm (A context switch saves the ) Tj 1 0 0 1 240 700 Tm (registers) Tj ET 1 1 1 rg 235 695 60 20 re f"},
+	)
+}
+
+func TestLectureNoteFromPDFToPageMappedBlocks(t *testing.T) {
+	model := &noteModel{}
+	e := newEnv(t, func(o *options) { o.provider = model.provider })
+	alice := e.signIn("alice@example.com")
+	course := alice.course("Operating Systems")
+	expect[struct{}](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/note-rules", course), map[string]string{"note_rules": "Use 반말."}), http.StatusNoContent)
+	material := alice.pdf(course, "week1.pdf", handout())
+	alice.key("anthropic", testKey("alice"))
+
+	first := alice.startNote(material, "anthropic")
+	if first.Version != 1 || first.Pages != 3 || first.Status == "done" {
+		t.Fatalf("started note: %+v", first)
+	}
+	note := alice.awaitNote(first.ID)
+	if note.Status != "done" || note.PagesDone != 3 || note.Title != "Processes" || note.Model != "claude-sonnet-5-5" || len(note.Blocks) != 3 {
+		t.Fatalf("finished note: %+v", note)
+	}
+	for i, b := range note.Blocks {
+		if b.From != i+1 || b.To != i+1 {
+			t.Errorf("block %d has pages %d to %d", i, b.From, b.To)
+		}
+	}
+	// The bold the model added ("**Threads**") is gone; the original's stays.
+	if want := "## Page\n\nA process is **a program in execution**. Threads share its memory."; note.Blocks[0].Markdown != want {
+		t.Fatalf("block 1: %q, want %q", note.Blocks[0].Markdown, want)
+	}
+	// The covered answers are restored as plain text, with no marks left.
+	if !strings.Contains(note.Blocks[1].Markdown, "next process to run") || !strings.Contains(note.Blocks[2].Markdown, "saves the registers") ||
+		strings.Contains(note.Blocks[1].Markdown+note.Blocks[2].Markdown, "[[") {
+		t.Fatalf("restored answers: %q %q", note.Blocks[1].Markdown, note.Blocks[2].Markdown)
+	}
+	// The model was told what was covered and what the course asks for.
+	task := model.runs()[0]
+	for _, want := range []string{"[[covered: process]]", "[[covered: registers]]", "**a program in execution**", "Use 반말.", "pages 1 to 3 of 3"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("the model was not given %q:\n%s", want, task)
+		}
+	}
+
+	// Another generation is a new version; the first is kept as it was.
+	second := alice.awaitNote(alice.startNote(material, "anthropic").ID)
+	type materialBody struct {
+		Notes []noteView `json:"notes"`
+	}
+	listed := expect[materialBody](t, alice.do(http.MethodGet, fmt.Sprintf("/api/materials/%d", material), nil), http.StatusOK).Notes
+	if second.Version != 2 || len(listed) != 2 || listed[0].ID != second.ID || listed[1].ID != first.ID {
+		t.Fatalf("versions: %+v", listed)
+	}
+	if again := alice.awaitNote(first.ID); fmt.Sprint(again.Blocks) != fmt.Sprint(note.Blocks) {
+		t.Fatalf("version 1 changed: %+v", again.Blocks)
+	}
+
+	// The original is there for the page's PDF viewer, as an attachment.
+	rec := alice.do(http.MethodGet, fmt.Sprintf("/api/materials/%d/file", material), nil)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), handout()) || rec.Header().Get("Content-Disposition") != "attachment" ||
+		rec.Header().Get("Content-Type") != "application/octet-stream" {
+		t.Fatalf("file: %d %v", rec.Code, rec.Header())
+	}
+}
+
+// Bold the original does not have is taken out of the note, whatever the
+// model wrote; bold the original has stays.
+func TestLectureNoteKeepsOnlyTheOriginalsBold(t *testing.T) {
+	e := newEnv(t, func(o *options) {
+		o.provider = func(string, string) (llm.Provider, error) {
+			return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
+				md := "A process is **a program in execution**. **Threads** share its **memory**."
+				return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "T", "blocks": []any{map[string]any{"from": 1, "to": 3, "markdown": md}}, "skipped": []any{}})), nil
+			}), nil
+		}
+	})
+	alice := e.signIn("alice@example.com")
+	course := alice.course("OS")
+	material := alice.pdf(course, "week1.pdf", handout())
+	alice.key("anthropic", testKey("alice"))
+	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
+	if len(note.Blocks) != 1 || note.Blocks[0].Markdown != "A process is **a program in execution**. Threads share its memory." {
+		t.Fatalf("blocks: %+v", note.Blocks)
+	}
+}
+
+// A page left out is sent back to the model, which must put it in.
+func TestLectureNoteRefusesAMissingPage(t *testing.T) {
+	model := &noteModel{skipFirst: true}
+	e := newEnv(t, func(o *options) { o.provider = model.provider })
+	alice := e.signIn("alice@example.com")
+	course := alice.course("OS")
+	material := alice.pdf(course, "week1.pdf", handout())
+	alice.key("anthropic", testKey("alice"))
+	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
+	if note.Status != "done" || len(note.Blocks) != 3 {
+		t.Fatalf("note: %+v", note)
+	}
+	if len(model.rejected) != 1 || !strings.Contains(model.rejected[0], "pages 3 are in no block") {
+		t.Fatalf("what the model was told: %q", model.rejected)
+	}
+}
+
+// A long PDF is written in parts, each saved as it is done. After a failure
+// the note is resumed from its first unwritten page, not started over.
+func TestLectureNoteResumesAfterTheLastWrittenPart(t *testing.T) {
+	model := &noteModel{failOn: 12}
+	e := newEnv(t, func(o *options) { o.provider = model.provider })
+	alice := e.signIn("alice@example.com")
+	course := alice.course("OS")
+	pages := make([]string, 12)
+	for i := range pages {
+		pages[i] = fmt.Sprintf("Slide %d: the scheduler and its queues", i+1)
+	}
+	material := alice.pdf(course, "long.pdf", pdftest.Text(pages...))
+	alice.key("anthropic", testKey("alice"))
+
+	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
+	if note.Status != "failed" || note.Error.Code != "provider_unavailable" || note.PagesDone != 10 || len(note.Blocks) != 10 {
+		t.Fatalf("failed note: %+v", note)
+	}
+	model.mu.Lock()
+	model.failOn = 0
+	model.mu.Unlock()
+	resumed := expect[noteView](t, alice.do(http.MethodPost, fmt.Sprintf("/api/notes/%d/resume", note.ID), map[string]string{"provider": "anthropic"}), http.StatusOK)
+	note = alice.awaitNote(resumed.ID)
+	if note.Status != "done" || note.PagesDone != 12 || len(note.Blocks) != 12 || note.Blocks[11].From != 12 {
+		t.Fatalf("resumed note: %+v", note)
+	}
+	runs := model.runs()
+	if last := runs[len(runs)-1]; !strings.Contains(last, "pages 11 to 12 of 12") || strings.Contains(last, "=== page 1 ===") {
+		t.Fatalf("the resumed run read:\n%s", last)
+	}
+	// A finished note is not resumed.
+	refused(t, "resume a finished note", alice.do(http.MethodPost, fmt.Sprintf("/api/notes/%d/resume", note.ID), map[string]string{"provider": "anthropic"}), http.StatusConflict, "note_busy")
+}
+
+func TestIsolationLectureNotes(t *testing.T) {
+	e := newEnv(t, func(o *options) { o.provider = (&noteModel{}).provider })
+	alice, bob := e.signIn("alice@example.com"), e.signIn("bob@example.com")
+	course := alice.course("OS")
+	material := alice.pdf(course, "week1.pdf", handout())
+	alice.key("anthropic", testKey("alice"))
+	bob.key("anthropic", testKey("bob"))
+	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
+
+	for _, r := range []struct{ method, path string }{
+		{http.MethodGet, fmt.Sprintf("/api/materials/%d", material)},
+		{http.MethodGet, fmt.Sprintf("/api/materials/%d/file", material)},
+		{http.MethodPost, fmt.Sprintf("/api/materials/%d/notes", material)},
+		{http.MethodGet, fmt.Sprintf("/api/notes/%d", note.ID)},
+		{http.MethodPost, fmt.Sprintf("/api/notes/%d/resume", note.ID)},
+		{http.MethodPut, fmt.Sprintf("/api/courses/%d/note-rules", course)},
+	} {
+		var body any
+		switch {
+		case strings.HasSuffix(r.path, "rules"):
+			body = map[string]string{"note_rules": "x"}
+		case r.method == http.MethodPost:
+			body = map[string]string{"provider": "anthropic"}
+		}
+		refused(t, "bob: "+r.method+" "+r.path, bob.do(r.method, r.path, body), http.StatusNotFound, "not_found")
+	}
+}

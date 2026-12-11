@@ -229,12 +229,18 @@ func (s *Server) getCourse(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read course information", err)
 		return
 	}
+	rules, err := a.us.NoteRules(r.Context(), id)
+	if err != nil {
+		fail(w, "read note rules", err)
+		return
+	}
 	out := struct {
 		courseView
+		NoteRules    string         `json:"note_rules"`
 		MaterialList []materialView `json:"material_list"`
 		Jobs         []jobView      `json:"jobs"`
 		study.CourseHome
-	}{courseView: viewCourse(c), CourseHome: home, MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
+	}{courseView: viewCourse(c), NoteRules: rules, CourseHome: home, MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
 	for i, m := range materials {
 		out.MaterialList[i] = viewMaterial(m)
 	}

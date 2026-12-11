@@ -40,6 +40,9 @@ const problems: Record<string, string> = {
   drive_busy: '동기화가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.',
   drive_connected: 'Google 드라이브가 이미 연결되어 있습니다. 다른 계정을 쓰려면 먼저 연결을 끊으세요.',
   jobs_active: '진행 중인 요약 작업이 있습니다. 작업이 끝난 뒤 동기화하세요.',
+  not_pdf: '강의 노트는 PDF 자료로만 만들 수 있습니다.',
+  rules_too_long: '노트 규칙이 너무 깁니다. 4,000자 안으로 줄여 주세요.',
+  note_busy: '이 노트는 이미 끝났거나 지금 만드는 중입니다.',
 };
 
 const driveProblems: Record<string, string> = {
@@ -107,10 +110,12 @@ const failures: Record<string, string> = {
   material_missing: '고른 자료가 작업이 시작되기 전에 지워졌습니다.',
   course_missing: '과목이 지워졌습니다.',
   import_missing: '올린 파일이 지워졌습니다. 다시 올려 주세요.',
+  unreadable: 'PDF를 다시 읽지 못했습니다. 손상된 파일일 수 있습니다.',
+  note_busy: '다른 작업이 이 노트를 이어받았습니다.',
 };
 
 /** Why a failed job failed, in words. */
-export function failureText(job: Job): string {
+export function failureText(job: Pick<Job, 'error'>): string {
   const code = job.error?.code ?? '';
   return failures[code] ?? '서버 안에서 오류가 났습니다. 다시 실행해 보세요.';
 }

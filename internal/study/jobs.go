@@ -28,6 +28,8 @@ type JobInput struct {
 	// Today is the student's date when a syllabus job was started, so the
 	// model can tell the year of a date written without one.
 	Today string `json:"today,omitempty"`
+	// NoteID is the lecture note a LectureNote job writes.
+	NoteID int64 `json:"note_id,omitempty"`
 }
 
 // JobOutput is the stored result of a finished job.
@@ -103,6 +105,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	for name := range Kinds {
 		handlers[name] = s.run
 	}
+	handlers[LectureNote.Name] = s.runLectureNote
 	return handlers
 }
 

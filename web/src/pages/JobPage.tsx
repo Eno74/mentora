@@ -60,7 +60,13 @@ export function JobPage({ id }: { id: number }) {
       {error && <p className="error">{error}</p>}
       {isActive(job) && <p className="notice">노트를 만드는 중입니다. 이 화면은 자동으로 바뀝니다.</p>}
       {job.status === 'failed' && <p className="error">{failureText(job)}</p>}
-      {job.status === 'done' && <Notes markdown={job.result?.notes_md ?? ''} />}
+      {job.kind === 'lecture_note' ? (
+        <p>
+          <a href={`#/materials/${job.material_ids[0]}`}>강의 화면에서 노트 보기</a>
+        </p>
+      ) : (
+        job.status === 'done' && <Notes markdown={job.result?.notes_md ?? ''} />
+      )}
     </>
   );
 }

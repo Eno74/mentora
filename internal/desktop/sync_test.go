@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"harness/internal/sqlitedb"
 	"harness/internal/study"
 	"harness/internal/study/store"
+	"harness/internal/tenant"
 )
 
 type memVault struct {
@@ -553,5 +555,46 @@ func TestSyncCarriesCourseInformationAndThePlan(t *testing.T) {
 	}
 	if out := b.run(g, token); out != Uploaded {
 		t.Fatalf("b after checking off: %s", out)
+	}
+}
+
+// Lecture notes, their versions and page-mapped blocks, and the course's note
+// rules travel with the course.
+func TestSyncCarriesLectureNotes(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+	a := newDevice(t, "desk-a")
+	course := a.course("통계학")
+	pdf := a.material(course, "week6.txt", "Standard error and sampling, week 6 of the lecture.")
+	if err := a.us.SetNoteRules(ctx, course, "용어는 영어 병기"); err != nil {
+		t.Fatal(err)
+	}
+	note, err := a.us.CreateLectureNote(ctx, pdf.ID, 2, "anthropic", "용어는 영어 병기", func(tenant.DB, int64) (int64, error) { return 0, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := []store.NoteBlock{{PageFrom: 1, PageTo: 1, Skipped: "표지"}, {PageFrom: 2, PageTo: 2, Markdown: "## 표준오차\n\n**표본 크기**가 커지면 줄어든다."}}
+	if _, err := a.us.AddNotePart(ctx, note.ID, 1, store.NotePart{Title: "표본 오차", Blocks: blocks, PagesDone: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	notes, err := b.us.LectureNotes(ctx, pdf.ID)
+	if err != nil || len(notes) != 1 || notes[0].Title != "표본 오차" || notes[0].PagesDone != 2 || notes[0].FinishedAt == 0 {
+		t.Fatalf("b's notes: %+v %v", notes, err)
+	}
+	got, err := b.us.NoteBlocks(ctx, notes[0].ID)
+	if err != nil || fmt.Sprint(got) != fmt.Sprint(blocks) {
+		t.Fatalf("b's blocks: %+v %v", got, err)
+	}
+	if rules, err := b.us.NoteRules(ctx, course); err != nil || rules != "용어는 영어 병기" {
+		t.Fatalf("b's rules: %q %v", rules, err)
 	}
 }

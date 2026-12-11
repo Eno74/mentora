@@ -9,10 +9,12 @@ import type {
   DriveStatus,
   Goal,
   Job,
+  LectureNote,
   Material,
   Planner,
   PlannerSettings,
   PlanProposal,
+  MaterialDetail,
   StoredKey,
   Syllabus,
   SyllabusImport,
@@ -101,6 +103,25 @@ export const api = {
     return send<Material>('POST', `/api/courses/${courseId}/materials`, form);
   },
   deleteMaterial: (id: number) => send<void>('DELETE', `/api/materials/${id}`),
+  material: (id: number) => send<MaterialDetail>('GET', `/api/materials/${id}`),
+  /** The original PDF, as bytes for the page's own viewer. */
+  materialFile: async (id: number): Promise<ArrayBuffer> => {
+    let response: Response;
+    try {
+      response = await fetch(`/api/materials/${id}/file`, { credentials: 'same-origin' });
+    } catch {
+      throw new ApiError(0, 'network');
+    }
+    if (!response.ok) throw new ApiError(response.status, response.status === 404 ? 'not_found' : 'unknown');
+    return response.arrayBuffer();
+  },
+  setNoteRules: (courseId: number, noteRules: string) =>
+    json<void>('PUT', `/api/courses/${courseId}/note-rules`, { note_rules: noteRules }),
+  startNote: (materialId: number, provider: string) =>
+    json<LectureNote>('POST', `/api/materials/${materialId}/notes`, { provider }),
+  resumeNote: (noteId: number, provider: string) =>
+    json<LectureNote>('POST', `/api/notes/${noteId}/resume`, { provider }),
+  note: (id: number) => send<LectureNote>('GET', `/api/notes/${id}`),
 
   saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
   setGoal: (id: number, goal: Goal) => json<void>('PUT', `/api/courses/${id}/goal`, { goal }),

@@ -81,6 +81,8 @@ export interface Job {
 }
 
 export interface CourseDetail extends Course {
+  /** The student's rules for this course's lecture notes. */
+  note_rules: string;
   material_list: Material[];
   jobs: Job[];
 }
@@ -264,4 +266,42 @@ export interface PlanProposal {
   items: PlanItem[];
   missed: PlanItem[];
   unplaced: Unplaced[];
+}
+
+/** One block of a lecture note: the note of original pages `from` to `to`. */
+export interface NoteBlock {
+  from: number;
+  to: number;
+  markdown: string;
+  /** Why these pages are left out of the note; then markdown is empty. */
+  skipped?: string;
+}
+
+/** One version of the lecture note of a PDF material. */
+export interface LectureNote {
+  id: number;
+  material_id: number;
+  version: number;
+  job_id: number;
+  status: JobStatus;
+  error?: { code: string; message: string };
+  title: string;
+  pages: number;
+  /** Pages 1 to pages_done are written; a resumed job goes on from there. */
+  pages_done: number;
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: number;
+  finished_at: number;
+  /** Present when one note is read. */
+  blocks?: NoteBlock[];
+}
+
+/** A material with its course and the versions of its lecture note, newest first. */
+export interface MaterialDetail extends Material {
+  course_id: number;
+  course_name: string;
+  notes: LectureNote[];
 }

@@ -179,13 +179,20 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
                     <span className="muted">{materialSummary(material)}</span>
                   </span>
                 </label>
-                <button
-                  type="button"
-                  className="button button-quiet"
-                  onClick={() => removeMaterial(material.id, material.name)}
-                >
-                  지우기
-                </button>
+                <span className="actions">
+                  {material.kind === 'pdf' && (
+                    <a className="button button-quiet" href={`#/materials/${material.id}`}>
+                      강의 보기
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    onClick={() => removeMaterial(material.id, material.name)}
+                  >
+                    지우기
+                  </button>
+                </span>
               </li>
             ))}
           </ul>
@@ -218,6 +225,8 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
         {jobError && <p className="error">{jobError}</p>}
       </section>
 
+      <NoteRules courseId={id} saved={course.note_rules} onSaved={refresh} />
+
       <section className="card">
         <h2>노트</h2>
         {notes.length === 0 ? (
@@ -228,7 +237,12 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
               <li key={job.id} className="row">
                 <span>
                   <span className={`badge badge-${job.status}`}>{statusText(job.status)}</span>{' '}
-                  {job.status === 'done' ? (
+                  {job.kind === 'lecture_note' ? (
+                    <a className="row-title" href={`#/materials/${job.material_ids[0]}`}>
+                      강의 노트 ·{' '}
+                      {job.result?.title || course.material_list.find((m) => m.id === job.material_ids[0])?.name}
+                    </a>
+                  ) : job.status === 'done' ? (
                     <a className="row-title" href={`#/jobs/${job.id}`}>
                       {job.result?.title || '제목 없는 노트'}
                     </a>
@@ -251,5 +265,58 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
         )}
       </section>
     </>
+  );
+}
+
+/** The course's own rules for its lecture notes, added to what the model is told for every new note. */
+function NoteRules({ courseId, saved, onSaved }: { courseId: number; saved: string; onSaved: () => Promise<void> }) {
+  const [text, setText] = useState(saved);
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [error, setError] = useState('');
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setState('saving');
+    setError('');
+    try {
+      await api.setNoteRules(courseId, text);
+      await onSaved();
+      setState('saved');
+    } catch (failure) {
+      setError(problemText(failure));
+      setState('idle');
+    }
+  };
+
+  return (
+    <section className="card">
+      <h2>강의 노트 규칙</h2>
+      <p className="muted">
+        이 과목의 강의 노트를 만들 때 모델에게 함께 주는 규칙입니다. 예: 용어는 영어 원어를 괄호로 병기, 시험에 나온다고
+        한 부분은 따로 표시. 이미 만든 노트는 바뀌지 않고 새로 만드는 판부터 적용됩니다.
+      </p>
+      <form onSubmit={save}>
+        <label className="field">
+          <span>규칙</span>
+          <textarea
+            name="note_rules"
+            rows={5}
+            maxLength={4000}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setState('idle');
+            }}
+          />
+        </label>
+        <div className="actions">
+          <button type="submit" className="button" disabled={state === 'saving' || text === saved}>
+            {state === 'saving' ? '저장 중…' : '규칙 저장'}
+          </button>
+          {state === 'saved' && <span className="muted">저장했습니다.</span>}
+        </div>
+      </form>
+      {error && <p className="error">{error}</p>}
+    </section>
   );
 }
