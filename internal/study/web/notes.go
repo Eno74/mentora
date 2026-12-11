@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -38,18 +40,25 @@ type blockView struct {
 	Skipped  string `json:"skipped,omitempty"`
 }
 
-// viewNote shapes a note with the state of the job writing it. A finished
-// note is done whatever became of its job.
-func (s *Server) viewNote(r *http.Request, a account, n store.LectureNote) (noteView, error) {
-	v := noteView{
+// noteFields is a note without the state of its job.
+func noteFields(n store.LectureNote) noteView {
+	return noteView{
 		ID: n.ID, MaterialID: n.MaterialID, Version: n.Version, JobID: n.JobID, Title: n.Title, Pages: n.Pages, PagesDone: n.PagesDone,
 		Provider: n.Provider, Model: n.Model, InputTokens: n.InputTokens, OutputTokens: n.OutputTokens, CreatedAt: n.CreatedAt, FinishedAt: n.FinishedAt,
 	}
+}
+
+// viewNote shapes a note with the state of the job writing it. jobs must read
+// in the snapshot n was read in: a job that ends after the note was read
+// would make the note look failed (see snapshot). A finished note is done
+// whatever became of its job.
+func viewNote(ctx context.Context, jobs *queue.UserQueue, n store.LectureNote) (noteView, error) {
+	v := noteFields(n)
 	if n.FinishedAt != 0 {
 		v.Status = string(queue.Done)
 		return v, nil
 	}
-	job, err := s.svc.Queue.ForUser(a.user.ID).Get(r.Context(), n.JobID)
+	job, err := jobs.Get(ctx, n.JobID)
 	switch {
 	case errors.Is(err, queue.ErrNotFound):
 		v.Status, v.Error = string(queue.Failed), &jobError{"interrupted", "The job writing this note is gone. Resume it."}
@@ -88,32 +97,36 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		fail(w, "read course", err)
 		return
 	}
-	notes, err := a.us.LectureNotes(r.Context(), id)
-	if err != nil {
-		fail(w, "list notes", err)
-		return
-	}
-	transcripts, err := a.us.Transcripts(r.Context(), id)
-	if err != nil {
-		fail(w, "list transcripts", err)
-		return
-	}
 	out := struct {
 		materialView
 		CourseID    int64            `json:"course_id"`
 		CourseName  string           `json:"course_name"`
 		Notes       []noteView       `json:"notes"`
 		Transcripts []transcriptView `json:"transcripts"`
-	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name, Notes: make([]noteView, len(notes))}
-	if out.Transcripts, err = s.viewTranscripts(r, a, transcripts); err != nil {
-		fail(w, "read transcript job", err)
-		return
-	}
-	for i, n := range notes {
-		if out.Notes[i], err = s.viewNote(r, a, n); err != nil {
-			fail(w, "read note job", err)
-			return
+	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name}
+	err = s.snapshot(r.Context(), a, func(us *store.UserStore, jobs *queue.UserQueue) error {
+		notes, err := us.LectureNotes(r.Context(), id)
+		if err != nil {
+			return fmt.Errorf("list notes: %w", err)
 		}
+		transcripts, err := us.Transcripts(r.Context(), id)
+		if err != nil {
+			return fmt.Errorf("list transcripts: %w", err)
+		}
+		if out.Transcripts, err = viewTranscripts(r.Context(), jobs, transcripts); err != nil {
+			return fmt.Errorf("read transcript job: %w", err)
+		}
+		out.Notes = make([]noteView, len(notes))
+		for i, n := range notes {
+			if out.Notes[i], err = viewNote(r.Context(), jobs, n); err != nil {
+				return fmt.Errorf("read note job: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		fail(w, "read material", err)
+		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -165,7 +178,7 @@ func (s *Server) startNote(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "start note", err)
 		return
 	}
-	s.writeNote(w, r, a, n, http.StatusCreated, false)
+	writeJSON(w, http.StatusCreated, queuedNote(n))
 }
 
 func (s *Server) resumeNote(w http.ResponseWriter, r *http.Request, a account) {
@@ -184,7 +197,15 @@ func (s *Server) resumeNote(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "resume note", err)
 		return
 	}
-	s.writeNote(w, r, a, n, http.StatusOK, false)
+	writeJSON(w, http.StatusOK, queuedNote(n))
+}
+
+// queuedNote is a note as it was stored together with the new job that
+// writes it, which is queued in that moment.
+func queuedNote(n store.LectureNote) noteView {
+	v := noteFields(n)
+	v.Status = string(queue.Queued)
+	return v
 }
 
 func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
@@ -192,7 +213,25 @@ func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
 	if !ok {
 		return
 	}
-	n, err := a.us.LectureNote(r.Context(), id)
+	var v noteView
+	err := s.snapshot(r.Context(), a, func(us *store.UserStore, jobs *queue.UserQueue) error {
+		n, err := us.LectureNote(r.Context(), id)
+		if err != nil {
+			return err
+		}
+		if v, err = viewNote(r.Context(), jobs, n); err != nil {
+			return fmt.Errorf("read note job: %w", err)
+		}
+		list, err := us.NoteBlocks(r.Context(), n.ID)
+		if err != nil {
+			return fmt.Errorf("read note blocks: %w", err)
+		}
+		v.Blocks = make([]blockView, len(list))
+		for i, b := range list {
+			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped}
+		}
+		return nil
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "No such item.")
 		return
@@ -201,27 +240,7 @@ func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read note", err)
 		return
 	}
-	s.writeNote(w, r, a, n, http.StatusOK, true)
-}
-
-func (s *Server) writeNote(w http.ResponseWriter, r *http.Request, a account, n store.LectureNote, status int, blocks bool) {
-	v, err := s.viewNote(r, a, n)
-	if err != nil {
-		fail(w, "read note job", err)
-		return
-	}
-	if blocks {
-		list, err := a.us.NoteBlocks(r.Context(), n.ID)
-		if err != nil {
-			fail(w, "read note blocks", err)
-			return
-		}
-		v.Blocks = make([]blockView, len(list))
-		for i, b := range list {
-			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped}
-		}
-	}
-	writeJSON(w, status, v)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (s *Server) putNoteRules(w http.ResponseWriter, r *http.Request, a account) {
