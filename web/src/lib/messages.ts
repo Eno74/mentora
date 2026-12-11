@@ -56,6 +56,16 @@ const problems: Record<string, string> = {
   rules_too_long: '노트 규칙이 너무 깁니다. 4,000자 안으로 줄여 주세요.',
   note_busy: '이 노트는 이미 끝났거나 지금 만드는 중입니다.',
   cli_missing: '이 PC에서 CLI를 찾지 못했습니다. 설치한 뒤 다시 확인하세요.',
+  key_unreadable: '저장된 API 키를 읽을 수 없습니다. 설정에서 키를 다시 저장하세요.',
+  chat_busy: '이 대화의 답을 아직 쓰는 중입니다. 끝나거나 중지한 뒤 보내세요.',
+  no_vision: '고른 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림을 빼거나 그림을 읽는 모델을 고르세요.',
+  invalid_page: '자료에 없는 쪽입니다.',
+  invalid_attachment: '첨부를 보낼 수 없습니다. 다시 선택해 주세요.',
+  question_too_long: '질문이 너무 깁니다. 8,000자 안으로 줄여 주세요.',
+  too_many_attachments: '첨부는 질문 하나에 4개까지입니다.',
+  empty_question: '질문을 쓰세요.',
+  not_an_answer: '갈래는 답변에서만 만들 수 있습니다.',
+  nothing_to_answer: '마지막 질문에는 이미 답이 있습니다.',
 };
 
 const driveProblems: Record<string, string> = {

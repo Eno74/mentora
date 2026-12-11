@@ -13,7 +13,8 @@ export function RemarkList({ remarks }: { remarks: readonly ShownRemark[] }) {
   return (
     <ul className="list">
       {remarks.map((r) => (
-        <li key={r.id} className="remark">
+        // A remark's text can be selected and asked about in the AI chat (see LecturePage).
+        <li key={r.id} className="remark" data-ask-source="transcript" data-ask-page={r.page}>
           <span className="remark-head">
             <span className={`badge badge-${r.kind}`}>{kindText(r.kind)}</span>
             {r.decided === 'pending' && <span className="muted">추정</span>}

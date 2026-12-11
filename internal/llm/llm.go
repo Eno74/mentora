@@ -99,3 +99,24 @@ var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
 // ValidModel reports whether s is shaped like a model ID. A model ID only ever
 // travels in a JSON body, but it is user input, so its alphabet is fixed.
 func ValidModel(s string) bool { return modelPattern.MatchString(s) }
+
+// Streamer is a Provider that hands out the text of an answer while the model
+// writes it. Stream takes a request without tools: text gets each piece of the
+// answer's text as it arrives, and the result is the whole response, as
+// Complete would return it.
+type Streamer interface {
+	Stream(ctx context.Context, req Request, text func(string)) (*Response, error)
+}
+
+// Answer runs req on p and passes the answer's text to text: piece by piece
+// when p is a Streamer, in one piece at the end otherwise.
+func Answer(ctx context.Context, p Provider, req Request, text func(string)) (*Response, error) {
+	if s, ok := p.(Streamer); ok {
+		return s.Stream(ctx, req, text)
+	}
+	resp, err := p.Complete(ctx, req)
+	if err == nil && resp.Message.Text != "" {
+		text(resp.Message.Text)
+	}
+	return resp, err
+}

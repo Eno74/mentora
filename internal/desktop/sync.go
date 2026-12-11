@@ -78,13 +78,14 @@ INSERT OR IGNORE INTO desktop_sync (id) VALUES (1);
 // in importData must follow store/schema.sql and queue/schema.sql.
 var syncedTables = []string{"courses", "materials", "jobs",
 	"course_info", "course_weeks", "course_events", "course_changes", "blocked_times", "planner_settings", "plan_items",
-	"course_settings", "lecture_notes", "lecture_note_blocks", "transcripts", "transcript_paragraphs"}
+	"course_settings", "lecture_notes", "lecture_note_blocks", "transcripts", "transcript_paragraphs",
+	"chat_sessions", "chat_messages", "chat_attachments"}
 
 // migratedTables are the synced tables of store/migrations (002_planner.sql,
-// 003_lecture_notes.sql, 005_transcripts.sql, and the columns later migrations
-// added to them) in the order a pull inserts them (a row before the rows that
-// refer to it), with their columns besides user_id. Uploads waiting to be read
-// (course_imports) stay on the device.
+// 003_lecture_notes.sql, 005_transcripts.sql, 006_chat.sql, and the columns
+// later migrations added to them) in the order a pull inserts them (a row
+// before the rows that refer to it), with their columns besides user_id.
+// Uploads waiting to be read (course_imports) stay on the device.
 var migratedTables = []struct{ name, columns string }{
 	{"course_info", "course_id, code, professor, overview, textbook, goal, grading, meetings, updated_at"},
 	{"course_weeks", "course_id, week, date, topic, question, material_ids"},
@@ -98,6 +99,9 @@ var migratedTables = []struct{ name, columns string }{
 	{"lecture_note_blocks", "note_id, seq, page_from, page_to, markdown, skipped"},
 	{"transcripts", "id, material_id, name, format, roll_calls, names, masked, job_id, provider, model, input_tokens, output_tokens, created_at, finished_at"},
 	{"transcript_paragraphs", "transcript_id, seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to"},
+	{"chat_sessions", "id, course_id, material_id, page, title, named, parent_id, branch_message_id, collapsed, deleted_at, created_at, updated_at"},
+	{"chat_messages", "id, session_id, role, text, page, status, error, read_pages, cites, provider, model, input_tokens, output_tokens, created_at"},
+	{"chat_attachments", "id, message_id, kind, source, page, text, media_type, data, size"},
 }
 
 // PrepareSync adds the sync's state and triggers to the app's database. It
@@ -808,7 +812,7 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 			return fmt.Errorf("desktop: import the Drive copy: %w", err)
 		}
 	}
-	// The course information, the planner and the lecture notes. A copy from a version of the
+	// The course information, the planner, the lecture notes and the chats. A copy from a version of the
 	// app before them has none of these tables; the course rows above took
 	// their course's information with them, and the user's own settings stay.
 	// A copy from a version before a column was added lacks that column; it

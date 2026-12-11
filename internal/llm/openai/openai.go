@@ -25,15 +25,19 @@ type endpoint struct {
 	// billingStatus, when set, is an HTTP status the service answers with when
 	// the account is out of credit (besides 402).
 	billingStatus int
+	// streamUsage: the service documents stream_options.include_usage, which
+	// adds the token counts to the end of a stream. Without it a streamed
+	// answer's usage is unknown (0).
+	streamUsage bool
 }
 
 var endpoints = map[string]endpoint{
 	// DeepSeek thinks by default and returns reasoning_content, which it requires
 	// back on every later request that carries tools (HTTP 400 otherwise).
-	"deepseek": {url: "https://api.deepseek.com/chat/completions", systemRole: "system", outputLimit: "max_tokens"},
+	"deepseek": {url: "https://api.deepseek.com/chat/completions", systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
 	// OpenAI deprecates max_tokens and its reasoning models reject it.
-	"openai":     {url: "https://api.openai.com/v1/chat/completions", systemRole: "developer", outputLimit: "max_completion_tokens"},
-	"openrouter": {url: "https://openrouter.ai/api/v1/chat/completions", systemRole: "system", outputLimit: "max_tokens"},
+	"openai":     {url: "https://api.openai.com/v1/chat/completions", systemRole: "developer", outputLimit: "max_completion_tokens", streamUsage: true},
+	"openrouter": {url: "https://openrouter.ai/api/v1/chat/completions", systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
 	// Deploy serves DeepSeek and GLM models. Its docs (2026-11-25) list
 	// max_completion_tokens, return
 	// DeepSeek's reasoning_content, and answer 405 when the organization's

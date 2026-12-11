@@ -669,3 +669,55 @@ func TestSyncCarriesTranscripts(t *testing.T) {
 		t.Fatalf("b's note: %q %v", note, err)
 	}
 }
+
+// The chats travel with their lecture: a branch whose parent was deleted
+// still reads the parent's kept messages on the other device, and pictures
+// come along.
+func TestSyncCarriesChatsWithTheirBranches(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+	a := newDevice(t, "desk-a")
+	course := a.course("통계")
+	m := a.material(course, "week6.txt", "Standard error shrinks with the square root of n.")
+	root, err := a.us.CreateChatSession(ctx, m.ID, 1, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	say := func(session int64, role, text string, attachments ...store.ChatAttachment) store.ChatMessage {
+		msg, err := a.us.AddChatMessage(ctx, session, store.ChatMessage{Role: role, Text: text, Attachments: attachments}, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
+	}
+	say(root.ID, "user", "q1", store.ChatAttachment{Kind: "image", Source: "pdf", Page: 1, MediaType: "image/png", Data: []byte("\x89PNG\r\n\x1a\npicture")})
+	a1 := say(root.ID, "assistant", "a1")
+	branch, err := a.us.BranchChatSession(ctx, root.ID, a1.ID, "branch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	say(branch.ID, "user", "q2")
+	if err := a.us.DeleteChatSession(ctx, root.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	list, err := b.us.ChatSessions(ctx, m.ID, 0)
+	if err != nil || len(list) != 1 || list[0].ID != branch.ID || list[0].ParentID != 0 {
+		t.Fatalf("b's sessions: %+v %v", list, err)
+	}
+	_, inherited, own, err := b.us.ChatContext(ctx, branch.ID, true)
+	if err != nil || len(inherited) != 2 || inherited[1].Text != "a1" || len(own) != 1 || own[0].Text != "q2" {
+		t.Fatalf("b's branch: %+v %+v %v", inherited, own, err)
+	}
+	if pics := inherited[0].Attachments; len(pics) != 1 || string(pics[0].Data) != "\x89PNG\r\n\x1a\npicture" {
+		t.Fatalf("b's picture: %+v", pics)
+	}
+}

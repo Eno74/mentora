@@ -46,6 +46,8 @@ export interface StoredKey {
   model: string;
   last4: string;
   updated_at: number;
+  /** The model reads pictures, so a question may carry a region cut out of a page. */
+  images: boolean;
 }
 
 export interface Course {
@@ -427,3 +429,77 @@ export interface Remarks {
   extra: Remark[];
   exam: Remark[];
 }
+
+/** One conversation of the AI chat, kept with the material and the page it was started on. */
+export interface ChatSession {
+  id: number;
+  course_id: number;
+  material_id: number;
+  page: number;
+  title: string;
+  named: boolean;
+  /** The session above it in the tree; 0 at a root. */
+  parent_id: number;
+  /** The answer of another session it goes on from; 0 for a new conversation. */
+  branch_message_id: number;
+  collapsed: boolean;
+  messages: number;
+  created_at: number;
+  updated_at: number;
+}
+
+/** Where an attachment was taken from. */
+export type ChatSource = 'pdf' | 'note' | 'transcript';
+
+export interface ChatAttachment {
+  id: number;
+  kind: 'text' | 'image';
+  source: ChatSource;
+  /** Page of the original; 0 for a transcript. */
+  page: number;
+  text?: string;
+  media_type?: string;
+}
+
+export interface ChatMessage {
+  id: number;
+  session_id: number;
+  role: 'user' | 'assistant';
+  text: string;
+  page: number;
+  status: 'done' | 'stopped' | 'failed';
+  /** A failed answer: the reason code. */
+  error?: string;
+  /** The pages the model was given with the question. */
+  read_pages: number[];
+  /** The pages the answer cites, every one of them among read_pages. */
+  cites: number[];
+  model?: string;
+  created_at: number;
+  attachments: ChatAttachment[];
+}
+
+/** A session with its conversation: what it inherits from the session it branched from, and its own. */
+export interface ChatDetail {
+  session: ChatSession;
+  inherited: ChatMessage[];
+  messages: ChatMessage[];
+}
+
+/** An attachment of a question not sent yet. */
+export interface DraftAttachment {
+  kind: 'text' | 'image';
+  source: ChatSource;
+  page: number;
+  text?: string;
+  media_type?: string;
+  /** A picture, base64 without the data: prefix. */
+  data?: string;
+}
+
+/** One line of an answer's stream. */
+export type ChatEvent =
+  | { type: 'question'; message: ChatMessage }
+  | { type: 'text'; text: string }
+  | { type: 'answer'; message: ChatMessage }
+  | { type: 'error'; code: string };
