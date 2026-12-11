@@ -137,6 +137,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("open materials directory: %w", err)
 	}
+	defer files.Close()
 	user, err := st.SignIn(ctx, accountSubject, accountEmail)
 	if err != nil {
 		return err

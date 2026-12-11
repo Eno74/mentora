@@ -88,6 +88,7 @@ func newDevice(t *testing.T, name string) *device {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { files.Close() })
 	ctx := context.Background()
 	if d.user, err = st.SignIn(ctx, "desktop", "local@desktop"); err != nil {
 		t.Fatal(err)

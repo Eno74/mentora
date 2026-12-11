@@ -80,6 +80,10 @@ func (f *Files) keep(temp string) (string, error) {
 	return name, f.root.Rename(temp, name)
 }
 
+// Close releases the directory. Windows cannot remove a directory that is
+// still open.
+func (f *Files) Close() error { return f.root.Close() }
+
 // remove deletes stored files. A failure leaves an orphan on disk and is
 // logged; the database row is already gone and the user's request succeeded.
 func (f *Files) remove(names ...string) {

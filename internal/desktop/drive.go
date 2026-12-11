@@ -136,17 +136,21 @@ func (s *DriveSync) connect(w http.ResponseWriter, _ *http.Request) {
 
 func (s *DriveSync) finishLogin(login *gdrive.Login) {
 	refresh, err := login.Wait()
-	if err == nil {
-		err = s.Secrets.Put(refreshTokenName, refresh)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.login != login {
-		// Replaced by a newer sign-in or by a disconnect.
+		// Replaced by a newer sign-in or by a disconnect, which also wins
+		// when this one finished at the same moment.
+		if err == nil {
+			go s.OAuth.Revoke(context.WithoutCancel(s.Ctx), refresh)
+		}
 		return
 	}
 	s.login = nil
 	s.access = ""
+	if err == nil {
+		err = s.Secrets.Put(refreshTokenName, refresh)
+	}
 	switch {
 	case err == nil:
 		s.problem = ""

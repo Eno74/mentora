@@ -48,11 +48,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-      # The backend's own tests on Windows: paths, file handles and the
-      # Credential Manager behave differently there. They start no helper
-      # processes, so they run without the limits of scripts/test.sh.
-      - name: Test the desktop backend on Windows
-        run: go test -timeout 5m ./internal/desktop/... ./cmd/mentora/...
       - run: npm --prefix web ci
       - run: npm --prefix desktop ci
       - name: Rust formatting
@@ -66,6 +61,11 @@ jobs:
         run: npm --prefix desktop run tauri -- build
       - name: Clippy
         run: cargo clippy --release --manifest-path desktop/src-tauri/Cargo.toml -- -D warnings
+      # The backend's own tests on Windows: paths, file handles and the
+      # Credential Manager behave differently there. They start no helper
+      # processes, so they run without the limits of scripts/test.sh.
+      - name: Test the desktop backend on Windows
+        run: go test -timeout 5m ./internal/desktop/... ./cmd/mentora/...
       - uses: actions/upload-artifact@v4
         with:
           name: mentora-windows
