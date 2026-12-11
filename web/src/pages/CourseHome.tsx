@@ -1,7 +1,7 @@
 import { type FormEvent, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
-import { dateTime, failureText, isActive, problemText, statusText } from '../lib/messages.ts';
+import { dateTime, failureText, isActive, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { CourseEvent, CourseHomeDetail, DateChange, Goal, Job, Meeting, StoredKey } from '../lib/model.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
@@ -287,7 +287,7 @@ function SyllabusImport({
             <select value={chosen} onChange={(e) => setProvider(e.target.value)}>
               {keys.map((key) => (
                 <option key={key.provider} value={key.provider}>
-                  {providerLabel(key.provider)} · {key.model}
+                  {providerLabel(key.provider)} · {modelText(key.model)}
                 </option>
               ))}
             </select>

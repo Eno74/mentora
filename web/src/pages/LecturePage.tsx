@@ -10,7 +10,7 @@ import {
   pageLabel,
   type View,
 } from '../lib/lecture.ts';
-import { dateTime, failureText, problemText, statusText } from '../lib/messages.ts';
+import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { Config, LectureNote, MaterialDetail, NoteBlock, StoredKey, Transcript } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView } from '../lib/PdfView.tsx';
@@ -477,7 +477,7 @@ function NoteControls({
             <select value={provider} onChange={(e) => onProvider(e.target.value)}>
               {keys.map((key) => (
                 <option key={key.provider} value={key.provider}>
-                  {providerLabel(key.provider)} · {key.model}
+                  {providerLabel(key.provider)} · {modelText(key.model)}
                 </option>
               ))}
             </select>

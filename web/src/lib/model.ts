@@ -4,6 +4,22 @@ export interface Provider {
   name: string;
   label: string;
   default_model: string;
+  /** An AI CLI on the user's computer (the desktop app only): no API key, turned on in the settings. */
+  local?: boolean;
+}
+
+/** An AI CLI on this computer as it reports itself (internal/desktop/localcli). */
+export interface LocalCli {
+  name: string;
+  label: string;
+  installed: boolean;
+  version?: string;
+  login: {
+    state: 'signed_in' | 'signed_out' | 'unknown';
+    method?: 'subscription' | 'api_key' | 'other';
+  };
+  /** The CLI's own sign-in command, to type in a terminal. */
+  login_command: string;
 }
 
 export interface Config {

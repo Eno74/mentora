@@ -13,7 +13,10 @@ import (
 func Describe(err error) (code, message string) {
 	var stop *StopError
 	var provider *llm.Error
+	var described Describer
 	switch {
+	case errors.As(err, &described):
+		return described.Describe()
 	case errors.Is(err, context.Canceled):
 		return "canceled", "The job was canceled."
 	case errors.Is(err, context.DeadlineExceeded):
@@ -57,4 +60,12 @@ func Describe(err error) (code, message string) {
 		}
 	}
 	return "internal", "Internal error."
+}
+
+// Describer is an error that names its own code and sentence, such as the
+// failure of a Delegate. Like Describe, it must answer with fixed text, never
+// with anything the program it ran printed.
+type Describer interface {
+	error
+	Describe() (code, message string)
 }

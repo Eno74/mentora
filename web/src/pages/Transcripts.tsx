@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
-import { dateTime, failureText, problemText, statusText } from '../lib/messages.ts';
+import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { Material, Remark, Remarks, StoredKey, Transcript } from '../lib/model.ts';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import { isPlacing, privacyText } from '../lib/transcript.ts';
@@ -171,7 +171,7 @@ function ProviderField({
         <select value={provider} onChange={(e) => onProvider(e.target.value)}>
           {keys.map((key) => (
             <option key={key.provider} value={key.provider}>
-              {providerLabel(key.provider)} · {key.model}
+              {providerLabel(key.provider)} · {modelText(key.model)}
             </option>
           ))}
         </select>

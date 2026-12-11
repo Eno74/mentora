@@ -50,7 +50,7 @@ func Merge(ctx context.Context, in Input, parts []Part, budget int) (*Result, er
 			if kind.Limits.MaxTokens <= 0 {
 				return total, &StopError{Reason: ReasonTokens}
 			}
-			res, err := Run(ctx, Input{Provider: in.Provider, Model: in.Model, Kind: kind, Task: mergeTask(in.Task, group)})
+			res, err := Run(ctx, Input{Provider: in.Provider, Model: in.Model, Kind: kind, Task: mergeTask(in.Task, group), Delegate: in.Delegate})
 			if res != nil {
 				total.Steps += res.Steps
 				total.Usage.InputTokens += res.Usage.InputTokens

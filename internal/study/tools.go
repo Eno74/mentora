@@ -9,6 +9,32 @@ import (
 	"harness/internal/agent"
 )
 
+// toolOutputs is what the tools of a part return when a run lists and reads
+// all of it, for a run that cannot call tools (a local CLI). The tools hold
+// only the part's own text, so neither call can fail.
+func toolOutputs(ctx context.Context, tools []agent.Tool, part Part) string {
+	var ids []int64
+	for _, s := range part.Segments {
+		if len(ids) == 0 || ids[len(ids)-1] != s.Material.ID {
+			ids = append(ids, s.Material.ID)
+		}
+	}
+	input, _ := json.Marshal(map[string][]int64{"ids": ids})
+	var b strings.Builder
+	for _, t := range tools {
+		in := json.RawMessage(`{}`)
+		if t.Name == toolRead {
+			in = input
+		}
+		out, err := t.Run(ctx, in)
+		if err != nil {
+			out = err.Error()
+		}
+		fmt.Fprintf(&b, "Output of %s:\n%s\n\n", t.Name, out)
+	}
+	return b.String()
+}
+
 // partTools builds the two tools of one run. They hold the text of that run's
 // part and nothing else: no database handle, no user ID, no file path. Whatever
 // a model asks them for, the answer can only be material that the job's owner

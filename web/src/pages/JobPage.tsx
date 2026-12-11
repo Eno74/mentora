@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
-import { dateTime, failureText, isActive, problemText, statusText } from '../lib/messages.ts';
+import { dateTime, failureText, isActive, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { Job } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 
@@ -51,7 +51,7 @@ export function JobPage({ id }: { id: number }) {
         {job.result && (
           <>
             {' '}
-            · {job.result.model}
+            · {modelText(job.result.model)}
             {job.result.parts > 1 && ` · 자료를 ${job.result.parts}부분으로 나눠 읽고 합침`} · 토큰{' '}
             {(job.result.input_tokens + job.result.output_tokens).toLocaleString('ko-KR')}개
           </>

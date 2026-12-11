@@ -73,7 +73,18 @@ type Input struct {
 	// text goes back to the model, which submits again; keep it to words a
 	// model can act on.
 	Check func(result json.RawMessage) error
+	// Delegate, when set, does the whole run instead of the loop, and
+	// Provider and Toolbox are not used: the run is handed to a program that
+	// works on the task by itself (an AI CLI on the user's computer, see
+	// internal/desktop/localcli). The caller puts into Task whatever the
+	// kind's tools would have returned.
+	Delegate Delegate
 }
+
+// Delegate does one whole run of in.Kind on in.Task and returns a result
+// that matches in.Kind.Result and passes in.Check. It reports failures of its
+// own as errors that implement Describer.
+type Delegate func(ctx context.Context, in Input) (*Result, error)
 
 // Result is the outcome of a run. On failure Value is nil and the counters
 // still tell what the run consumed.
@@ -118,6 +129,9 @@ const (
 // Run drives the loop until the model submits a result that matches
 // in.Kind.Result, a limit is reached, the provider fails or ctx ends.
 func Run(ctx context.Context, in Input) (*Result, error) {
+	if in.Delegate != nil {
+		return delegated(ctx, in)
+	}
 	tools, defs, err := offered(in)
 	if err != nil {
 		return nil, err
@@ -190,6 +204,27 @@ func Run(ctx context.Context, in Input) (*Result, error) {
 		messages = append(messages, next)
 	}
 	return res, &StopError{Reason: ReasonSteps}
+}
+
+// delegated runs in.Delegate and holds its result to the same contract as the
+// loop's: whatever the delegate returns as a value matches the kind's result
+// and passes Check.
+func delegated(ctx context.Context, in Input) (*Result, error) {
+	res, err := in.Delegate(ctx, in)
+	if err != nil {
+		return res, err
+	}
+	if res == nil || res.Value == nil {
+		return res, fmt.Errorf("agent: the delegate of kind %q returned no result", in.Kind.Name)
+	}
+	err = in.Kind.Result.Validate(res.Value)
+	if err == nil && in.Check != nil {
+		err = in.Check(res.Value)
+	}
+	if err != nil {
+		return &Result{Usage: res.Usage, Steps: res.Steps}, fmt.Errorf("agent: the delegate of kind %q returned a result that is not accepted: %w", in.Kind.Name, err)
+	}
+	return res, nil
 }
 
 // offered resolves the kind's whitelist against the toolbox and returns the

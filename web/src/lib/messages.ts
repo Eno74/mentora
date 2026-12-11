@@ -55,6 +55,7 @@ const problems: Record<string, string> = {
   off_material_too_long: '메모가 너무 깁니다. 1,000자 안으로 줄여 주세요.',
   rules_too_long: '노트 규칙이 너무 깁니다. 4,000자 안으로 줄여 주세요.',
   note_busy: '이 노트는 이미 끝났거나 지금 만드는 중입니다.',
+  cli_missing: '이 PC에서 CLI를 찾지 못했습니다. 설치한 뒤 다시 확인하세요.',
 };
 
 const driveProblems: Record<string, string> = {
@@ -125,6 +126,13 @@ const failures: Record<string, string> = {
   unreadable: 'PDF를 다시 읽지 못했습니다. 손상된 파일일 수 있습니다.',
   note_busy: '다른 작업이 이 노트를 이어받았습니다.',
   transcript_busy: '다른 작업이 이 녹취를 이어받았습니다.',
+  cli_off: '이 CLI는 Mentora에서 꺼져 있습니다. 설정의 로컬 AI CLI에서 켠 뒤 다시 실행하세요.',
+  cli_missing: '이 PC에서 CLI를 찾지 못했습니다. 설치했는지 확인하고, 설정의 로컬 AI CLI에서 다시 확인하세요.',
+  cli_login:
+    'CLI가 로그인되어 있지 않거나 로그인이 만료됐습니다. 설정의 로컬 AI CLI에서 로그인 창을 열어 다시 로그인한 뒤 실행하세요.',
+  cli_limit: 'CLI에 로그인한 플랜의 사용량 한도에 닿았습니다. 한도가 풀린 뒤 다시 실행하세요.',
+  cli_failed: 'CLI가 오류로 멈췄습니다. 다시 실행해 보고, 계속되면 CLI를 직접 실행해 상태를 확인하세요.',
+  cli_no_result: 'CLI가 정해진 형식의 결과를 내지 못했습니다. 다시 실행해 보세요.',
 };
 
 /** Why a failed job failed, in words. */
@@ -168,6 +176,11 @@ export function materialSummary(material: Material): string {
     return `PDF · ${material.pages}쪽 중 ${material.text_pages}쪽에만 텍스트 · ${chars}`;
   }
   return `PDF · ${material.pages}쪽 · ${chars}`;
+}
+
+/** A stored model ID as the provider pickers show it; a local CLI's "default" is its own choice. */
+export function modelText(model: string): string {
+  return model === 'default' ? 'CLI 기본 모델' : model;
 }
 
 export function dateTime(ms: number): string {

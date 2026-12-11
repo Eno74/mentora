@@ -3,6 +3,7 @@ import { api } from '../lib/api.ts';
 import { dateTime, problemText } from '../lib/messages.ts';
 import type { Config, Provider, StoredKey, WidgetToken } from '../lib/model.ts';
 import { DriveSection } from './DriveSection.tsx';
+import { LocalCliSection } from './LocalCliSection.tsx';
 
 export function SettingsPage({ config }: { config: Config }) {
   const [keys, setKeys] = useState<StoredKey[] | null>(null);
@@ -25,6 +26,8 @@ export function SettingsPage({ config }: { config: Config }) {
     void refresh();
   }, [refresh]);
 
+  const apiProviders = config.providers.filter((p) => !p.local);
+  const localProviders = config.providers.filter((p) => p.local);
   return (
     <>
       <h1>설정</h1>
@@ -40,7 +43,7 @@ export function SettingsPage({ config }: { config: Config }) {
         {keys === null ? (
           <p className="muted">불러오는 중…</p>
         ) : (
-          config.providers.map((provider) => (
+          apiProviders.map((provider) => (
             <KeyForm
               key={provider.name}
               provider={provider}
@@ -50,6 +53,9 @@ export function SettingsPage({ config }: { config: Config }) {
           ))
         )}
       </section>
+      {config.desktop && localProviders.length > 0 && keys !== null && (
+        <LocalCliSection providers={localProviders} keys={keys} onChanged={refresh} />
+      )}
       {config.desktop && <DriveSection />}
       {!config.desktop && (
         <section className="card">

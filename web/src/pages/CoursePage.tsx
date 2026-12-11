@@ -1,6 +1,14 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
-import { dateTime, failureText, isActive, materialSummary, problemText, statusText } from '../lib/messages.ts';
+import {
+  dateTime,
+  failureText,
+  isActive,
+  materialSummary,
+  modelText,
+  problemText,
+  statusText,
+} from '../lib/messages.ts';
 import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
 import { CourseHome } from './CourseHome.tsx';
 import { CourseTranscripts } from './Transcripts.tsx';
@@ -213,7 +221,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
               <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
                 {keys.map((key) => (
                   <option key={key.provider} value={key.provider}>
-                    {providerLabel(key.provider)} · {key.model}
+                    {providerLabel(key.provider)} · {modelText(key.model)}
                   </option>
                 ))}
               </select>

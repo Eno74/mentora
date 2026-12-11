@@ -48,6 +48,11 @@ func (s *Service) SaveKey(ctx context.Context, us *store.UserStore, provider, mo
 	if !llm.ValidModel(model) {
 		return store.Key{}, problem(http.StatusBadRequest, "invalid_model", "The model ID has characters a model ID cannot have.")
 	}
+	if info.Local {
+		// A CLI on this computer signs in by itself. The row only turns it
+		// on for this app, with the model to ask for; key is not used.
+		return us.PutKey(ctx, provider, model, []byte{}, "")
+	}
 	key = strings.TrimSpace(key)
 	// Real keys are long printable ASCII. The floor also keeps the four
 	// characters shown later a small part of the key.

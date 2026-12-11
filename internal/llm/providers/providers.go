@@ -16,6 +16,14 @@ type Info struct {
 	Name         string
 	Label        string
 	DefaultModel string
+	// Local marks an AI CLI on the user's own computer (the desktop app only):
+	// it has no API key and no llm.Provider, a run is handed to it whole.
+	Local bool
+	// window is the context window assumed for a model not in windows, when
+	// it is not 0.
+	window int
+	// allImages means every model takes image input.
+	allImages bool
 	// windows holds the context window, in tokens, of the models whose size was
 	// read from the provider's documentation.
 	windows map[string]int
@@ -72,6 +80,17 @@ var list = []Info{
 // List returns the providers in display order.
 func List() []Info { return append([]Info(nil), list...) }
 
+// LocalDefaultModel is the model of a local CLI that leaves the choice to the
+// CLI's own settings.
+const LocalDefaultModel = "default"
+
+// LocalInfo describes an AI CLI on the user's computer for planning and for
+// the settings screen. window is assumed for every model; every model is
+// taken to read pictures, which all supported CLIs do. New does not build it.
+func LocalInfo(name, label string, window int) Info {
+	return Info{Name: name, Label: label, DefaultModel: LocalDefaultModel, Local: true, window: window, allImages: true}
+}
+
 // Lookup returns the provider called name.
 func Lookup(name string) (Info, bool) {
 	for _, p := range list {
@@ -88,11 +107,14 @@ func (i Info) ContextWindow(model string) int {
 	if n, ok := i.windows[model]; ok {
 		return n
 	}
+	if i.window > 0 {
+		return i.window
+	}
 	return unknownWindow
 }
 
 // Images reports whether model takes image input on this provider.
-func (i Info) Images(model string) bool { return i.images[model] }
+func (i Info) Images(model string) bool { return i.allImages || i.images[model] }
 
 // New builds the provider called name for one API key. client nil means the
 // hardened default; tests pass one that points at a local server.

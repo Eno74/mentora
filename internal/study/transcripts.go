@@ -245,12 +245,12 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		return nil, err
 	}
 	out := JobOutput{Title: t.Name, Provider: in.Provider}
-	provider, info, model, err := s.jobProvider(ctx, us, job, in.Provider)
+	m, err := s.jobModel(ctx, us, job, in.Provider)
 	if err != nil {
 		return nil, err
 	}
-	out.Model = model
-	budget := min(partBudget(info.ContextWindow(model), TranscriptMap.Limits.MaxOutputTokens), notePartTokens)
+	out.Model = m.model
+	budget := min(partBudget(m.info.ContextWindow(m.model), TranscriptMap.Limits.MaxOutputTokens), notePartTokens)
 	batches := planTranscript(paragraphs, pages, budget)
 	out.Parts = len(batches)
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": materials[0].Name, "pages": len(pages)})
@@ -261,11 +261,11 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		if k.Limits.MaxTokens <= 0 {
 			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
 		}
-		res, err := agent.Run(ctx, agent.Input{
-			Provider: provider, Model: model, Kind: k,
+		res, err := agent.Run(ctx, m.input(agent.Input{
+			Kind:  k,
 			Task:  fmt.Sprintf("%s\nThis run places %d paragraphs (part %d of %d still to place).\n\n%s", heading, len(batch), i+1, len(batches), transcriptTask(paragraphs, batch, pages)),
 			Check: func(raw json.RawMessage) error { return checkPlaced(raw, paragraphs, batch) },
-		})
+		}))
 		if res != nil {
 			out.InputTokens += res.Usage.InputTokens
 			out.OutputTokens += res.Usage.OutputTokens
@@ -277,7 +277,7 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		if err := json.Unmarshal(res.Value, &result); err != nil {
 			return nil, fmt.Errorf("study: transcript result: %w", err)
 		}
-		part := store.TranscriptPart{JobID: job.ID, Model: model, InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens}
+		part := store.TranscriptPart{JobID: job.ID, Model: m.model, InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens}
 		for _, p := range result.Placed {
 			part.Placed = append(part.Placed, store.Placed{Seq: p.Paragraph, Page: p.Page, Kind: p.Kind})
 		}
