@@ -15,16 +15,27 @@ it has), and as contest it asks the harness in the container:
                                   token an approval is bound to, whether the
                                   owner may approve now or has, and the files
                                   of the readiness record
-    python3 -c <MEASURE>          for those entries: the size and the pages of
+    python3 -I -c MEASURE         for those entries: the size and the pages of
                                   the record's PDFs (the final files the owner
                                   reads before approving; contest-command's
                                   fetch_final hands one out)
+    python3 -I -c READER          once, for the entries that have or had a session
+                                  (REPLY_STATES): what the last run in each one's
+                                  folder wrote to .harness/session.log, and the
+                                  request_id of the last line of
+                                  .private/user-replies.jsonl ("last_reply")
 
 `ach approval-status` hashes the contest's files and scans its folder and git
 history on every call. So it is asked last, for at most MAX_APPROVALS entries
 and only while time is left: an entry it was not asked about, or did not
 answer for, leaves with an empty token, "approval_eligible": false and no
-final files.
+final files. An entry READER did not answer for leaves without "last_reply".
+
+A run is what one `omp -p` wrote: it starts with the line "Working..." and,
+when it ends, prints its final message at once. So the text after the last
+such line is the session's latest final reply, empty while that run goes on.
+The reply's text is the agent's own and may say anything; it is cleaned and
+cut like every other text, and the dashboard has to treat it as untrusted.
 
 Everything the container prints may be written by an agent that someone else
 steers. So no shell sees any of it, the amount read is bounded, each field of
@@ -64,6 +75,7 @@ host:
 """
 
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -94,7 +106,20 @@ MAX_APPROVALS = 20  # entries `ach approval-status` is asked about
 MAX_STATUS = 1024 * 1024  # what it may print for one
 MAX_FINALS = 20  # PDFs of one readiness record that are listed
 MAX_FILE = 15 * 1024 * 1024  # contest-command's fetch_final hands out no larger file
+# The last reply of a contest's session (READER): of these states, at most
+# MAX_REPLIES entries, MAX_REPLY characters of the reply.
+REPLY_STATES = ("routed", "running", "plan_review", "awaiting_approval", "hold")
+MAX_REPLIES = 40
+MAX_REPLY = 3500
+MORE = "…(대시보드에서 전체 보기)"
+MAX_READ = 8 * 1024 * 1024  # what READER may print: MAX_REPLIES × 32 KiB of text, escaped
+READ_SECONDS = 15  # of WORK_SECONDS, what READER may take
 CONTESTS_ROOT = "/data/contests"  # inside the container
+HARNESS_HOME = "/data/contests/Contest-Harness"
+FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
+UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
+# Terminal escapes: CSI, OSC, and the two-character ones.
+ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-Z\\-_]")
 
 STATES = (
     "discovered", "gate_pass", "rejected", "hold", "routed", "running", "plan_review",
@@ -117,7 +142,6 @@ ATTENTION_ROW = re.compile(
 )
 TOKEN = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-FOLDER = re.compile(r"/data/contests/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 # The reason codes of `ach approval-status` that do not stand in the way of the
 # owner's own approval: the one that only says no delegation covers the contest.
 NOT_THE_OWNERS = {"delegation_not_granted"}
@@ -165,6 +189,78 @@ json.dump(rows, sys.stdout)
 '''
 STATE = re.compile(r"[a-z][a-z-]{0,31}\Z")
 HEALTH = re.compile(r"\((healthy|unhealthy|starting)\)")
+
+# Runs inside the container as `python3 -I -c READER <root> <[[id, folder], ...]>`,
+# the folders being names that passed FOLDER_NAME. For each folder right under
+# ROOT: the last run of .harness/session.log (from its last line "Working...",
+# at most KEEP bytes of it, searched in the last SPAN bytes of the file) and the
+# request_id of the last line of .private/user-replies.jsonl. One JSON object
+# on stdout, {id: {"offset", "mtime", "text", "answered"}}; a folder that
+# cannot be read is left out. What it prints is checked here like the rest.
+READER = r'''
+import json, os, re, stat, sys
+
+SPAN = 1 << 20
+KEEP = 32 * 1024
+MARK = re.compile(rb"^Working\.\.\.\r?\n", re.M)
+
+
+def tail(path, most):
+    """(stat, offset of the first byte read, the last MOST bytes) of the regular file PATH."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("not a file")
+        start = max(st.st_size - most, 0)
+        os.lseek(fd, start, os.SEEK_SET)
+        data = bytearray()
+        while len(data) < most:
+            chunk = os.read(fd, min(most - len(data), 1 << 16))
+            if not chunk:
+                break
+            data += chunk
+        return st, start, bytes(data)
+    finally:
+        os.close(fd)
+
+
+def last_run(folder):
+    st, start, data = tail(os.path.join(folder, ".harness", "session.log"), SPAN)
+    if start:  # from a line's start
+        cut = data.find(b"\n") + 1
+        start, data = start + cut, data[cut:]
+    begin = 0
+    for m in MARK.finditer(data):
+        begin = m.end()
+    return {"offset": start + begin, "mtime": st.st_mtime, "text": data[begin:begin + KEEP].decode("utf-8", "replace")}
+
+
+def answered(folder):
+    try:
+        _, _, data = tail(os.path.join(folder, ".private", "user-replies.jsonl"), 1 << 16)
+        lines = [line for line in data.split(b"\n") if line.strip()]
+        ident = json.loads(lines[-1].decode("utf-8")).get("request_id") if lines else None
+    except (OSError, ValueError, AttributeError):
+        return None
+    return ident if isinstance(ident, str) else None
+
+
+root = os.path.realpath(sys.argv[1])
+found = {}
+for ident, folder in json.loads(sys.argv[2]):
+    if "/" in folder or folder in ("", ".", ".."):
+        continue
+    real = os.path.realpath(os.path.join(root, folder))
+    if os.path.dirname(real) != root or not os.path.isdir(real):
+        continue
+    try:
+        found[ident] = last_run(real)
+    except OSError:
+        continue
+    found[ident]["answered"] = answered(real)
+sys.stdout.write(json.dumps(found, ensure_ascii=False))
+'''
 
 
 class Failure(Exception):
@@ -306,10 +402,79 @@ def finals(files, measured):
     return out
 
 
-def entry(raw, approvals):
+def reply_text(value):
+    """VALUE as the reply's text: at most MAX_REPLY characters, else "".
+
+    Terminal escapes, control, format (bidi overrides, zero width), surrogate
+    and private use characters go but newline and tab; line separators become
+    newlines. Blank lines at either end go. A longer text is cut at the last
+    line end that leaves room for MORE, which follows on a line of its own.
+    """
+    if not isinstance(value, str):
+        return ""
+    value = ESCAPE.sub("", value[: MAX_REPLY * 8])
+    out = []
+    for ch in value:
+        if ch in "\n\t":
+            out.append(ch)
+        elif ch in "\u2028\u2029\x85":
+            out.append("\n")
+        elif unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp"):
+            out.append(ch)
+    lines = [line.rstrip() for line in "".join(out).split("\n")]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    whole = "\n".join(lines)
+    if len(whole) <= MAX_REPLY:
+        return whole
+    head = whole[: MAX_REPLY - len(MORE) - 1]
+    if head.rfind("\n") > 0:
+        head = head[: head.rfind("\n")]
+    return head.rstrip() + "\n" + MORE
+
+
+def last_reply(ident, found):
+    """The contract's last_reply of IDENT from what READER said about it (FOUND), else None.
+
+    run_id names the run by where it starts in session.log and what it wrote:
+    the same run gives the same id on every export.
+    """
+    if not isinstance(found, dict):
+        return None
+    raw, offset, mtime = found.get("text"), found.get("offset"), number(found.get("mtime"), 1e11)
+    if not isinstance(raw, str) or type(offset) is not int or offset < 0 or mtime is None or mtime <= 0:
+        return None
+    words = reply_text(raw)
+    if not words:
+        return None
+    digest = hashlib.sha256(f"{ident}\n{offset}\n".encode("utf-8") + raw.encode("utf-8", "replace")).hexdigest()
+    reply = {
+        "run_id": digest,
+        "at": datetime.fromtimestamp(mtime).astimezone().isoformat(timespec="seconds"),
+        "text": words,
+    }
+    answered = found.get("answered")
+    if isinstance(answered, str) and UUID4.match(answered):
+        reply["answered_request_id"] = answered
+    return reply
+
+
+def folder_of(raw):
+    """The name of RAW's contest folder when it is a directory right under CONTESTS_ROOT, else None."""
+    folder = raw.get("folder")
+    if not isinstance(folder, str) or not folder.startswith(CONTESTS_ROOT + "/") or folder == HARNESS_HOME:
+        return None
+    name = folder[len(CONTESTS_ROOT) + 1:]
+    return name if FOLDER_NAME.match(name) else None
+
+
+def entry(raw, approvals, replies):
     """(the contract's entry, when it last changed) for one registry entry, else None.
 
-    APPROVALS maps the id of an entry in awaiting_approval to the four fields it carries besides.
+    APPROVALS maps the id of an entry in awaiting_approval to the four fields it carries besides,
+    REPLIES the id of an entry in REPLY_STATES to its last_reply().
     """
     if not isinstance(raw, dict):
         return None
@@ -340,6 +505,8 @@ def entry(raw, approvals):
     }
     if state == "awaiting_approval":
         item.update(approvals.get(ident, NO_APPROVAL))
+    if state in REPLY_STATES and replies.get(ident):
+        item["last_reply"] = replies[ident]
     return item, updated_at
 
 
@@ -366,14 +533,14 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
 
 
-def build(listing, board, now, approvals=None, host=None):
-    """The document, as bytes, from what `ach list --json` printed (parsed), the board's text, approvals() and machine()."""
+def build(listing, board, now, approvals=None, host=None, replies=None):
+    """The document, as bytes, from what `ach list --json` printed (parsed), the board's text, approvals(), machine() and replies()."""
     if not isinstance(listing, list):
         raise Failure("list_invalid")
     counts = dict.fromkeys(STATES, 0)
     made = []
     for raw in listing:
-        got = entry(raw, approvals or {})
+        got = entry(raw, approvals or {}, replies or {})
         if got:
             counts[got[0]["state"]] += 1
             made.append(got)
@@ -389,6 +556,15 @@ def build(listing, board, now, approvals=None, host=None):
     sizes = [len(encode(e)) + 1 for e, _ in made]
     size = len(encode(head)) + sum(sizes)
     keep = [True] * len(made)
+    if size > MAX_OUTPUT:
+        # The replies go first, oldest first: they are the largest part and the dashboard keeps what it posted.
+        with_reply = [i for i, (e, _) in enumerate(made) if "last_reply" in e]
+        for i in sorted(with_reply, key=lambda i: made[i][0]["last_reply"]["at"]):
+            if size <= MAX_OUTPUT:
+                break
+            del made[i][0]["last_reply"]
+            before, sizes[i] = sizes[i], len(encode(made[i][0])) + 1
+            size -= before - sizes[i]
     if size > MAX_OUTPUT:
         old = now - timedelta(days=OLD_DAYS)
 
@@ -496,15 +672,48 @@ def approvals(listing, deadline, env):
             if not files:
                 continue
             found[ident]["final_files"] = finals(files, None)  # what stays when the files cannot be measured
-            folder = raw.get("folder")
-            if not isinstance(folder, str) or not FOLDER.match(folder):
+            folder = folder_of(raw)
+            if folder is None:
                 continue
-            request = {"root": CONTESTS_ROOT, "folder": folder, "most": MAX_FILE, "files": [{"path": p, "sha256": d} for p, _, d in files]}
+            request = {"root": CONTESTS_ROOT, "folder": f"{CONTESTS_ROOT}/{folder}", "most": MAX_FILE,
+                       "files": [{"path": p, "sha256": d} for p, _, d in files]}
             measured = harness(["python3", "-I", "-c", MEASURE], deadline, env, "final", MAX_STATUS, encode(request))
             found[ident]["final_files"] = finals(files, parsed(measured, "final"))
         except Failure as failure:
             if failure.code in ("timeout", "container_unavailable"):
                 break  # the document leaves without the rest
+    return found
+
+
+def replies(listing, deadline, env):
+    """{id: last_reply()} for the entries of LISTING in REPLY_STATES with a contest folder, at most MAX_REPLIES.
+
+    One READER in the container for all of them. When it fails or runs out of
+    time the document leaves without replies.
+    """
+    wanted = []
+    for raw in listing if isinstance(listing, list) else []:
+        if len(wanted) == MAX_REPLIES:
+            break
+        if not isinstance(raw, dict) or raw.get("state") not in REPLY_STATES:
+            continue
+        ident, folder = raw.get("id"), folder_of(raw)
+        if isinstance(ident, str) and ID.match(ident) and folder:
+            wanted.append([ident, folder])
+    if not wanted:
+        return {}
+    try:
+        argv = ["python3", "-I", "-c", READER, CONTESTS_ROOT, encode(wanted).decode()]
+        got = parsed(harness(argv, min(deadline, time.monotonic() + READ_SECONDS), env, "reply", MAX_READ), "reply")
+    except Failure:
+        return {}
+    if not isinstance(got, dict):
+        return {}
+    found = {}
+    for ident, _ in wanted:
+        reply = last_reply(ident, got.get(ident))
+        if reply:
+            found[ident] = reply
     return found
 
 
@@ -623,7 +832,8 @@ def export(account, deadline, host):
         raise Failure("board_invalid")
     board = harness(["head", "-c", str(MAX_BOARD), "--", path], deadline, env, "board", MAX_BOARD)
     board = board.decode("utf-8", "replace")
-    return build(listing, board, datetime.now().astimezone(), approvals(listing, deadline, env), host)
+    said = replies(listing, deadline, env)  # before the approvals, which may use up the time
+    return build(listing, board, datetime.now().astimezone(), approvals(listing, deadline, env), host, said)
 
 
 def relay():
