@@ -1,0 +1,18 @@
+{
+  "name": "mentora-desktop",
+  "description": "Mentora 윈도우 앱: study 서비스를 이 PC에서 돌리는 Tauri 껍데기",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0"
+  }
+}

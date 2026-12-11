@@ -59,6 +59,8 @@ type env struct {
 	webDir    string // the "built page"
 	logs      *syncBuffer
 	masterKey []byte
+	origin    string // the PublicURL the server was given
+	desktop   *Desktop
 }
 
 type options struct {
@@ -66,7 +68,14 @@ type options struct {
 	google   Google
 	provider func(name, apiKey string) (llm.Provider, error)
 	queue    queue.Options
+	// desktop, when set, builds the desktop app's backend with these routes
+	// and this launch token; newEnv fills in the account.
+	desktop *Desktop
+	vault   study.KeyVault
 }
+
+// testDesktopOrigin is where the desktop backend of a test listens.
+const testDesktopOrigin = "http://127.0.0.1:8123"
 
 // newEnv builds the whole service on a temporary directory, with the queue
 // running. Model calls go to opts.provider; by default a model that reads
@@ -110,8 +119,18 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = &study.Service{Store: st, Queue: q, Box: box, Files: files, Providers: providers.List(), NewProvider: opts.provider}
-	srv, err := New(Config{PublicURL: testOrigin, Google: opts.google, Allowed: ParseAllowlist(opts.allowed), WebDir: e.webDir}, e.svc)
+	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: providers.List(), NewProvider: opts.provider}
+	e.origin = testOrigin
+	if opts.desktop != nil {
+		user, err := st.SignIn(context.Background(), "desktop", "local@desktop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		desktop := *opts.desktop
+		desktop.User = user
+		e.origin, e.desktop = testDesktopOrigin, &desktop
+	}
+	srv, err := New(Config{PublicURL: e.origin, Google: opts.google, Allowed: ParseAllowlist(opts.allowed), WebDir: e.webDir, Desktop: e.desktop}, e.svc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +179,8 @@ func (e *env) signIn(email string) *client {
 // session cookie, CSRF token.
 func (c *client) send(method, path, contentType string, body io.Reader) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, body)
-	req.Header.Set("Origin", testOrigin)
+	req.Host = strings.TrimPrefix(strings.TrimPrefix(c.e.origin, "https://"), "http://")
+	req.Header.Set("Origin", c.e.origin)
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}

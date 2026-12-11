@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mentora",
+  "version": "0.1.0",
+  "identifier": "party.eno74.mentora",
+  "build": {
+    "frontendDist": "../splash",
+    "beforeDevCommand": { "script": "node scripts/prepare.mjs", "wait": true },
+    "beforeBuildCommand": "node scripts/prepare.mjs"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "msi"],
+    "publisher": "Eno74",
+    "category": "Education",
+    "shortDescription": "강의 자료를 학습 노트로 정리하는 앱",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "externalBin": ["binaries/mentora-core"],
+    "resources": { "../../web/dist/": "web/" },
+    "windows": {
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

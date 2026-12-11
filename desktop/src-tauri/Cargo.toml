@@ -1,0 +1,20 @@
+[package]
+name = "mentora"
+version = "0.1.0"
+description = "Mentora: study notes from lecture materials, on this PC"
+edition = "2021"
+publish = false
+
+[lib]
+name = "mentora_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+getrandom = "0.3"

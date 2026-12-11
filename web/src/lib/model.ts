@@ -11,6 +11,8 @@ export interface Config {
   google_login: boolean;
   /** True only when the server is a dev build; the page then offers the test login. */
   dev_login: boolean;
+  /** True when the page runs in the desktop app, against its own local backend. */
+  desktop: boolean;
   upload_mb: number;
   pdf_pages: number;
   materials_per_job: number;
@@ -77,6 +79,20 @@ export interface Job {
 export interface CourseDetail extends Course {
   material_list: Material[];
   jobs: Job[];
+}
+
+/** The desktop app's Google Drive copy (internal/desktop). */
+export interface DriveStatus {
+  /** False when the app was built without a Google OAuth client. */
+  configured: boolean;
+  connected: boolean;
+  /** A sign-in is waiting for the browser. */
+  connecting: boolean;
+  syncing: boolean;
+  synced_at: number;
+  outcome?: 'unchanged' | 'uploaded' | 'downloaded' | 'kept_local' | 'kept_remote';
+  /** Code of the last failure; gone after the next success. */
+  problem?: string;
 }
 
 export interface WidgetToken {

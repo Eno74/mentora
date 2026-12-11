@@ -1,5 +1,15 @@
 // Requests to the server that served this page (same origin, /api/...).
-import type { Account, Config, Course, CourseDetail, Job, Material, StoredKey, WidgetToken } from './model.ts';
+import type {
+  Account,
+  Config,
+  Course,
+  CourseDetail,
+  DriveStatus,
+  Job,
+  Material,
+  StoredKey,
+  WidgetToken,
+} from './model.ts';
 
 /** A request the server refused. `code` is the server's stable reason; the page words it (messages.ts). */
 export class ApiError extends Error {
@@ -92,4 +102,10 @@ export const api = {
   tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),
   createToken: (name: string) => json<WidgetToken>('POST', '/api/tokens', { name }),
   deleteToken: (id: number) => send<void>('DELETE', `/api/tokens/${id}`),
+
+  // The desktop app only.
+  driveStatus: () => send<DriveStatus>('GET', '/api/desktop/drive'),
+  connectDrive: () => send<{ auth_url: string }>('POST', '/api/desktop/drive/connect'),
+  syncDrive: () => send<DriveStatus>('POST', '/api/desktop/drive/sync'),
+  disconnectDrive: () => send<{ revoked: boolean }>('POST', '/api/desktop/drive/disconnect'),
 };

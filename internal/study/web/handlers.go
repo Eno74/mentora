@@ -23,13 +23,16 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		Providers   []provider `json:"providers"`
 		GoogleLogin bool       `json:"google_login"`
 		// DevLogin is true only in a build with the "dev" tag.
-		DevLogin        bool `json:"dev_login"`
+		DevLogin bool `json:"dev_login"`
+		// Desktop is true when this is the desktop app's own backend.
+		Desktop         bool `json:"desktop"`
 		UploadMB        int  `json:"upload_mb"`
 		PDFPages        int  `json:"pdf_pages"`
 		MaterialsPerJob int  `json:"materials_per_job"`
 	}{
 		GoogleLogin:     s.cfg.Google.configured(),
 		DevLogin:        devRoutes != nil,
+		Desktop:         s.cfg.Desktop != nil,
 		UploadMB:        study.MaxUploadBytes >> 20,
 		PDFPages:        study.MaxPDFPages,
 		MaterialsPerJob: study.MaxMaterialsPerJob,

@@ -201,10 +201,15 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, subject, e
 	if err != nil {
 		return err
 	}
+	return s.beginSession(w, r, user.ID)
+}
+
+// beginSession replaces the browser's session, if any, with a new one of userID.
+func (s *Server) beginSession(w http.ResponseWriter, r *http.Request, userID int64) error {
 	if old, err := r.Cookie(sessionCookie); err == nil {
 		_ = s.svc.Store.EndSession(r.Context(), old.Value)
 	}
-	token, err := s.svc.Store.NewSession(r.Context(), user.ID, sessionTTL)
+	token, err := s.svc.Store.NewSession(r.Context(), userID, sessionTTL)
 	if err != nil {
 		return err
 	}

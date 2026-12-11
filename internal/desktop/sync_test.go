@@ -1,0 +1,463 @@
+package desktop
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"harness/internal/desktop/gdrive"
+	"harness/internal/desktop/gdrive/gdrivetest"
+	"harness/internal/llm/providers"
+	"harness/internal/queue"
+	"harness/internal/sqlitedb"
+	"harness/internal/study"
+	"harness/internal/study/store"
+)
+
+type memVault struct {
+	mu      sync.Mutex
+	secrets map[string]string
+}
+
+func newVault() *memVault { return &memVault{secrets: map[string]string{}} }
+
+func (v *memVault) Put(name, secret string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.secrets[name] = secret
+	return nil
+}
+
+func (v *memVault) Get(name string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if s, ok := v.secrets[name]; ok {
+		return s, nil
+	}
+	return "", study.ErrNoSecret
+}
+
+func (v *memVault) Delete(name string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.secrets, name)
+	return nil
+}
+
+// device is one installation of the app: its database, originals and account.
+type device struct {
+	t    *testing.T
+	dir  string
+	db   *sql.DB
+	svc  *study.Service
+	us   *store.UserStore
+	user store.User
+	sync *Syncer
+}
+
+func newDevice(t *testing.T, name string) *device {
+	t.Helper()
+	d := &device{t: t, dir: t.TempDir()}
+	db, err := sqlitedb.Open(filepath.Join(d.dir, "mentora.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	d.db = db
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := queue.New(db, queue.Options{Global: 1, PerUser: 1, MaxPending: 5, MaxAttempts: 2, JobTimeout: time.Minute, Poll: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareSync(db); err != nil {
+		t.Fatal(err)
+	}
+	files, err := study.OpenFiles(filepath.Join(d.dir, "materials"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { files.Close() })
+	ctx := context.Background()
+	if d.user, err = st.SignIn(ctx, "desktop", "local@desktop"); err != nil {
+		t.Fatal(err)
+	}
+	d.us = st.ForUser(d.user.ID)
+	d.svc = &study.Service{Store: st, Queue: q, Vault: newVault(), Files: files, Providers: providers.List()}
+	d.sync = &Syncer{DB: db, UserID: d.user.ID, Materials: filepath.Join(d.dir, "materials"), Temp: d.dir, Device: name}
+	return d
+}
+
+func (d *device) course(name string) int64 {
+	d.t.Helper()
+	c, err := d.svc.CreateCourse(context.Background(), d.us, name)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return c.ID
+}
+
+func (d *device) material(course int64, name, text string) store.Material {
+	d.t.Helper()
+	m, err := d.svc.AddMaterial(context.Background(), d.us, course, name, strings.NewReader(text))
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return m
+}
+
+// job stores a job the way the queue leaves it.
+func (d *device) job(course int64, status, title, notes string, materials ...int64) int64 {
+	d.t.Helper()
+	payload, _ := json.Marshal(study.JobInput{CourseID: course, MaterialIDs: materials, Provider: "deepseek"})
+	var result any
+	if status == "done" {
+		out, _ := json.Marshal(study.JobOutput{Title: title, NotesMD: notes, Provider: "deepseek", Model: "deepseek-chat", Parts: 1})
+		result = string(out)
+	}
+	now := time.Now().UnixMilli()
+	res, err := d.db.Exec(`INSERT INTO jobs (user_id, kind, subject, payload, status, result, created_at, finished_at) VALUES (?, 'summary', ?, ?, ?, ?, ?, ?)`,
+		d.user.ID, study.CourseSubject(course), string(payload), status, result, now, now)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	return id
+}
+
+func (d *device) courses() []string {
+	d.t.Helper()
+	list, err := d.us.Courses(context.Background())
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	var names []string
+	for _, c := range list {
+		names = append(names, c.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// changedAt pretends the last change on the device happened at ms.
+func (d *device) changedAt(ms int64) {
+	d.t.Helper()
+	if _, err := d.db.Exec(`UPDATE desktop_sync SET changed_at = ? WHERE id = 1`, ms); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func (d *device) run(g *gdrivetest.Server, token func(context.Context) (string, error)) Outcome {
+	d.t.Helper()
+	out, err := d.sync.Run(context.Background(), g.NewDrive(token))
+	if err != nil {
+		d.t.Fatalf("%s: sync: %v\n%s", d.sync.Device, err, g)
+	}
+	return out
+}
+
+// connect signs in at the fake and returns an access-token source.
+func connect(t *testing.T, g *gdrivetest.Server) func(context.Context) (string, error) {
+	t.Helper()
+	login, err := g.OAuth().StartLogin(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(g.Consent(login.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	refresh, err := login.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(ctx context.Context) (string, error) {
+		access, _, err := g.OAuth().AccessToken(ctx, refresh)
+		return access, err
+	}
+}
+
+// remoteDB opens a database file of the fake's for f.
+func remoteDB(t *testing.T, g *gdrivetest.Server, id string, f func(*sql.DB)) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "copy.db")
+	if err := os.WriteFile(path, g.Content(id), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := withDB(path, func(db *sql.DB) error { f(db); return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func count(t *testing.T, db *sql.DB, query string) int {
+	t.Helper()
+	var n int
+	if err := db.QueryRow(query).Scan(&n); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	return n
+}
+
+func mustFile(t *testing.T, g *gdrivetest.Server, path string) gdrive.File {
+	t.Helper()
+	f, ok := g.Path(path)
+	if !ok {
+		t.Fatalf("no %s in Drive:\n%s", path, g)
+	}
+	return f
+}
+
+func TestSyncCarriesDataBetweenDevices(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+
+	a := newDevice(t, "desk-a")
+	course := a.course("운영체제")
+	paging := a.material(course, "paging.txt", "Paging maps virtual pages to physical frames.")
+	a.job(course, "done", "페이징", "# 페이징\n\n가상 페이지를 프레임에 대응시킨다.", paging.ID)
+	a.job(course, "failed", "", "", paging.ID)
+	var stored string
+	if err := a.db.QueryRow(`SELECT file FROM materials WHERE id = ?`, paging.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	// What stays on the device: a key, a session.
+	if _, err := a.svc.SaveKey(ctx, a.us, "deepseek", "", "sk-desk-a-0123456789abcdef"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.svc.Store.NewSession(ctx, a.user.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("first sync of a: %s", out)
+	}
+	data := mustFile(t, g, "Mentora/mentora-data.db")
+	if data.AppProperties["device"] != "desk-a" || data.AppProperties["changedAt"] == "" {
+		t.Fatalf("data properties: %v", data.AppProperties)
+	}
+	remoteDB(t, g, data.ID, func(db *sql.DB) {
+		for query, want := range map[string]int{
+			`SELECT count(*) FROM courses`:                                       1,
+			`SELECT count(*) FROM materials`:                                     1,
+			`SELECT count(*) FROM jobs`:                                          2,
+			`SELECT count(*) FROM provider_keys`:                                 0,
+			`SELECT count(*) FROM sessions`:                                      0,
+			`SELECT count(*) FROM sqlite_master WHERE name LIKE 'desktop_sync%'`: 0,
+		} {
+			if got := count(t, db, query); got != want {
+				t.Errorf("Drive copy: %s = %d, want %d", query, got, want)
+			}
+		}
+	})
+	original := mustFile(t, g, "Mentora/materials/"+stored)
+	if string(g.Content(original.ID)) != "Paging maps virtual pages to physical frames." {
+		t.Fatal("the original in Drive differs")
+	}
+	notes := g.Files(mustFile(t, g, "Mentora/notes").ID)
+	note, ok := notes["운영체제 - 페이징 (1).md"]
+	if len(notes) != 1 || !ok || !strings.Contains(string(g.Content(note.ID)), "프레임에 대응") {
+		t.Fatalf("notes in Drive: %v", notes)
+	}
+	if out := a.run(g, token); out != Unchanged {
+		t.Fatalf("second sync of a: %s", out)
+	}
+
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("first sync of b: %s", out)
+	}
+	if got := b.courses(); !slices.Equal(got, []string{"운영체제"}) {
+		t.Fatalf("b's courses: %v", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(b.dir, "materials", stored)); err != nil || string(data) != "Paging maps virtual pages to physical frames." {
+		t.Fatalf("b's copy of the original: %q %v", data, err)
+	}
+	texts, err := b.us.MaterialTexts(ctx, course, []int64{paging.ID})
+	if err != nil || len(texts) != 1 {
+		t.Fatalf("b reads the material's text: %v %v", texts, err)
+	}
+	if out := b.run(g, token); out != Unchanged {
+		t.Fatalf("second sync of b: %s", out)
+	}
+
+	// A change on one side travels to the other.
+	b.course("자료구조")
+	if out := b.run(g, token); out != Uploaded {
+		t.Fatalf("b after a change: %s", out)
+	}
+	if out := a.run(g, token); out != Downloaded {
+		t.Fatalf("a after b's change: %s", out)
+	}
+	if got := a.courses(); !slices.Equal(got, []string{"운영체제", "자료구조"}) {
+		t.Fatalf("a's courses: %v", got)
+	}
+	// The pulled data shows up as a change of nothing: the next sync is idle.
+	if out := a.run(g, token); out != Unchanged {
+		t.Fatalf("a after pulling: %s", out)
+	}
+
+	// A deleted material's original leaves Drive (for the trash) and, once
+	// old enough, the other device.
+	if err := a.svc.DeleteMaterial(ctx, a.us, paging.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a after deleting: %s", out)
+	}
+	if _, ok := g.Path("Mentora/materials/" + stored); ok {
+		t.Fatal("the deleted material's original is still in Drive")
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(b.dir, "materials", stored), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b after a's delete: %s", out)
+	}
+	if _, err := os.Stat(filepath.Join(b.dir, "materials", stored)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("b kept the deleted original: %v", err)
+	}
+	// The key stayed where it was saved.
+	if keys, _ := b.us.Keys(ctx); len(keys) != 0 {
+		t.Fatalf("b got a's keys: %v", keys)
+	}
+}
+
+func TestSyncConflictKeepsTheLaterSideAndACopyOfTheOther(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	a, b := newDevice(t, "desk-a"), newDevice(t, "desk-b")
+	a.course("base")
+	a.run(g, token)
+	b.run(g, token)
+
+	// Both change; b's change is the later one.
+	a.course("from-a")
+	a.changedAt(1_000_000)
+	b.course("from-b")
+	b.changedAt(2_000_000)
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+	if out := b.run(g, token); out != KeptLocal {
+		t.Fatalf("b: %s", out)
+	}
+	conflicts := g.Files(mustFile(t, g, "Mentora/conflicts").ID)
+	if len(conflicts) != 1 {
+		t.Fatalf("conflicts: %v", conflicts)
+	}
+	for name, f := range conflicts {
+		if !strings.Contains(name, "desk-a") {
+			t.Errorf("conflict copy %q does not name a", name)
+		}
+		remoteDB(t, g, f.ID, func(db *sql.DB) {
+			if count(t, db, `SELECT count(*) FROM courses WHERE name = 'from-a'`) != 1 {
+				t.Error("the conflict copy lacks a's change")
+			}
+		})
+	}
+	if out := a.run(g, token); out != Downloaded {
+		t.Fatalf("a after the conflict: %s", out)
+	}
+	if got := a.courses(); !slices.Equal(got, []string{"base", "from-b"}) {
+		t.Fatalf("a's courses: %v", got)
+	}
+
+	// Now the Drive copy is the later one: b's own change is kept as a copy.
+	a.course("a-late")
+	a.changedAt(3_000_000)
+	b.course("b-early")
+	b.changedAt(2_500_000)
+	a.run(g, token)
+	if out := b.run(g, token); out != KeptRemote {
+		t.Fatalf("b: %s", out)
+	}
+	if got := b.courses(); !slices.Equal(got, []string{"a-late", "base", "from-b"}) {
+		t.Fatalf("b's courses: %v", got)
+	}
+	conflicts = g.Files(mustFile(t, g, "Mentora/conflicts").ID)
+	found := false
+	for name, f := range conflicts {
+		if strings.Contains(name, "desk-b") {
+			found = true
+			remoteDB(t, g, f.ID, func(db *sql.DB) {
+				if count(t, db, `SELECT count(*) FROM courses WHERE name = 'b-early'`) != 1 {
+					t.Error("the conflict copy lacks b's change")
+				}
+			})
+		}
+	}
+	if !found {
+		t.Fatalf("no conflict copy of b: %v", conflicts)
+	}
+}
+
+func TestSyncOfANewDeviceWithItsOwnData(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	a := newDevice(t, "desk-a")
+	a.course("from-a")
+	a.changedAt(1_000_000)
+	a.run(g, token)
+
+	c := newDevice(t, "desk-c")
+	c.course("from-c")
+	c.changedAt(2_000_000)
+	if out := c.run(g, token); out != KeptLocal {
+		t.Fatalf("c: %s", out)
+	}
+	if len(g.Files(mustFile(t, g, "Mentora/conflicts").ID)) != 1 {
+		t.Fatal("a's data was replaced without a copy")
+	}
+}
+
+func TestSyncWaitsForRunningJobs(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	a := newDevice(t, "desk-a")
+	course := a.course("OS")
+	a.job(course, "queued", "", "")
+	if _, err := a.sync.Run(context.Background(), g.NewDrive(token)); !errors.Is(err, ErrJobsActive) {
+		t.Fatalf("Run with a queued job: %v", err)
+	}
+	if _, ok := g.Path("Mentora"); ok {
+		t.Fatal("the sync touched Drive")
+	}
+}
+
+func TestPullStopsWhenTheDeviceChangedMeanwhile(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	a, b := newDevice(t, "desk-a"), newDevice(t, "desk-b")
+	a.course("from-a")
+	a.run(g, token)
+	st, err := b.sync.state(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.course("typed during the sync")
+	path := filepath.Join(t.TempDir(), "copy.db")
+	data := mustFile(t, g, "Mentora/mentora-data.db")
+	if err := os.WriteFile(path, g.Content(data.ID), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.sync.importData(context.Background(), path, st.Rev, data.MD5, 0); !errors.Is(err, ErrChanged) {
+		t.Fatalf("importData: %v", err)
+	}
+	if got := b.courses(); !slices.Equal(got, []string{"typed during the sync"}) {
+		t.Fatalf("b's courses: %v", got)
+	}
+}

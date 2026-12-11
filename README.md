@@ -3,6 +3,7 @@
 이 저장소에는 학습 웹 서비스 study가 있다.
 
 - **study**: 여러 사용자가 쓰는 학습 웹 서비스. 강의 자료를 올리면 하니스가 학습 노트로 정리한다. 사용자는 각자 자기 LLM API 키를 쓴다. (`cmd/study`, `web/`)
+- **Mentora 윈도우 앱**: 같은 study 코드와 화면을 내 PC에서 혼자 쓰는 데스크톱 앱. 로그인과 서버 없이 데이터는 PC에, 키는 자격 증명 관리자에 두고, 원하면 Google 드라이브에 동기화한다. (`desktop/`, `cmd/mentora`, [desktop/README.md](desktop/README.md))
 
 배포 절차는 [docs/deploy.md](docs/deploy.md)를 참고한다. 공모전 하니스(Autocontest-Harness 컨테이너)의 배포 코드는 2026-12-11에 `Eno74/contest-harness` 저장소로 옮겼다.
 
@@ -19,6 +20,7 @@
 | 경로 | 맡은 일 |
 |---|---|
 | `cmd/study` | study 서버 실행 파일. 설정 읽기와 조립만 한다 |
+| `cmd/mentora` | 윈도우 앱의 백엔드(사이드카). study를 한 사람용으로 루프백에서 띄운다 |
 | `internal/llm` | 제공자와 무관한 모델 호출 한 번의 모양(메시지, 도구 호출, 사용량), 오류 분류, 토큰 수 추정 |
 | `internal/llm/anthropic` | Anthropic Messages API |
 | `internal/llm/openai` | OpenAI 호환 Chat Completions. 이름으로 고르는 고정 목록(DeepSeek, Deploy, OpenAI, OpenRouter) |
@@ -34,7 +36,9 @@
 | `internal/child` | 자식 프로세스를 띄우는 유일한 곳. 시간·출력 상한, 프로세스 그룹 종료, 환경변수 차단. `childtest`는 남은 프로세스가 없는지 보는 테스트 도우미 |
 | `internal/study/store` | study 스키마와 저장소. 로그인 전 단계(`Store`)와 사용자 한 명의 자료(`UserStore`) |
 | `internal/study` | study의 동작: 키 저장, 과목·자료, 작업 종류 선언, 자료 나누기, 작업 실행 |
-| `internal/study/web` | HTTP: Google 로그인, 세션, CSRF, JSON API, 위젯 엔드포인트, 화면 파일 제공 |
+| `internal/study/web` | HTTP: Google 로그인, 세션, CSRF, JSON API, 위젯 엔드포인트, 화면 파일 제공. 데스크톱 모드(`Desktop`)는 앱의 백엔드용 |
+| `internal/desktop` | 윈도우 앱 전용: 자격 증명 관리자에 둔 비밀값, Google 드라이브 연결(루프백 OAuth)과 동기화 |
+| `desktop/` | Tauri 2 윈도우 앱 껍데기, 설치 파일 빌드 |
 | `web/` | Vite + React + TypeScript 화면 |
 | `deploy/`, `scripts/deploy.ps1` | systemd 유닛과 환경변수 예시, 배포 스크립트 |
 | `deploy/podman/` | study의 Containerfile, Quadlet 유닛, 배포 설정과 스크립트 |

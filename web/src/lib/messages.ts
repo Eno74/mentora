@@ -29,7 +29,44 @@ const problems: Record<string, string> = {
   too_many_jobs: '아직 끝나지 않은 작업이 많습니다. 하나가 끝난 뒤 다시 시도하세요.',
   cross_origin: '요청이 거부됐습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',
   csrf: '요청이 거부됐습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',
+  drive_unavailable: '이 앱 빌드에는 Google 드라이브 연결이 설정되어 있지 않습니다.',
+  drive_not_connected: 'Google 드라이브를 먼저 연결하세요.',
+  drive_busy: '동기화가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.',
+  jobs_active: '진행 중인 요약 작업이 있습니다. 작업이 끝난 뒤 동기화하세요.',
 };
+
+const driveProblems: Record<string, string> = {
+  drive_denied: 'Google 드라이브 연결을 취소했습니다.',
+  drive_scope: '드라이브 접근을 허용하지 않아 연결하지 못했습니다. 다시 연결하고 드라이브 항목에 체크하세요.',
+  drive_timeout: '브라우저에서 연결을 마치지 않아 시간이 지났습니다. 다시 연결하세요.',
+  drive_login_failed: 'Google 드라이브를 연결하지 못했습니다. 다시 시도하세요.',
+  drive_revoked: 'Google 계정에서 앱 연결이 해제됐습니다. 다시 연결하세요.',
+  drive_changed: '동기화하는 동안 이 PC의 데이터가 바뀌었습니다. 다시 동기화하세요.',
+  drive_full: 'Google 드라이브 저장 공간이 가득 찼습니다.',
+  drive_failed: '동기화하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.',
+  jobs_active: '진행 중인 요약 작업이 있습니다. 작업이 끝난 뒤 동기화하세요.',
+};
+
+/** What went wrong with the Drive copy, from the code the app reports. */
+export function driveProblemText(code: string | undefined): string {
+  if (!code) return '';
+  return driveProblems[code] ?? '동기화하지 못했습니다.';
+}
+
+const driveOutcomes: Record<string, string> = {
+  unchanged: '바뀐 것이 없었습니다.',
+  uploaded: '이 PC의 데이터를 드라이브에 올렸습니다.',
+  downloaded: '드라이브의 데이터를 이 PC로 받았습니다.',
+  kept_local:
+    '양쪽이 모두 바뀌어 더 늦게 바뀐 이 PC의 데이터를 남겼습니다. 드라이브에 있던 데이터는 Mentora/conflicts 폴더에 사본으로 두었습니다.',
+  kept_remote:
+    '양쪽이 모두 바뀌어 더 늦게 바뀐 드라이브의 데이터를 받았습니다. 이 PC에 있던 데이터는 드라이브의 Mentora/conflicts 폴더에 사본으로 두었습니다.',
+};
+
+/** What the last sync did, in words. */
+export function driveOutcomeText(outcome: string | undefined): string {
+  return (outcome && driveOutcomes[outcome]) || '';
+}
 
 /** What to tell the user when a request failed. */
 export function problemText(error: unknown): string {
