@@ -1,12 +1,13 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, failureText, isActive, materialSummary, problemText, statusText } from '../lib/messages.ts';
-import type { Config, CourseDetail, Job, StoredKey } from '../lib/model.ts';
+import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
+import { CourseHome } from './CourseHome.tsx';
 
 const POLL_MS = 2000;
 
 export function CoursePage({ id, config }: { id: number; config: Config }) {
-  const [course, setCourse] = useState<CourseDetail | null>(null);
+  const [course, setCourse] = useState<CourseHomeDetail | null>(null);
   const [keys, setKeys] = useState<StoredKey[]>([]);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [provider, setProvider] = useState('');
@@ -131,6 +132,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
     }
   };
 
+  const notes = course.jobs.filter((job) => job.kind === 'summary');
   const chosen = course.material_list.filter((m) => selected.has(m.id)).length;
   const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
 
@@ -146,6 +148,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
         </button>
       </div>
       {loadError && <p className="error">{loadError}</p>}
+      <CourseHome course={course} keys={keys} providerLabel={providerLabel} refresh={refresh} />
 
       <section className="card">
         <h2>자료</h2>
@@ -217,11 +220,11 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
 
       <section className="card">
         <h2>노트</h2>
-        {course.jobs.length === 0 ? (
+        {notes.length === 0 ? (
           <p className="muted">아직 만든 노트가 없습니다.</p>
         ) : (
           <ul className="list">
-            {course.jobs.map((job) => (
+            {notes.map((job) => (
               <li key={job.id} className="row">
                 <span>
                   <span className={`badge badge-${job.status}`}>{statusText(job.status)}</span>{' '}

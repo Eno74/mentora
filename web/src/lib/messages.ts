@@ -16,7 +16,13 @@ const problems: Record<string, string> = {
   unknown_provider: '지원하지 않는 제공자입니다.',
   key_missing: '이 제공자의 API 키가 없습니다. 설정에서 키를 먼저 저장하세요.',
   too_large: '파일이 너무 큽니다.',
-  unsupported_type: 'PDF와 텍스트(.txt, .md) 파일만 올릴 수 있습니다.',
+  unsupported_type:
+    '올릴 수 없는 파일 형식입니다. 자료는 PDF와 텍스트(.txt, .md), 강의계획서는 PDF·텍스트와 그림(PNG, JPEG, WebP)을 받습니다.',
+  syllabus_too_long: '강의계획서로 읽기에는 너무 깁니다. 강의 자료라면 자료로 올리세요.',
+  invalid_syllabus: '입력한 값 중 형식이 맞지 않는 것이 있습니다. 날짜, 시각, 주 번호, 비율을 확인하세요.',
+  invalid_time:
+    '시간 설정을 확인하세요. 하루는 1시간 이상, 하루 공부는 30분에서 16시간 사이이고, 막힌 시간에는 요일을 하나 이상 골라야 합니다.',
+  invalid_request: '요청 형식이 맞지 않습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',
   no_text:
     '이 파일에서 텍스트를 꺼낼 수 없습니다. 스캔한 이미지로 된 PDF에는 텍스트가 없어 요약할 수 없습니다. 텍스트가 들어 있는 PDF로 다시 올려 주세요.',
   unreadable: '파일을 읽을 수 없습니다. 손상됐거나 암호가 걸린 PDF일 수 있습니다.',
@@ -100,6 +106,7 @@ const failures: Record<string, string> = {
   key_unreadable: '저장된 API 키를 읽을 수 없습니다. 설정에서 키를 다시 저장하세요.',
   material_missing: '고른 자료가 작업이 시작되기 전에 지워졌습니다.',
   course_missing: '과목이 지워졌습니다.',
+  import_missing: '올린 파일이 지워졌습니다. 다시 올려 주세요.',
 };
 
 /** Why a failed job failed, in words. */

@@ -293,3 +293,19 @@ func TestErrorsAreClassifiedAndCarryNoUpstreamText(t *testing.T) {
 		}
 	}
 }
+
+// A picture goes in the array form of a user turn's content, as a data URL.
+func TestUserTurnWithAPictureSendsItInline(t *testing.T) {
+	p, _, got := serve(t, "openai", 200, plainReply)
+	_, err := p.Complete(context.Background(), llm.Request{Model: "m", Messages: []llm.Message{
+		{Role: llm.RoleUser, Text: "read this timetable", Images: []llm.Image{{MediaType: "image/png", Data: []byte("PNGDATA")}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := messages(t, (*got)[0])
+	want := `[{"text":"read this timetable","type":"text"},{"image_url":{"url":"data:image/png;base64,UE5HREFUQQ=="},"type":"image_url"}]`
+	if string(msgs[len(msgs)-1]["content"]) != want {
+		t.Fatalf("user turn: %s", msgs[len(msgs)-1]["content"])
+	}
+}

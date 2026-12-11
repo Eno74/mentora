@@ -30,11 +30,19 @@ type ToolResult struct {
 	IsError bool
 }
 
-// Message is one turn. A user turn carries Text and/or ToolResults; an
-// assistant turn carries Text and/or ToolCalls.
+// Image is a picture in a user turn, sent inline. MediaType is image/png,
+// image/jpeg or image/webp.
+type Image struct {
+	MediaType string
+	Data      []byte
+}
+
+// Message is one turn. A user turn carries Text, Images and/or ToolResults;
+// an assistant turn carries Text and/or ToolCalls.
 type Message struct {
 	Role        Role
 	Text        string
+	Images      []Image
 	ToolCalls   []ToolCall
 	ToolResults []ToolResult
 	// Wire is the producing provider's own encoding of an assistant turn. The

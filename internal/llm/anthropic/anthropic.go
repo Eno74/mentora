@@ -41,6 +41,14 @@ type wireBlock struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   string          `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
+	Source    *wireSource     `json:"source,omitempty"`
+}
+
+// wireSource is an image sent inline; Data is base64 (encoding/json encodes []byte so).
+type wireSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      []byte `json:"data"`
 }
 
 type wireMessage struct {
@@ -163,6 +171,9 @@ func encodeMessage(m llm.Message) wireMessage {
 			content = "(empty)"
 		}
 		blocks = append(blocks, wireBlock{Type: "tool_result", ToolUseID: r.CallID, Content: content, IsError: r.IsError})
+	}
+	for _, img := range m.Images {
+		blocks = append(blocks, wireBlock{Type: "image", Source: &wireSource{Type: "base64", MediaType: img.MediaType, Data: img.Data}})
 	}
 	if m.Text != "" {
 		blocks = append(blocks, wireBlock{Type: "text", Text: m.Text})

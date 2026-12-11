@@ -192,3 +192,18 @@ func TestCancelledContextIsReturnedAsIs(t *testing.T) {
 		t.Fatalf("a cancellation must not look like a provider failure: %v", err)
 	}
 }
+
+// A picture goes in the user turn as a base64 image block before the text.
+func TestUserTurnWithAPictureSendsItInline(t *testing.T) {
+	p, _, _, bodies := serve(t, 200, `{"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}}`)
+	_, err := p.Complete(context.Background(), llm.Request{Model: "m", MaxTokens: 10, Messages: []llm.Message{
+		{Role: llm.RoleUser, Text: "read this timetable", Images: []llm.Image{{MediaType: "image/jpeg", Data: []byte("JPEGDATA")}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"SlBFR0RBVEE="}},{"type":"text","text":"read this timetable"}]}]`
+	if got := string((*bodies)[0]["messages"]); got != want {
+		t.Fatalf("messages: %s", got)
+	}
+}

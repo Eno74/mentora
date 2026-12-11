@@ -1,0 +1,634 @@
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { api } from '../lib/api.ts';
+import {
+  addDays,
+  clock,
+  dayLabel,
+  dDay,
+  minutesOf,
+  monthStart,
+  nowMinutes,
+  shortDay,
+  today,
+  WEEKDAYS,
+  weekday,
+  weekStart,
+} from '../lib/dates.ts';
+import { problemText } from '../lib/messages.ts';
+import type { Block, BlockKind, Goal, Planner, PlanItem, PlanProposal } from '../lib/model.ts';
+import { replanQuietly } from './CourseInfoPages.tsx';
+import { GOALS } from './CourseHome.tsx';
+import { EVENT_KINDS } from './SyllabusEditor.tsx';
+
+function usePlanner(from: string, to: string) {
+  const [planner, setPlanner] = useState<Planner | null>(null);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    try {
+      setPlanner(await api.planner(from, to, today()));
+      setError('');
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  }, [from, to]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  return { planner, error, load };
+}
+
+function courseName(planner: Planner, id: number): string {
+  return planner.courses.find((c) => c.id === id)?.name ?? '';
+}
+
+const minutes = (item: PlanItem) => item.end - item.start;
+
+function PlannerNav({ current }: { current: 'today' | 'calendar' | 'time' }) {
+  const link = (page: typeof current, href: string, label: string) => (
+    <a href={href} aria-current={current === page ? 'page' : undefined}>
+      {label}
+    </a>
+  );
+  return (
+    <p className="crumb actions">
+      {link('today', '#/planner', '오늘')}
+      {link('calendar', '#/calendar', '캘린더')}
+      {link('time', '#/planner/time', '시간·목표 설정')}
+    </p>
+  );
+}
+
+/** Today's plan: check off what is done; what a past day left undone waits for a new plan. */
+export function PlannerPage() {
+  const day = today();
+  const { planner, error, load } = usePlanner(day, addDays(day, 6));
+  const [actionError, setActionError] = useState('');
+  if (!planner) return error ? <p className="error">{error}</p> : <p className="muted">불러오는 중…</p>;
+
+  const todays = planner.items.filter((i) => i.date === day);
+  const total = todays.reduce((sum, i) => sum + minutes(i), 0);
+  const toggle = async (item: PlanItem) => {
+    setActionError('');
+    try {
+      await api.setDone(item.id, !item.done);
+      await load();
+    } catch (failure) {
+      setActionError(problemText(failure));
+    }
+  };
+  const soon = planner.events.filter((e) => e.kind !== 'other');
+
+  return (
+    <>
+      <PlannerNav current="today" />
+      <p className="muted">
+        {dayLabel(day)} · 총 {total}분
+      </p>
+      <div className="title-row">
+        <h1>오늘 할 일</h1>
+        <a className="button" href="/api/planner/calendar.ics" download="mentora.ics">
+          .ics 내보내기
+        </a>
+      </div>
+      {(error || actionError) && <p className="error">{error || actionError}</p>}
+      {planner.state.built_on === '' && (
+        <p className="notice">
+          아직 계획이 없습니다. 과목에 시험·과제 날짜를 넣고 <a href="#/planner/time">내 시간</a>을 정한 뒤{' '}
+          <a href="#/planner/replan">계획을 짜세요</a>.
+        </p>
+      )}
+
+      <section className="card">
+        <h2>오늘의 계획</h2>
+        {todays.length === 0 ? (
+          <p className="muted">오늘 할 일이 없습니다.</p>
+        ) : (
+          <ul className="list">
+            {todays.map((item) => (
+              <li className="row" key={item.id}>
+                <label className="check">
+                  <input type="checkbox" checked={item.done} onChange={() => toggle(item)} />
+                  <span>
+                    <span className="row-title">
+                      {clock(item.start)} {item.title}
+                    </span>
+                    <span className="muted">{courseName(planner, item.course_id)}</span>
+                  </span>
+                </label>
+                <span className="muted">{minutes(item)}분</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>밀린 활동</h2>
+        {planner.state.missed > 0 ? (
+          <p>지난 날 끝내지 못한 것이 {planner.state.missed}개 있습니다. 남은 날에 다시 나눠 넣으세요.</p>
+        ) : (
+          <p className="muted">밀린 것이 없습니다.</p>
+        )}
+        {planner.state.unplaced.length > 0 && (
+          <div className="notice">
+            <p>마감 전에 넣을 시간이 없어 계획에 들어가지 못한 것:</p>
+            <ul>
+              {planner.state.unplaced.map((u) => (
+                <li key={`${u.event_id}-${u.title}`}>
+                  {courseName(planner, u.course_id)} {u.title} ({u.minutes}분, {shortDay(u.due)}까지)
+                </li>
+              ))}
+            </ul>
+            <p>막힌 시간을 줄이거나 하루 공부 시간을 늘린 뒤 다시 짜 보세요.</p>
+          </div>
+        )}
+        <div className="actions">
+          <a className={`button${planner.state.missed > 0 ? ' button-primary' : ''}`} href="#/planner/replan">
+            {planner.state.missed > 0 ? '밀린 일 다시 짜기' : '계획 다시 짜기'}
+          </a>
+          <a className="button" href="#/planner/time">
+            시간·목표 설정
+          </a>
+        </div>
+      </section>
+
+      <section className="card">
+        <h2>다가오는 시험·과제</h2>
+        {soon.length === 0 ? (
+          <p className="muted">일주일 안에 날짜가 있는 일정이 없습니다.</p>
+        ) : (
+          <ul className="list">
+            {soon.map((e) => (
+              <li className="row" key={e.id}>
+                <span>
+                  <span className="badge">{EVENT_KINDS[e.kind]}</span>{' '}
+                  <a className="row-title" href={`#/courses/${e.course_id}`}>
+                    {courseName(planner, e.course_id)} {e.title}
+                  </a>
+                </span>
+                <span className="muted">
+                  {shortDay(e.date)} {e.time} · {dDay(day, e.date)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+function itemLine(item: PlanItem) {
+  return `${shortDay(item.date)} ${clock(item.start)}`;
+}
+
+/**
+ * The new plan beside the old one: nothing changes until the student applies it. Parts checked off stay
+ * done; the rest, missed days included, is spread over the days left around blocked time and classes.
+ */
+export function ReplanPage() {
+  const day = today();
+  const [proposal, setProposal] = useState<PlanProposal | null>(null);
+  const [current, setCurrent] = useState<Planner | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    Promise.all([api.proposePlan(day, nowMinutes()), api.planner(day, addDays(day, 62), day)]).then(
+      ([p, c]) => {
+        setProposal(p);
+        setCurrent(c);
+      },
+      (failure) => setError(problemText(failure)),
+    );
+  }, [day]);
+
+  if (!proposal || !current) return error ? <p className="error">{error}</p> : <p className="muted">불러오는 중…</p>;
+
+  // Compare by task: where each task was in the old plan and where the new one puts it.
+  const firstOf = (items: PlanItem[]) => {
+    const m = new Map<string, PlanItem>();
+    for (const i of items) if (!m.has(i.task)) m.set(i.task, i);
+    return m;
+  };
+  const oldPlan = firstOf([...proposal.missed, ...current.items.filter((i) => !i.done)]);
+  const newPlan = firstOf(proposal.items);
+  const moved = [...newPlan.values()].filter((n) => {
+    const o = oldPlan.get(n.task);
+    return !o || o.date !== n.date || o.start !== n.start;
+  });
+  const missedMinutes = proposal.missed.reduce((sum, i) => sum + minutes(i), 0);
+
+  const apply = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.applyPlan(day, nowMinutes());
+      window.location.hash = '#/planner';
+    } catch (failure) {
+      setError(problemText(failure));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <PlannerNav current="today" />
+      <p className="muted">
+        미완료 {new Set(proposal.missed.map((i) => i.task)).size}개 · 총 {missedMinutes}분
+      </p>
+      <div className="title-row">
+        <h1>{proposal.missed.length > 0 ? '밀린 일 다시 짜기' : '계획 짜기'}</h1>
+        <button type="button" className="button button-primary" onClick={apply} disabled={busy}>
+          새 계획 적용
+        </button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <div className="compare">
+        <section className="card">
+          <h2>기존 계획</h2>
+          {moved.filter((n) => oldPlan.has(n.task)).length === 0 ? (
+            <p className="muted">옮겨지는 것이 없습니다.</p>
+          ) : (
+            <ul className="list">
+              {moved
+                .filter((n) => oldPlan.has(n.task))
+                .map((n) => {
+                  const o = oldPlan.get(n.task) as PlanItem;
+                  return (
+                    <li className="row" key={n.task}>
+                      <span className="muted">{itemLine(o)}</span>
+                      <span className="row-title grow">{o.title}</span>
+                      <span className="muted">{o.date < day ? '밀림' : ''}</span>
+                    </li>
+                  );
+                })}
+            </ul>
+          )}
+        </section>
+        <section className="card">
+          <h2>새 계획</h2>
+          {moved.length === 0 ? (
+            <p className="muted">바뀌는 것이 없습니다.</p>
+          ) : (
+            <ul className="list">
+              {moved.map((n) => (
+                <li className="row" key={n.task}>
+                  <span className="muted">{itemLine(n)}</span>
+                  <span className="row-title grow">
+                    {courseName(current, n.course_id)} {n.title}
+                  </span>
+                  <span className="muted">{minutes(n)}분</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted">막힌 시간과 수업 시간을 제외했습니다. 체크한 것은 그대로 둡니다.</p>
+        </section>
+      </div>
+      {proposal.unplaced.length > 0 && (
+        <div className="notice">
+          <p>마감 전에 넣을 시간이 없는 것:</p>
+          <ul>
+            {proposal.unplaced.map((u) => (
+              <li key={`${u.event_id}-${u.title}`}>
+                {courseName(current, u.course_id)} {u.title} ({u.minutes}분, {shortDay(u.due)}까지)
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A week or a month of exams, assignments and the plan; a day's details beside it. */
+export function CalendarPage() {
+  const [mode, setMode] = useState<'week' | 'month'>('week');
+  const [anchor, setAnchor] = useState(today());
+  const [selected, setSelected] = useState(today());
+  const from = mode === 'week' ? weekStart(anchor) : weekStart(monthStart(anchor));
+  const count = mode === 'week' ? 7 : 42;
+  const days = Array.from({ length: count }, (_, i) => addDays(from, i));
+  const last = addDays(from, count - 1);
+  const { planner, error } = usePlanner(from, last);
+
+  const move = (step: number) => {
+    if (mode === 'week') setAnchor(addDays(anchor, 7 * step));
+    else {
+      const [y = 1970, m = 1] = anchor.split('-').map(Number);
+      const d = new Date(y, m - 1 + step, 1);
+      setAnchor(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`);
+    }
+  };
+
+  const entries = (day: string) => {
+    if (!planner) return [];
+    const events = planner.events
+      .filter((e) => e.date === day)
+      .map((e) => ({
+        key: `e${e.id}`,
+        time: e.time,
+        text: `${EVENT_KINDS[e.kind]} · ${courseName(planner, e.course_id)} ${e.title}`,
+        minutes: 0,
+        strong: true,
+      }));
+    const classes = planner.courses.flatMap((c) =>
+      c.meetings
+        .filter((m) => m.weekday === weekday(day))
+        .map((m) => ({
+          key: `c${c.id}${m.start}`,
+          time: m.start,
+          text: `수업 · ${c.name}`,
+          minutes: 0,
+          strong: false,
+        })),
+    );
+    const items = planner.items
+      .filter((i) => i.date === day)
+      .map((i) => ({
+        key: `p${i.id}`,
+        time: clock(i.start),
+        text: `${i.done ? '✓ ' : ''}${courseName(planner, i.course_id)} ${i.title}`,
+        minutes: minutes(i),
+        strong: false,
+      }));
+    return [...events, ...classes, ...items].sort((a, b) => (a.time || '00:00').localeCompare(b.time || '00:00'));
+  };
+
+  return (
+    <>
+      <PlannerNav current="calendar" />
+      <p className="muted">
+        {shortDay(from)} – {shortDay(last)}
+      </p>
+      <div className="title-row">
+        <h1>{mode === 'week' ? '주간 캘린더' : `${Number(anchor.slice(5, 7))}월 캘린더`}</h1>
+        <div className="actions">
+          <button type="button" className="button" onClick={() => move(-1)}>
+            이전
+          </button>
+          <button type="button" className="button" onClick={() => move(1)}>
+            다음
+          </button>
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => setMode(mode === 'week' ? 'month' : 'week')}
+          >
+            {mode === 'week' ? '월 보기' : '주 보기'}
+          </button>
+          <a className="button" href="/api/planner/calendar.ics" download="mentora.ics">
+            .ics 내보내기
+          </a>
+        </div>
+      </div>
+      {error && <p className="error">{error}</p>}
+      <section className="card">
+        <div className="cal-grid">
+          {['월', '화', '수', '목', '금', '토', '일'].map((name) => (
+            <span className="cal-head" key={name}>
+              {name}
+            </span>
+          ))}
+          {days.map((day) => {
+            const list = entries(day);
+            const outside = mode === 'month' && day.slice(0, 7) !== anchor.slice(0, 7);
+            return (
+              <button
+                type="button"
+                key={day}
+                className={`cal-day${day === selected ? ' cal-selected' : ''}${outside ? ' muted' : ''}`}
+                aria-pressed={day === selected}
+                onClick={() => setSelected(day)}
+              >
+                <span className={day === today() ? 'cal-today' : ''}>{Number(day.slice(8))}</span>
+                {list.slice(0, mode === 'week' ? 6 : 3).map((e) => (
+                  <span key={e.key} className={`cal-entry${e.strong ? ' row-title' : ''}`}>
+                    {e.text}
+                  </span>
+                ))}
+                {list.length > (mode === 'week' ? 6 : 3) && (
+                  <span className="muted">+{list.length - (mode === 'week' ? 6 : 3)}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+      <section className="card">
+        <h2>{dayLabel(selected)} 일정</h2>
+        {entries(selected).length === 0 ? (
+          <p className="muted">일정이 없습니다.</p>
+        ) : (
+          <ul className="list">
+            {entries(selected).map((e) => (
+              <li className="row" key={e.key}>
+                <span className="muted">{e.time || '하루 종일'}</span>
+                <span className="grow">{e.text}</span>
+                <span className="muted">{e.minutes ? `${e.minutes}분` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+const BLOCK_KINDS: Record<BlockKind, string> = { sleep: '수면', work: '알바', other: '기타' };
+// Shown Monday first; the bit of a weekday is 1 << (0 Sunday ... 6 Saturday).
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+
+/** The student's time: the study day, blocked times (sleep, work, …) and each course's goal. */
+export function TimePage() {
+  const day = today();
+  const { planner, error: loadError, load } = usePlanner(day, day);
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [dailyMax, setDailyMax] = useState(0);
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!planner) return;
+    setStart(clock(planner.settings.day_start));
+    setEnd(clock(planner.settings.day_end));
+    setDailyMax(planner.settings.daily_max);
+    setBlocks(planner.blocks);
+  }, [planner]);
+
+  if (!planner) return loadError ? <p className="error">{loadError}</p> : <p className="muted">불러오는 중…</p>;
+
+  const setBlock = (i: number, patch: Partial<Block>) =>
+    setBlocks(blocks.map((b, j) => (j === i ? { ...b, ...patch } : b)));
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      await api.saveTime(
+        { day_start: minutesOf(start) ?? 0, day_end: minutesOf(end) ?? 0, daily_max: dailyMax },
+        blocks,
+      );
+      await replanQuietly();
+      await load();
+      setSaved(true);
+    } catch (failure) {
+      setError(problemText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setGoal = async (courseId: number, goal: Goal) => {
+    setError('');
+    try {
+      await api.setGoal(courseId, goal);
+      await replanQuietly();
+      await load();
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  return (
+    <>
+      <PlannerNav current="time" />
+      <p className="muted">플래너 설정</p>
+      <h1>시간·목표 설정</h1>
+      {error && <p className="error">{error}</p>}
+      <form onSubmit={save}>
+        <section className="card">
+          <h2>공부하는 시간</h2>
+          <div className="inline-form">
+            <label className="field">
+              <span>하루 시작</span>
+              <input type="time" required value={start} onChange={(e) => setStart(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>하루 끝</span>
+              <input type="time" required value={end} onChange={(e) => setEnd(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>하루 최대 공부(분)</span>
+              <input
+                type="number"
+                min={30}
+                max={960}
+                required
+                value={dailyMax}
+                onChange={(e) => setDailyMax(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <p className="muted">
+            수업 시간은 과목 정보의 수업 시간에서 가져와 비워 둡니다. 그 사이 공강에 공부를 넣습니다.
+          </p>
+        </section>
+
+        <section className="card">
+          <h2>막힌 시간</h2>
+          {blocks.map((b, i) => (
+            <div className="edit-row" key={b.id || `n${i}`}>
+              <div className="inline-form">
+                <label className="field">
+                  <span>이름</span>
+                  <input value={b.label} onChange={(e) => setBlock(i, { label: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>종류</span>
+                  <select value={b.kind} onChange={(e) => setBlock(i, { kind: e.target.value as BlockKind })}>
+                    {Object.entries(BLOCK_KINDS).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>시작</span>
+                  <input
+                    type="time"
+                    required
+                    value={clock(b.start)}
+                    onChange={(e) => setBlock(i, { start: minutesOf(e.target.value) ?? b.start })}
+                  />
+                </label>
+                <label className="field">
+                  <span>끝(시작보다 이르면 다음 날)</span>
+                  <input
+                    type="time"
+                    required
+                    value={clock(b.end % (24 * 60))}
+                    onChange={(e) => setBlock(i, { end: minutesOf(e.target.value) || 24 * 60 })}
+                  />
+                </label>
+              </div>
+              <fieldset className="checks">
+                <legend className="muted">반복 요일</legend>
+                {WEEK_ORDER.map((d) => (
+                  <label className="check" key={d}>
+                    <input
+                      type="checkbox"
+                      checked={(b.days & (1 << d)) !== 0}
+                      onChange={(e) => setBlock(i, { days: e.target.checked ? b.days | (1 << d) : b.days & ~(1 << d) })}
+                    />
+                    <span>{WEEKDAYS[d]}</span>
+                  </label>
+                ))}
+              </fieldset>
+              <button
+                type="button"
+                className="button button-quiet"
+                onClick={() => setBlocks(blocks.filter((_, j) => j !== i))}
+              >
+                빼기
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="button"
+            onClick={() =>
+              setBlocks([...blocks, { id: 0, label: '', kind: 'work', days: 0b0111110, start: 18 * 60, end: 22 * 60 }])
+            }
+          >
+            시간대 추가
+          </button>
+        </section>
+        <div className="actions">
+          <button type="submit" className="button button-primary" disabled={busy}>
+            {busy ? '저장하는 중…' : '설정 저장'}
+          </button>
+          {saved && <span className="muted">저장했습니다.</span>}
+        </div>
+      </form>
+
+      <section className="card">
+        <h2>과목별 목표</h2>
+        <p className="muted">A+는 단원마다 더 오래, 시험 3주 전부터 나눠 넣고, 패스는 짧게 1주 전부터 넣습니다.</p>
+        {planner.courses.length === 0 ? (
+          <p className="muted">과목이 없습니다.</p>
+        ) : (
+          planner.courses.map((c) => (
+            <label className="field" key={c.id}>
+              <span>{c.name}</span>
+              <select value={c.goal} onChange={(e) => void setGoal(c.id, e.target.value as Goal)}>
+                {Object.entries(GOALS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))
+        )}
+      </section>
+    </>
+  );
+}

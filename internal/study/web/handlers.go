@@ -122,12 +122,13 @@ type jobError struct {
 }
 
 type jobResult struct {
-	Title        string `json:"title"`
-	NotesMD      string `json:"notes_md,omitempty"` // only when one job is read
-	Model        string `json:"model"`
-	Parts        int    `json:"parts"`
-	InputTokens  int    `json:"input_tokens"`
-	OutputTokens int    `json:"output_tokens"`
+	Title        string          `json:"title"`
+	NotesMD      string          `json:"notes_md,omitempty"` // only when one job is read
+	Syllabus     *store.Syllabus `json:"syllabus,omitempty"` // only when one job is read
+	Model        string          `json:"model"`
+	Parts        int             `json:"parts"`
+	InputTokens  int             `json:"input_tokens"`
+	OutputTokens int             `json:"output_tokens"`
 }
 
 type jobView struct {
@@ -136,6 +137,7 @@ type jobView struct {
 	CourseID    int64      `json:"course_id"`
 	Provider    string     `json:"provider"`
 	MaterialIDs []int64    `json:"material_ids"`
+	ImportID    int64      `json:"import_id,omitempty"`
 	Status      string     `json:"status"`
 	Error       *jobError  `json:"error,omitempty"`
 	Result      *jobResult `json:"result,omitempty"`
@@ -150,7 +152,7 @@ func viewJob(j queue.Job, notes bool) jobView {
 	var in study.JobInput
 	_ = json.Unmarshal(j.Payload, &in)
 	v := jobView{
-		ID: j.ID, Kind: j.Kind, CourseID: in.CourseID, Provider: in.Provider, MaterialIDs: in.MaterialIDs,
+		ID: j.ID, Kind: j.Kind, CourseID: in.CourseID, Provider: in.Provider, MaterialIDs: in.MaterialIDs, ImportID: in.ImportID,
 		Status: string(j.Status), CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 	}
 	if j.Status == queue.Failed {
@@ -162,6 +164,7 @@ func viewJob(j queue.Job, notes bool) jobView {
 		v.Result = &jobResult{Title: out.Title, Model: out.Model, Parts: out.Parts, InputTokens: out.InputTokens, OutputTokens: out.OutputTokens}
 		if notes {
 			v.Result.NotesMD = out.NotesMD
+			v.Result.Syllabus = out.Syllabus
 		}
 	}
 	return v
@@ -221,11 +224,17 @@ func (s *Server) getCourse(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "list jobs", err)
 		return
 	}
+	home, err := s.svc.CourseHome(r.Context(), a.us, id)
+	if err != nil {
+		fail(w, "read course information", err)
+		return
+	}
 	out := struct {
 		courseView
 		MaterialList []materialView `json:"material_list"`
 		Jobs         []jobView      `json:"jobs"`
-	}{courseView: viewCourse(c), MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
+		study.CourseHome
+	}{courseView: viewCourse(c), CourseHome: home, MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
 	for i, m := range materials {
 		out.MaterialList[i] = viewMaterial(m)
 	}

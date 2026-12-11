@@ -5,6 +5,7 @@ package openai
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -284,6 +285,18 @@ func encodeMessage(m llm.Message) []any {
 			content = "ERROR: " + content
 		}
 		out = append(out, wireMessage{Role: "tool", ToolCallID: r.CallID, Content: &content})
+	}
+	if len(m.Images) > 0 {
+		// Pictures need the array form of content: the text, then each picture as a data URL.
+		parts := []any{}
+		if m.Text != "" {
+			parts = append(parts, map[string]string{"type": "text", "text": m.Text})
+		}
+		for _, img := range m.Images {
+			url := "data:" + img.MediaType + ";base64," + base64.StdEncoding.EncodeToString(img.Data)
+			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": url}})
+		}
+		return append(out, map[string]any{"role": "user", "content": parts})
 	}
 	if m.Text != "" {
 		out = append(out, wireMessage{Role: "user", Content: &m.Text})

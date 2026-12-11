@@ -12,16 +12,22 @@ import (
 
 	"harness/internal/agent"
 	"harness/internal/llm"
+	"harness/internal/llm/providers"
 	"harness/internal/queue"
 	"harness/internal/study/store"
 )
 
-// JobInput is the stored payload of a job: which materials, with whose key.
-// The key itself is not in it; a run looks the key up when it starts.
+// JobInput is the stored payload of a job: which materials (or, for a
+// syllabus, which upload), with whose key. The key itself is not in it; a run
+// looks the key up when it starts.
 type JobInput struct {
 	CourseID    int64   `json:"course_id"`
 	MaterialIDs []int64 `json:"material_ids"`
 	Provider    string  `json:"provider"`
+	ImportID    int64   `json:"import_id,omitempty"`
+	// Today is the student's date when a syllabus job was started, so the
+	// model can tell the year of a date written without one.
+	Today string `json:"today,omitempty"`
 }
 
 // JobOutput is the stored result of a finished job.
@@ -33,6 +39,9 @@ type JobOutput struct {
 	Parts        int    `json:"parts"` // runs the materials were split into
 	InputTokens  int    `json:"input_tokens"`
 	OutputTokens int    `json:"output_tokens"`
+	// Syllabus is what a syllabus job read, for the student to check before
+	// anything is saved.
+	Syllabus *store.Syllabus `json:"syllabus,omitempty"`
 }
 
 // jobTokenLimit caps what one job may spend over all its runs, whatever the
@@ -90,11 +99,31 @@ func (s *Service) StartJob(ctx context.Context, us *store.UserStore, courseID in
 
 // Handlers returns the queue handler of every job kind.
 func (s *Service) Handlers() map[string]queue.Handler {
-	handlers := map[string]queue.Handler{}
+	handlers := map[string]queue.Handler{Syllabus.Name: s.runSyllabus}
 	for name := range Kinds {
 		handlers[name] = s.run
 	}
 	return handlers
+}
+
+// jobProvider opens the job owner's key for the provider the job names and
+// builds the provider with it.
+func (s *Service) jobProvider(ctx context.Context, us *store.UserStore, job queue.Job, name string) (llm.Provider, providers.Info, string, error) {
+	key, model, err := s.openKey(ctx, us, name)
+	if errors.Is(err, errNoKey) {
+		return nil, providers.Info{}, "", &queue.Failure{Code: "key_missing", Message: "No API key is stored for this provider."}
+	}
+	if err != nil {
+		// A key sealed under another master key. Logged without the key or its row.
+		log.Printf("study: job %d: stored key cannot be opened", job.ID)
+		return nil, providers.Info{}, "", &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
+	}
+	info, _ := s.provider(name)
+	provider, err := s.NewProvider(name, key)
+	if err != nil {
+		return nil, providers.Info{}, "", &queue.Failure{Code: "unknown_provider", Message: "This provider is not available."}
+	}
+	return provider, info, model, nil
 }
 
 // run executes one job: load the materials under the owner's scope, split
@@ -123,19 +152,9 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	key, model, err := s.openKey(ctx, us, in.Provider)
-	if errors.Is(err, errNoKey) {
-		return nil, &queue.Failure{Code: "key_missing", Message: "No API key is stored for this provider."}
-	}
+	provider, info, model, err := s.jobProvider(ctx, us, job, in.Provider)
 	if err != nil {
-		// A key sealed under another master key. Logged without the key or its row.
-		log.Printf("study: job %d: stored key cannot be opened", job.ID)
-		return nil, &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
-	}
-	info, _ := s.provider(in.Provider)
-	provider, err := s.NewProvider(in.Provider, key)
-	if err != nil {
-		return nil, &queue.Failure{Code: "unknown_provider", Message: "This provider is not available."}
+		return nil, err
 	}
 
 	budget := partBudget(info.ContextWindow(model), kind.Limits.MaxOutputTokens)
