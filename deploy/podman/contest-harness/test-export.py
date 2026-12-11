@@ -4,10 +4,12 @@
     python3 deploy/podman/contest-harness/test-export.py
 """
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -242,6 +244,153 @@ class Host(unittest.TestCase):
         self.assertIsNone(ce.container({}, self.podman("not json")))
         self.assertIsNone(ce.container({}, self.podman('{"Names": []}')))
         self.assertIsNone(ce.container({}, os.path.join(self.dir.name, "missing")))
+
+
+RID = "b1edc9f2-bf05-4461-8550-acadd12e89fc"
+
+
+class Replies(unittest.TestCase):
+    """The last reply of a contest's session: what READER finds, how it is cleaned, and where it goes."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = os.path.join(self.dir.name, "contests")
+        os.mkdir(self.root)
+
+    def folder(self, name, log=None, replies=None):
+        for sub in (".harness", ".private"):
+            os.makedirs(os.path.join(self.root, name, sub), exist_ok=True)
+        if log is not None:
+            with open(os.path.join(self.root, name, ".harness", "session.log"), "wb") as f:
+                f.write(log)
+        if replies is not None:
+            with open(os.path.join(self.root, name, ".private", "user-replies.jsonl"), "wb") as f:
+                f.write(replies)
+
+    def read(self, wanted):
+        done = subprocess.run([sys.executable, "-I", "-c", ce.READER, self.root, json.dumps(wanted)],
+                              stdout=subprocess.PIPE, check=True, timeout=30)
+        return json.loads(done.stdout)
+
+    def test_reader_takes_the_last_run(self):
+        log = "Working...\n첫 답\nWorking...\n둘째 답\n\n| 표 |\nError: x\n".encode() + b"\xff\n"
+        self.folder("A", log, ('{"request_id":"x"}\n{"request_id":"%s","text":"secret"}\n\n' % RID).encode())
+        self.folder("B", b"Working...\nold\nWorking...\n")  # a run that goes on
+        self.folder("C", b"no marker at all\n")
+        self.folder("D")  # no log
+        os.symlink(self.dir.name, os.path.join(self.root, "E"))
+        os.mkdir(os.path.join(self.dir.name, ".harness"))
+        with open(os.path.join(self.dir.name, ".harness", "session.log"), "wb") as f:
+            f.write(b"Working...\noutside\n")
+        got = self.read([["a-1", "A"], ["b-1", "B"], ["c-1", "C"], ["d-1", "D"], ["e-1", "E"], ["f-1", "../contests/A"]])
+        self.assertEqual(set(got), {"a-1", "b-1", "c-1"})
+        self.assertEqual(got["a-1"]["text"], "둘째 답\n\n| 표 |\nError: x\n\ufffd\n")
+        self.assertEqual(got["a-1"]["offset"], len("Working...\n첫 답\nWorking...\n".encode()))
+        self.assertEqual(got["a-1"]["answered"], RID)
+        self.assertEqual((got["b-1"]["text"], got["b-1"]["answered"]), ("", None))
+        self.assertEqual((got["c-1"]["text"], got["c-1"]["offset"]), ("no marker at all\n", 0))
+
+    def test_reader_searches_the_end_of_a_long_log(self):
+        self.folder("A", b"Working...\n" + b"x" * (2 << 20) + b"\nWorking...\nlast\n")
+        self.folder("B", b"Working...\n" + b"y" * (2 << 20) + b"\nline\n")
+        got = self.read([["a-1", "A"], ["b-1", "B"]])
+        self.assertEqual(got["a-1"]["text"], "last\n")
+        self.assertEqual(got["b-1"]["text"], "line\n")  # from a line's start within the span
+
+    def test_text_is_cleaned(self):
+        self.assertEqual(ce.reply_text("\n\n\x1b[31mred\x1b[0m a\x00b\u202ec\r\n\tx \u2028y\ud800\ue000\n\n"), "red abc\n\tx\ny")
+        self.assertEqual(ce.reply_text("@everyone <https://x> **b**"), "@everyone <https://x> **b**")  # escaping is the dashboard's
+        for nothing in (None, 3, "", "\n \n\x07"):
+            self.assertEqual(ce.reply_text(nothing), "")
+
+    def test_a_long_text_is_cut_at_a_line_end(self):
+        line = "가" * 99 + "\n"
+        cut = ce.reply_text(line * 100)
+        self.assertLessEqual(len(cut), ce.MAX_REPLY)
+        self.assertTrue(cut.endswith("가\n" + ce.MORE))
+        self.assertEqual(cut[: -len(ce.MORE) - 1], (line * 34).rstrip())
+        one = ce.reply_text("x" * 5000)  # no line end to cut at
+        self.assertEqual(len(one), ce.MAX_REPLY)
+        self.assertTrue(one.endswith("x\n" + ce.MORE))
+        self.assertEqual(ce.reply_text("x" * ce.MAX_REPLY), "x" * ce.MAX_REPLY)
+
+    def test_last_reply(self):
+        found = {"text": "답\n", "offset": 11, "mtime": 1796400000.5, "answered": RID}
+        reply = ce.last_reply("a-1", found)
+        self.assertEqual(set(reply), {"run_id", "at", "text", "answered_request_id"})
+        self.assertEqual(reply["run_id"], hashlib.sha256("a-1\n11\n답\n".encode()).hexdigest())
+        self.assertEqual(datetime.fromisoformat(reply["at"]).timestamp(), 1796400000)
+        self.assertEqual((reply["text"], reply["answered_request_id"]), ("답", RID))
+        self.assertEqual(ce.last_reply("a-1", dict(found))["run_id"], reply["run_id"])
+        self.assertNotEqual(ce.last_reply("a-1", dict(found, offset=12))["run_id"], reply["run_id"])
+        self.assertNotEqual(ce.last_reply("b-1", found)["run_id"], reply["run_id"])
+        for answered in (None, "x", RID.upper(), 5):
+            self.assertNotIn("answered_request_id", ce.last_reply("a-1", dict(found, answered=answered)))
+        for bad in (None, [], dict(found, text=""), dict(found, text=" \n"), dict(found, text=3), dict(found, offset=-1),
+                    dict(found, offset=1.5), dict(found, offset=True), dict(found, mtime="1"), dict(found, mtime=float("nan")),
+                    dict(found, mtime=0)):
+            self.assertIsNone(ce.last_reply("a-1", bad), bad)
+
+    def test_replies_asks_once_for_entries_with_a_session(self):
+        asked = []
+        answer = {"run-1": {"text": "hi", "offset": 0, "mtime": 1796400000}, "hold-1": {"text": ""}, "other": {"text": "x", "offset": 0, "mtime": 1}}
+
+        def harness(argv, deadline, env, step, limit):
+            asked.append(argv)
+            return json.dumps(answer).encode()
+
+        listing = [raw("run-1", "running", folder="/data/contests/R"), raw("hold-1", "hold", folder="/data/contests/H"),
+                   raw("new-1", "discovered", folder="/data/contests/N"), raw("odd-1", "running", folder="/data/contests/../x"),
+                   raw("home-1", "running", folder=ce.HARNESS_HOME), raw("Bad_ID", "running"), "text"]
+        saved, ce.harness = ce.harness, harness
+        try:
+            found = ce.replies(listing, ce.time.monotonic() + 60, {})
+            self.assertEqual(ce.replies([raw("new-1")], 0, {}), {})
+        finally:
+            ce.harness = saved
+        self.assertEqual(list(found), ["run-1"])
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0][:4], ["python3", "-I", "-c", ce.READER])
+        self.assertEqual(json.loads(asked[0][5]), [["run-1", "R"], ["hold-1", "H"]])
+
+    def test_a_failing_reader_leaves_no_replies(self):
+        for result in (ce.Failure("timeout"), b"not json", b"[1]"):
+            def harness(argv, deadline, env, step, limit, result=result):
+                if isinstance(result, Exception):
+                    raise result
+                return result
+
+            saved, ce.harness = ce.harness, harness
+            try:
+                self.assertEqual(ce.replies([raw("run-1", "running")], ce.time.monotonic() + 60, {}), {})
+            finally:
+                ce.harness = saved
+
+    def test_entries_carry_their_reply(self):
+        reply = {"run_id": "0" * 64, "at": "2026-12-04T17:00:00+09:00", "text": "답"}
+        listing = [raw("run-1", "running"), raw("new-1", "discovered"), raw("hold-1", "hold")]
+        d = json.loads(ce.build(listing, "", NOW, None, None, {"run-1": reply, "new-1": reply}))
+        one, two, three = d["entries"]
+        self.assertEqual(one["last_reply"], reply)
+        self.assertEqual(set(two), KEYS)
+        self.assertEqual(set(three), KEYS)
+
+    def test_the_cap_drops_old_replies_before_entries(self):
+        big = "가" * 300
+        listing = [raw(f"run-{i:03}", "running", title=big, organizer=big) for i in range(300)]
+        said = {f"run-{i:03}": {"run_id": "0" * 64, "at": f"2026-12-04T{i // 60:02}:{i % 60:02}:00+09:00", "text": "답" * 3500}
+                for i in range(300)}
+        out = ce.build(listing, "", NOW, None, None, said)
+        self.assertLessEqual(len(out), ce.MAX_OUTPUT)
+        entries = json.loads(out)["entries"]
+        self.assertEqual(len(entries), 300)
+        kept = [e["id"] for e in entries if "last_reply" in e]
+        self.assertTrue(0 < len(kept) < 300)
+        self.assertIn("run-299", kept)
+        self.assertNotIn("run-000", kept)
+        self.assertEqual(len(said), 300)  # what it was given stays as it was
+        self.assertTrue(all("text" in r for r in said.values()))
 
 
 if __name__ == "__main__":
