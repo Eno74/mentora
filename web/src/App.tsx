@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
 import type { Account, Config } from './lib/model.ts';
 import { parseRoute } from './lib/route.ts';
+import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
 import { JobPage } from './pages/JobPage.tsx';
+import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 
@@ -97,6 +99,12 @@ export default function App() {
           <a href="#/" aria-current={route.page === 'courses' ? 'page' : undefined}>
             과목
           </a>
+          <a
+            href="#/planner"
+            aria-current={['planner', 'replan', 'calendar', 'time'].includes(route.page) ? 'page' : undefined}
+          >
+            플래너
+          </a>
           <a href="#/settings" aria-current={route.page === 'settings' ? 'page' : undefined}>
             설정
           </a>
@@ -115,7 +123,15 @@ export default function App() {
       <main className="page">
         {route.page === 'courses' && <CoursesPage />}
         {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
+        {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
+        {route.page === 'course-import' && (
+          <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
+        )}
         {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
+        {route.page === 'planner' && <PlannerPage />}
+        {route.page === 'replan' && <ReplanPage />}
+        {route.page === 'calendar' && <CalendarPage />}
+        {route.page === 'time' && <TimePage />}
         {route.page === 'settings' && <SettingsPage config={config} />}
         {route.page === 'missing' && (
           <p className="muted">

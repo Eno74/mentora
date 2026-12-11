@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"regexp"
 	"strings"
 	"time"
 
@@ -65,6 +66,9 @@ func fakeProvider(key string) llm.Provider {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"weeks"`) {
+			return fake.Reply("", fake.Call("submit", agent.SubmitTool, syllabusFrom(req.Messages[0].Text))), nil
 		}
 		if len(req.Tools) == 1 {
 			// Only the submit tool is offered: this is a merge call.
@@ -156,4 +160,48 @@ func demote(notes string) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+var (
+	devDate = regexp.MustCompile(`\d{4}-\d{2}-\d{2}`)
+	devWeek = regexp.MustCompile(`^(\d{1,2})\s*주차?\s*[:.]?\s*(.+)$`)
+)
+
+// syllabusFrom plays the syllabus reader on a text: lines like "3주 스레드"
+// become the week table, and a line with a date and 시험, 퀴즈 or 과제 an event
+// (a picture gives an empty course). Enough to drive the confirm screen.
+func syllabusFrom(text string) map[string]any {
+	weeks, events := []map[string]any{}, []map[string]any{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if m := devWeek.FindStringSubmatch(line); m != nil {
+			var n int
+			fmt.Sscan(m[1], &n)
+			weeks = append(weeks, map[string]any{"week": n, "date": "", "topic": m[2], "question": ""})
+			continue
+		}
+		date := devDate.FindString(line)
+		if date == "" {
+			continue
+		}
+		kind := ""
+		switch {
+		case strings.Contains(line, "시험"):
+			kind = "exam"
+		case strings.Contains(line, "퀴즈"):
+			kind = "quiz"
+		case strings.Contains(line, "과제"):
+			kind = "assignment"
+		default:
+			continue
+		}
+		title := strings.Trim(strings.Replace(line, date, "", 1), " :-")
+		events = append(events, map[string]any{"kind": kind, "title": title, "date": date, "time": "", "scope_from": 0, "scope_to": 0, "scope_text": ""})
+	}
+	return map[string]any{
+		"title": "개발용 과목", "overview": "개발용 가짜 제공자가 읽은 강의계획서입니다.", "textbook": "",
+		"grading":  []map[string]any{{"name": "중간고사", "weight": 40}, {"name": "기말고사", "weight": 60}},
+		"meetings": []map[string]any{{"weekday": 2, "start": "10:30", "end": "11:45", "place": ""}},
+		"weeks":    weeks, "events": events,
+	}
 }

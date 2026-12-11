@@ -1,13 +1,21 @@
 // Requests to the server that served this page (same origin, /api/...).
 import type {
   Account,
+  Applied,
+  Block,
   Config,
   Course,
-  CourseDetail,
+  CourseHomeDetail,
   DriveStatus,
+  Goal,
   Job,
   Material,
+  Planner,
+  PlannerSettings,
+  PlanProposal,
   StoredKey,
+  Syllabus,
+  SyllabusImport,
   WidgetToken,
 } from './model.ts';
 
@@ -83,7 +91,7 @@ export const api = {
 
   courses: () => send<Course[]>('GET', '/api/courses'),
   createCourse: (name: string) => json<Course>('POST', '/api/courses', { name }),
-  course: (id: number) => send<CourseDetail>('GET', `/api/courses/${id}`),
+  course: (id: number) => send<CourseHomeDetail>('GET', `/api/courses/${id}`),
   deleteCourse: (id: number) => send<void>('DELETE', `/api/courses/${id}`),
 
   uploadMaterial: (courseId: number, file: File) => {
@@ -93,6 +101,28 @@ export const api = {
     return send<Material>('POST', `/api/courses/${courseId}/materials`, form);
   },
   deleteMaterial: (id: number) => send<void>('DELETE', `/api/materials/${id}`),
+
+  saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
+  setGoal: (id: number, goal: Goal) => json<void>('PUT', `/api/courses/${id}/goal`, { goal }),
+  applySyllabus: (id: number, syllabus: Syllabus, source: string) =>
+    json<Applied>('POST', `/api/courses/${id}/syllabus`, { syllabus, source }),
+  uploadImport: (courseId: number, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return send<SyllabusImport>('POST', `/api/courses/${courseId}/imports`, form);
+  },
+  startExtract: (courseId: number, importId: number, provider: string, today: string) =>
+    json<Job>('POST', `/api/courses/${courseId}/imports/${importId}/extract`, { provider, today }),
+  acceptChange: (id: number) => send<void>('POST', `/api/changes/${id}/accept`),
+  rejectChange: (id: number) => send<void>('POST', `/api/changes/${id}/reject`),
+
+  planner: (from: string, to: string, today: string) =>
+    send<Planner>('GET', `/api/planner?from=${from}&to=${to}&today=${today}`),
+  saveTime: (settings: PlannerSettings, blocks: Block[]) =>
+    json<void>('PUT', '/api/planner/time', { settings, blocks }),
+  proposePlan: (today: string, now: number) => json<PlanProposal>('POST', '/api/planner/propose', { today, now }),
+  applyPlan: (today: string, now: number) => json<PlanProposal>('POST', '/api/planner/apply', { today, now }),
+  setDone: (itemId: number, done: boolean) => json<void>('POST', `/api/plan-items/${itemId}/done`, { done }),
 
   startSummary: (courseId: number, provider: string, materialIds: number[]) =>
     json<Job>('POST', `/api/courses/${courseId}/jobs`, { kind: 'summary', provider, material_ids: materialIds }),

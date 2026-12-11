@@ -76,7 +76,22 @@ INSERT OR IGNORE INTO desktop_sync (id) VALUES (1);
 
 // syncedTables are the tables whose rows the sync carries. The columns named
 // in importData must follow store/schema.sql and queue/schema.sql.
-var syncedTables = []string{"courses", "materials", "jobs"}
+var syncedTables = []string{"courses", "materials", "jobs",
+	"course_info", "course_weeks", "course_events", "course_changes", "blocked_times", "planner_settings", "plan_items"}
+
+// plannerTables are the synced tables of store/migrations/002_planner.sql in
+// the order a pull inserts them (a row before the rows that refer to it),
+// with their columns besides user_id. Uploads waiting to be read
+// (course_imports) stay on the device.
+var plannerTables = []struct{ name, columns string }{
+	{"course_info", "course_id, overview, textbook, goal, grading, meetings, updated_at"},
+	{"course_weeks", "course_id, week, date, topic, question, material_ids"},
+	{"course_events", "id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at"},
+	{"course_changes", "id, course_id, event_id, week, title, old_date, old_time, new_date, new_time, source, status, created_at, decided_at"},
+	{"plan_items", "id, course_id, event_id, task, kind, title, date, start_min, end_min, done, done_at"},
+	{"blocked_times", "id, label, kind, days, start_min, end_min, created_at"},
+	{"planner_settings", "day_start, day_end, daily_max, unplaced, built_on, updated_at"},
+}
 
 // PrepareSync adds the sync's state and triggers to the app's database. It
 // runs after the store and the queue created their tables.
@@ -344,6 +359,7 @@ func (s *Syncer) snapshot(ctx context.Context) (string, syncState, error) {
 		stmts := []string{
 			`DELETE FROM sessions`, `DELETE FROM api_tokens`, `DELETE FROM provider_keys`,
 			`DELETE FROM jobs WHERE status NOT IN ('done', 'failed')`,
+			`DELETE FROM course_imports`,
 		}
 		for _, table := range syncedTables {
 			for _, event := range []string{"insert", "update", "delete"} {
@@ -754,6 +770,26 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, s.UserID); err != nil {
 			return fmt.Errorf("desktop: import the Drive copy: %w", err)
+		}
+	}
+	// The course information and the planner. A copy from a version of the
+	// app before them has none of these tables; the course rows above took
+	// their course's information with them, and the user's own settings stay.
+	for _, t := range plannerTables {
+		var present bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM remote.sqlite_master WHERE type = 'table' AND name = ?)`, t.name).Scan(&present); err != nil {
+			return err
+		}
+		if !present {
+			continue
+		}
+		for _, stmt := range []string{
+			`DELETE FROM ` + t.name + ` WHERE user_id = ?1`,
+			`INSERT INTO ` + t.name + ` (user_id, ` + t.columns + `) SELECT ?1, ` + t.columns + ` FROM remote.` + t.name,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt, s.UserID); err != nil {
+				return fmt.Errorf("desktop: import the Drive copy: %w", err)
+			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE desktop_sync SET base_rev = rev, base_md5 = ?, changed_at = ?, synced_at = ? WHERE id = 1`,

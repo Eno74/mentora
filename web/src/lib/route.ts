@@ -3,23 +3,40 @@
 export type Route =
   | { page: 'courses' }
   | { page: 'course'; id: number }
+  | { page: 'course-edit'; id: number }
+  | { page: 'course-import'; id: number; job: number }
   | { page: 'job'; id: number }
+  | { page: 'planner' }
+  | { page: 'replan' }
+  | { page: 'calendar' }
+  | { page: 'time' }
   | { page: 'settings' }
   | { page: 'missing' };
+
+const ID = /^[1-9]\d{0,15}$/;
 
 /** Reads a location hash such as "#/jobs/12". Anything that is not a known address is 'missing'. */
 export function parseRoute(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   const [head, rawId, ...rest] = parts;
   if (head === undefined) return { page: 'courses' };
-  if (head === 'settings' && rawId === undefined) return { page: 'settings' };
-  if (
-    (head === 'courses' || head === 'jobs') &&
-    rawId !== undefined &&
-    rest.length === 0 &&
-    /^[1-9]\d{0,15}$/.test(rawId)
-  ) {
-    return { page: head === 'courses' ? 'course' : 'job', id: Number(rawId) };
+  if (rawId === undefined) {
+    if (head === 'settings') return { page: 'settings' };
+    if (head === 'planner') return { page: 'planner' };
+    if (head === 'calendar') return { page: 'calendar' };
+  }
+  if (head === 'planner' && parts.length === 2) {
+    if (rawId === 'replan') return { page: 'replan' };
+    if (rawId === 'time') return { page: 'time' };
+  }
+  if ((head === 'courses' || head === 'jobs') && rawId !== undefined && ID.test(rawId)) {
+    const id = Number(rawId);
+    if (rest.length === 0) return { page: head === 'courses' ? 'course' : 'job', id };
+    if (head === 'courses' && rest.length === 1 && rest[0] === 'edit') return { page: 'course-edit', id };
+    const [sub, job] = rest;
+    if (head === 'courses' && rest.length === 2 && sub === 'import' && job !== undefined && ID.test(job)) {
+      return { page: 'course-import', id, job: Number(job) };
+    }
   }
   return { page: 'missing' };
 }

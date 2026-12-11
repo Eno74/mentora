@@ -56,6 +56,8 @@ export interface JobResult {
   title: string;
   /** Present when one job is read; a list leaves it out. */
   notes_md?: string;
+  /** What a syllabus job read; present when one job is read. */
+  syllabus?: Syllabus;
   model: string;
   parts: number;
   input_tokens: number;
@@ -68,6 +70,8 @@ export interface Job {
   course_id: number;
   provider: string;
   material_ids: number[];
+  /** The upload a syllabus job reads. */
+  import_id?: number;
   status: JobStatus;
   error?: { code: string; message: string };
   result?: JobResult;
@@ -103,4 +107,161 @@ export interface WidgetToken {
   last_used_at: number;
   /** Only in the answer to the request that created the token. */
   token?: string;
+}
+
+// Course information and the planner (internal/study/store/planner.go). Dates are 'YYYY-MM-DD' in the
+// student's own calendar, '' when unknown; class times are 'HH:MM'; plan times are minutes after midnight.
+
+export type Goal = '' | 'a_plus' | 'pass';
+
+export interface Grade {
+  name: string;
+  weight: number;
+}
+
+export interface Meeting {
+  /** 0 is Sunday. */
+  weekday: number;
+  start: string;
+  end: string;
+  place: string;
+}
+
+export interface CourseInfo {
+  overview: string;
+  textbook: string;
+  goal: Goal;
+  grading: Grade[];
+  meetings: Meeting[];
+}
+
+export interface Week {
+  week: number;
+  date: string;
+  topic: string;
+  question: string;
+  material_ids: number[];
+}
+
+export type EventKind = 'exam' | 'assignment' | 'quiz' | 'other';
+
+export interface CourseEvent {
+  /** 0 for an event not saved yet. */
+  id: number;
+  course_id: number;
+  kind: EventKind;
+  title: string;
+  date: string;
+  time: string;
+  scope_from: number;
+  scope_to: number;
+  scope_text: string;
+  /** The student's estimate for an assignment; 0 for the default. */
+  minutes: number;
+}
+
+/** Everything about a course at once: an extraction, the confirm screen, the editor. */
+export interface Syllabus extends CourseInfo {
+  weeks: Week[];
+  events: CourseEvent[];
+}
+
+/** A date a syllabus uploaded again gives differently, waiting for the student. */
+export interface DateChange {
+  id: number;
+  course_id: number;
+  event_id: number;
+  week: number;
+  title: string;
+  old_date: string;
+  old_time: string;
+  new_date: string;
+  new_time: string;
+  source: string;
+  status: string;
+  created_at: number;
+}
+
+export interface CourseHomeDetail extends CourseDetail {
+  info: CourseInfo;
+  weeks: Week[];
+  events: CourseEvent[];
+  changes: DateChange[];
+}
+
+export interface SyllabusImport {
+  id: number;
+  name: string;
+  kind: 'pdf' | 'text' | 'image';
+  created_at: number;
+}
+
+export interface Applied {
+  events_added: number;
+  weeks_added: number;
+  proposed: number;
+}
+
+export type BlockKind = 'sleep' | 'work' | 'other';
+
+export interface Block {
+  id: number;
+  label: string;
+  kind: BlockKind;
+  /** Bit 0 Sunday ... bit 6 Saturday. */
+  days: number;
+  start: number;
+  /** Before start: the block runs past midnight. */
+  end: number;
+}
+
+export interface PlannerSettings {
+  day_start: number;
+  day_end: number;
+  daily_max: number;
+}
+
+export interface PlanItem {
+  id: number;
+  course_id: number;
+  event_id: number;
+  task: string;
+  kind: 'study' | 'assignment';
+  title: string;
+  date: string;
+  start: number;
+  end: number;
+  done: boolean;
+}
+
+export interface Unplaced {
+  course_id: number;
+  event_id: number;
+  title: string;
+  minutes: number;
+  due: string;
+}
+
+export interface PlannerCourse {
+  id: number;
+  name: string;
+  goal: Goal;
+  meetings: Meeting[];
+}
+
+export interface Planner {
+  settings: PlannerSettings;
+  blocks: Block[];
+  courses: PlannerCourse[];
+  events: CourseEvent[];
+  items: PlanItem[];
+  state: { built_on: string; unplaced: Unplaced[]; missed: number };
+}
+
+/** A plan made from today on: before it is saved (propose) or as saved (apply). */
+export interface PlanProposal {
+  today: string;
+  items: PlanItem[];
+  missed: PlanItem[];
+  unplaced: Unplaced[];
 }

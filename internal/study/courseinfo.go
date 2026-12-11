@@ -1,0 +1,279 @@
+package study
+
+import (
+	"context"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"harness/internal/study/planner"
+	"harness/internal/study/store"
+)
+
+// Limits on what one course's information may hold.
+const (
+	maxWeeks    = 30
+	maxEvents   = 60
+	maxGrades   = 20
+	maxMeetings = 14
+)
+
+var (
+	eventKinds = []string{"exam", "assignment", "quiz", "other"}
+	goals      = []string{"", "a_plus", "pass"}
+)
+
+// cleanText is cleanName for text that may run over several lines.
+func cleanText(s string, limit int) string {
+	s = strings.Map(func(r rune) rune {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > limit {
+		s = strings.TrimSpace(string([]rune(s)[:limit]))
+	}
+	return s
+}
+
+func validDate(s string) bool {
+	_, ok := planner.ParseDay(s)
+	return ok
+}
+
+// clockMinutes reads "HH:MM" (24:00 allowed, as an end).
+func clockMinutes(s string) (int, bool) {
+	if len(s) != 5 || s[2] != ':' {
+		return 0, false
+	}
+	h, m := 0, 0
+	for i, c := range s {
+		if i == 2 {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if i < 2 {
+			h = h*10 + int(c-'0')
+		} else {
+			m = m*10 + int(c-'0')
+		}
+	}
+	if m > 59 || h > 24 || (h == 24 && m > 0) {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+func invalidSyllabus(format string, args ...any) *Problem {
+	return problem(http.StatusBadRequest, "invalid_syllabus", format, args...)
+}
+
+// normalize checks and tidies course information. strict is for what a
+// person sent, which is refused with a reason when a value is wrong; a
+// model's extraction is not strict, and a wrong value is dropped instead so
+// the student sees a blank to fill in. materials are the IDs a week may link.
+func normalize(in store.Syllabus, strict bool, materials map[int64]bool) (store.Syllabus, error) {
+	out := store.Syllabus{CourseInfo: store.CourseInfo{
+		Overview: cleanText(in.Overview, 2000),
+		Textbook: cleanText(in.Textbook, 300),
+		Goal:     in.Goal,
+		Grading:  []store.Grade{},
+		Meetings: []store.Meeting{},
+	}, Weeks: []store.Week{}, Events: []store.Event{}}
+	if !slices.Contains(goals, out.Goal) {
+		if strict {
+			return out, invalidSyllabus("Unknown goal.")
+		}
+		out.Goal = ""
+	}
+	if strict && (len(in.Grading) > maxGrades || len(in.Meetings) > maxMeetings || len(in.Weeks) > maxWeeks || len(in.Events) > maxEvents) {
+		return out, invalidSyllabus("Too many rows.")
+	}
+	for _, g := range in.Grading {
+		g.Name = cleanName(g.Name, 60)
+		if g.Name == "" || math.IsNaN(g.Weight) || g.Weight < 0 || g.Weight > 100 {
+			if strict {
+				return out, invalidSyllabus("A grade part needs a name and a weight from 0 to 100.")
+			}
+			continue
+		}
+		if len(out.Grading) < maxGrades {
+			out.Grading = append(out.Grading, g)
+		}
+	}
+	for _, m := range in.Meetings {
+		start, ok1 := clockMinutes(m.Start)
+		end, ok2 := clockMinutes(m.End)
+		if m.Weekday < 0 || m.Weekday > 6 || !ok1 || !ok2 || end <= start {
+			if strict {
+				return out, invalidSyllabus("A class time needs a weekday and a start before its end.")
+			}
+			continue
+		}
+		m.Place = cleanName(m.Place, 60)
+		if len(out.Meetings) < maxMeetings {
+			out.Meetings = append(out.Meetings, m)
+		}
+	}
+	seen := map[int]bool{}
+	for _, w := range in.Weeks {
+		if w.Week < 1 || w.Week > maxWeeks || seen[w.Week] {
+			if strict {
+				return out, invalidSyllabus("Weeks are numbered 1 to %d, each once.", maxWeeks)
+			}
+			continue
+		}
+		seen[w.Week] = true
+		if w.Date != "" && !validDate(w.Date) {
+			if strict {
+				return out, invalidSyllabus("A date is not YYYY-MM-DD.")
+			}
+			w.Date = ""
+		}
+		w.Topic, w.Question = cleanText(w.Topic, 300), cleanText(w.Question, 300)
+		ids := []int64{}
+		for _, id := range w.MaterialIDs {
+			// A material deleted since the page loaded is simply left out.
+			if materials[id] && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		w.MaterialIDs = ids
+		out.Weeks = append(out.Weeks, w)
+	}
+	slices.SortFunc(out.Weeks, func(a, b store.Week) int { return a.Week - b.Week })
+	for _, e := range in.Events {
+		e.CourseID = 0
+		e.Title = cleanName(e.Title, 120)
+		if !slices.Contains(eventKinds, e.Kind) {
+			if strict {
+				return out, invalidSyllabus("Unknown kind of event.")
+			}
+			e.Kind = "other"
+		}
+		if e.Title == "" {
+			if strict {
+				return out, invalidSyllabus("An event needs a title.")
+			}
+			continue
+		}
+		if e.Date != "" && !validDate(e.Date) {
+			if strict {
+				return out, invalidSyllabus("A date is not YYYY-MM-DD.")
+			}
+			e.Date = ""
+		}
+		if _, ok := clockMinutes(e.Time); e.Time != "" && (!ok || e.Time == "24:00") {
+			if strict {
+				return out, invalidSyllabus("A time is not HH:MM.")
+			}
+			e.Time = ""
+		}
+		if e.ScopeFrom < 0 || e.ScopeTo < e.ScopeFrom || e.ScopeTo > maxWeeks || (e.ScopeFrom == 0) != (e.ScopeTo == 0) {
+			if strict {
+				return out, invalidSyllabus("The scope runs from one week to a later one.")
+			}
+			e.ScopeFrom, e.ScopeTo = 0, 0
+		}
+		e.ScopeText = cleanText(e.ScopeText, 500)
+		if e.Minutes < 0 || e.Minutes > 100*60 {
+			if strict {
+				return out, invalidSyllabus("An estimate is at most 100 hours.")
+			}
+			e.Minutes = 0
+		}
+		if len(out.Events) < maxEvents {
+			out.Events = append(out.Events, e)
+		}
+	}
+	return out, nil
+}
+
+// courseMaterials returns the IDs of the course's materials.
+func courseMaterials(ctx context.Context, us *store.UserStore, courseID int64) (map[int64]bool, error) {
+	list, err := us.Materials(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[int64]bool{}
+	for _, m := range list {
+		ids[m.ID] = true
+	}
+	return ids, nil
+}
+
+// CourseHome is everything the course's home shows besides materials and jobs.
+type CourseHome struct {
+	Info    store.CourseInfo `json:"info"`
+	Weeks   []store.Week     `json:"weeks"`
+	Events  []store.Event    `json:"events"`
+	Changes []store.Change   `json:"changes"`
+}
+
+// CourseHome reads the course's information. The caller checked the course.
+func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID int64) (CourseHome, error) {
+	var h CourseHome
+	var err error
+	if h.Info, err = us.CourseInfo(ctx, courseID); err != nil {
+		return h, err
+	}
+	if h.Weeks, err = us.Weeks(ctx, courseID); err != nil {
+		return h, err
+	}
+	if h.Events, err = us.Events(ctx, courseID); err != nil {
+		return h, err
+	}
+	h.Changes, err = us.Changes(ctx, courseID)
+	return h, err
+}
+
+// SaveCourse stores what the student wrote in the course editor, as it is.
+func (s *Service) SaveCourse(ctx context.Context, us *store.UserStore, courseID int64, in store.Syllabus) error {
+	materials, err := courseMaterials(ctx, us, courseID)
+	if err != nil {
+		return err
+	}
+	clean, err := normalize(in, true, materials)
+	if err != nil {
+		return err
+	}
+	return storeError(us.SaveCourse(ctx, courseID, clean))
+}
+
+// ApplySyllabus stores an extraction the student checked and corrected on
+// the confirm screen. Nothing reaches the course before this call, and a
+// date the course already has is not overwritten: it becomes a change for
+// the student to accept or reject (store.ApplySyllabus).
+func (s *Service) ApplySyllabus(ctx context.Context, us *store.UserStore, courseID int64, in store.Syllabus, source string) (store.Applied, error) {
+	materials, err := courseMaterials(ctx, us, courseID)
+	if err != nil {
+		return store.Applied{}, err
+	}
+	clean, err := normalize(in, true, materials)
+	if err != nil {
+		return store.Applied{}, err
+	}
+	out, err := us.ApplySyllabus(ctx, courseID, clean, cleanName(source, 200))
+	return out, storeError(err)
+}
+
+// SetGoal records the student's target for a course.
+func (s *Service) SetGoal(ctx context.Context, us *store.UserStore, courseID int64, goal string) error {
+	if !slices.Contains(goals, goal) {
+		return invalidSyllabus("Unknown goal.")
+	}
+	return storeError(us.SetGoal(ctx, courseID, goal))
+}
+
+// DecideChange accepts or rejects a date change.
+func (s *Service) DecideChange(ctx context.Context, us *store.UserStore, id int64, accept bool) error {
+	_, err := us.DecideChange(ctx, id, accept)
+	return storeError(err)
+}

@@ -498,3 +498,60 @@ func TestPullTakesOnlyStoredNamesFromTheCopy(t *testing.T) {
 		t.Fatalf("trusted_schema after the import: %d %v", trusted, err)
 	}
 }
+
+// The course information and the plan travel with the course; a pending
+// syllabus upload and its picture stay on the device that has it.
+func TestSyncCarriesCourseInformationAndThePlan(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+	a := newDevice(t, "desk-a")
+	course := a.course("운영체제")
+	info := store.Syllabus{
+		CourseInfo: store.CourseInfo{Goal: "a_plus", Overview: "개요", Grading: []store.Grade{{Name: "중간", Weight: 40}}, Meetings: []store.Meeting{{Weekday: 2, Start: "10:30", End: "11:45"}}},
+		Weeks:      []store.Week{{Week: 1, Topic: "프로세스"}},
+		Events:     []store.Event{{Kind: "exam", Title: "중간고사", Date: "2030-04-20", ScopeFrom: 1, ScopeTo: 1}},
+	}
+	if err := a.svc.SaveCourse(ctx, a.us, course, info); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.svc.SaveTime(ctx, a.us, store.PlannerSettings{DayStart: 600, DayEnd: 1200, DailyMax: 90}, []store.Block{{Label: "잠", Kind: "sleep", Days: 127, Start: 1380, End: 420}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.svc.ApplyPlan(ctx, a.us, "2030-04-01", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.us.AddImport(ctx, course, store.Import{Name: "timetable.png", Kind: "image", MediaType: "image/png", Data: []byte("picture"), Tokens: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+	remoteDB(t, g, mustFile(t, g, "Mentora/mentora-data.db").ID, func(db *sql.DB) {
+		if got := count(t, db, `SELECT count(*) FROM course_imports`); got != 0 {
+			t.Errorf("an upload waiting to be read went to Drive: %d", got)
+		}
+	})
+
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	home, err := b.svc.CourseHome(ctx, b.us, course)
+	if err != nil || home.Info.Goal != "a_plus" || len(home.Weeks) != 1 || len(home.Events) != 1 || home.Events[0].Date != "2030-04-20" {
+		t.Fatalf("b's course: %+v %v", home, err)
+	}
+	blocks, _ := b.us.Blocks(ctx)
+	settings, _ := b.us.PlannerSettings(ctx)
+	items, _ := b.us.PlanItems(ctx, "2030-04-01", "2030-04-30")
+	if len(blocks) != 1 || settings.DailyMax != 90 || len(items) == 0 {
+		t.Fatalf("b's planner: %+v %+v %d items", blocks, settings, len(items))
+	}
+	// A change to the plan on b is a change to sync.
+	if err := b.us.SetDone(ctx, items[0].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := b.run(g, token); out != Uploaded {
+		t.Fatalf("b after checking off: %s", out)
+	}
+}

@@ -135,6 +135,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/courses/{id}/materials", s.authed(s.uploadMaterial))
 	mux.HandleFunc("DELETE /api/materials/{id}", s.authed(s.deleteMaterial))
 
+	mux.HandleFunc("PUT /api/courses/{id}/info", s.authed(s.saveCourseInfo))
+	mux.HandleFunc("PUT /api/courses/{id}/goal", s.authed(s.setGoal))
+	mux.HandleFunc("POST /api/courses/{id}/syllabus", s.authed(s.applySyllabus))
+	mux.HandleFunc("POST /api/courses/{id}/imports", s.authed(s.uploadImport))
+	mux.HandleFunc("POST /api/courses/{id}/imports/{import}/extract", s.authed(s.startExtract))
+	mux.HandleFunc("POST /api/changes/{id}/accept", s.authed(s.decideChange(true)))
+	mux.HandleFunc("POST /api/changes/{id}/reject", s.authed(s.decideChange(false)))
+
+	mux.HandleFunc("GET /api/planner", s.authed(s.getPlanner))
+	mux.HandleFunc("PUT /api/planner/time", s.authed(s.saveTime))
+	mux.HandleFunc("POST /api/planner/propose", s.authed(s.planFor(false)))
+	mux.HandleFunc("POST /api/planner/apply", s.authed(s.planFor(true)))
+	mux.HandleFunc("POST /api/plan-items/{id}/done", s.authed(s.setItemDone))
+	mux.HandleFunc("GET /api/planner/calendar.ics", s.authed(s.calendarFile))
+
 	mux.HandleFunc("POST /api/courses/{id}/jobs", s.authed(s.startJob))
 	mux.HandleFunc("GET /api/jobs/{id}", s.authed(s.getJob))
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.authed(s.cancelJob))
