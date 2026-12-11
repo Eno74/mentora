@@ -304,11 +304,14 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
-.badge-queued {
+.badge-queued,
+.badge-ready,
+.badge-explain {
   color: var(--muted);
 }
 
-.badge-running {
+.badge-running,
+.badge-extra {
   color: var(--warn);
 }
 
@@ -316,7 +319,8 @@ input[type="checkbox"] {
   color: var(--ok);
 }
 
-.badge-failed {
+.badge-failed,
+.badge-exam {
   color: var(--danger);
 }
 
@@ -537,6 +541,30 @@ input[type="checkbox"] {
 
 .note-controls p {
   margin: 0.5rem 0;
+}
+
+/* The professor's words from class transcripts, under the lecture and in a course's collection. */
+.remark {
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.remark-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.remark-text {
+  display: block;
+  margin-top: 0.25rem;
+  white-space: pre-wrap;
+}
+
+.remarks summary {
+  cursor: pointer;
+  padding: 0.25rem 0;
 }
 
 @media (max-width: 30rem) {

@@ -78,6 +78,9 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"blocks"`) {
 			return lectureNote(req.Messages[0].Text), nil
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"placed"`) {
+			return placeParagraphs(req.Messages[0].Text), nil
+		}
 		if len(req.Tools) == 1 {
 			// Only the submit tool is offered: this is a merge call.
 			return submit("합친 노트", mergedNotes(req.Messages[0].Text)), nil
@@ -141,6 +144,25 @@ func lectureNote(task string) *llm.Response {
 		blocks = append(blocks, map[string]any{"from": page, "to": page, "markdown": b.String()})
 	}
 	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"title": "개발용 강의 노트", "blocks": blocks, "skipped": []any{}}))
+}
+
+var devParagraph = regexp.MustCompile(`--- paragraph (\d+)[^\n]*?(?:, page (\d+)|, one of pages (\d+) to (\d+)) ---\n(?:\[[^\n]*\]\n)?([^\n]*)`)
+
+// placeParagraphs places each open paragraph of a transcript on the first page
+// it may go to: about the exam when it says 시험, otherwise not in the
+// material.
+func placeParagraphs(task string) *llm.Response {
+	var placed []map[string]any
+	for _, m := range devParagraph.FindAllStringSubmatch(task, -1) {
+		seq, _ := strconv.Atoi(m[1])
+		page, _ := strconv.Atoi(m[2] + m[3])
+		kind := "extra"
+		if strings.Contains(m[5], "시험") {
+			kind = "exam"
+		}
+		placed = append(placed, map[string]any{"paragraph": seq, "page": page, "kind": kind})
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"placed": placed}))
 }
 
 func submit(title, notes string) *llm.Response {

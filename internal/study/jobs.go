@@ -30,6 +30,8 @@ type JobInput struct {
 	Today string `json:"today,omitempty"`
 	// NoteID is the lecture note a LectureNote job writes.
 	NoteID int64 `json:"note_id,omitempty"`
+	// TranscriptID is the transcript a TranscriptMap job places.
+	TranscriptID int64 `json:"transcript_id,omitempty"`
 }
 
 // JobOutput is the stored result of a finished job.
@@ -106,6 +108,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 		handlers[name] = s.run
 	}
 	handlers[LectureNote.Name] = s.runLectureNote
+	handlers[TranscriptMap.Name] = s.runTranscriptMap
 	return handlers
 }
 

@@ -6,7 +6,7 @@ import {
   type RenderTask,
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.ts';
 import { problemText } from './messages.ts';
 
@@ -72,12 +72,39 @@ export function PdfView({
     };
   }, [materialId]);
 
+  // The page asked for stays at the top until the reader scrolls: the pages change size while the screen settles
+  // (side by side or not, the real page shape once the file is read), and the page must not slip meanwhile.
+  const pinned = useRef<number | null>(null);
+  const place = useCallback(() => {
+    const target = pane.current?.querySelector<HTMLElement>(`[data-page="${pinned.current}"]`);
+    if (pane.current && target) pane.current.scrollTop = target.offsetTop;
+  }, []);
   // Bring the wanted page to the top when asked to.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when `scroll` changes, not on every page report
   useEffect(() => {
-    const target = pane.current?.querySelector<HTMLElement>(`[data-page="${page}"]`);
-    if (pane.current && target) pane.current.scrollTop = target.offsetTop;
+    pinned.current = page;
+    place();
   }, [scroll]);
+
+  useEffect(() => {
+    const box = pane.current;
+    const first = box?.querySelector('[data-page]');
+    if (!box || !first) return;
+    const observer = new ResizeObserver(() => {
+      if (pinned.current !== null) place();
+    });
+    observer.observe(first);
+    // The reader scrolling (wheel, touch, scrollbar, keys) lets go of the page.
+    const release = () => {
+      pinned.current = null;
+    };
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    for (const name of events) box.addEventListener(name, release, { passive: true });
+    return () => {
+      observer.disconnect();
+      for (const name of events) box.removeEventListener(name, release);
+    };
+  }, [place]);
 
   const onScroll = () => {
     const box = pane.current;

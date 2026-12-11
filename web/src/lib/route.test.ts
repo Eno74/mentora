@@ -8,6 +8,8 @@ describe('parseRoute', () => {
     expect(parseRoute('#/courses/3')).toEqual({ page: 'course', id: 3 });
     expect(parseRoute('#/jobs/12')).toEqual({ page: 'job', id: 12 });
     expect(parseRoute('#/materials/7')).toEqual({ page: 'material', id: 7 });
+    expect(parseRoute('#/materials/7/12')).toEqual({ page: 'material', id: 7, at: 12 });
+    expect(parseRoute('#/courses/3/remarks')).toEqual({ page: 'remarks', id: 3 });
     expect(parseRoute('#/settings')).toEqual({ page: 'settings' });
     expect(parseRoute('#/courses/3/edit')).toEqual({ page: 'course-edit', id: 3 });
     expect(parseRoute('#/courses/3/import/12')).toEqual({ page: 'course-import', id: 3, job: 12 });
@@ -32,6 +34,10 @@ describe('parseRoute', () => {
       '#/courses/3/import',
       '#/courses/3/import/0',
       '#/courses/3/edit/1',
+      '#/courses/3/remarks/1',
+      '#/materials/7/0',
+      '#/materials/7/x',
+      '#/materials/7/12/3',
       '#/planner/other',
       '#/calendar/1',
       '#/timetable/abc',

@@ -15,12 +15,14 @@ import type {
   PlannerSettings,
   PlanProposal,
   MaterialDetail,
+  Remarks,
   StoredKey,
   Syllabus,
   SyllabusImport,
   Timetable,
   TimetableApplied,
   TimetableCourse,
+  Transcript,
   WidgetToken,
 } from './model.ts';
 
@@ -125,6 +127,20 @@ export const api = {
   resumeNote: (noteId: number, provider: string) =>
     json<LectureNote>('POST', `/api/notes/${noteId}/resume`, { provider }),
   note: (id: number) => send<LectureNote>('GET', `/api/notes/${id}`),
+
+  uploadTranscript: (materialId: number, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return send<Transcript>('POST', `/api/materials/${materialId}/transcripts`, form);
+  },
+  transcript: (id: number) => send<Transcript>('GET', `/api/transcripts/${id}`),
+  /** Starts the model on the paragraphs still open, or goes on after a failed or cancelled run. */
+  placeTranscript: (id: number, provider: string) =>
+    json<Transcript>('POST', `/api/transcripts/${id}/place`, { provider }),
+  deleteTranscript: (id: number) => send<void>('DELETE', `/api/transcripts/${id}`),
+  remarks: (courseId: number) => send<Remarks>('GET', `/api/courses/${courseId}/remarks`),
+  setOffMaterial: (courseId: number, offMaterial: string) =>
+    json<void>('PUT', `/api/courses/${courseId}/off-material`, { off_material: offMaterial }),
 
   saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
   setGoal: (id: number, goal: Goal) => json<void>('PUT', `/api/courses/${id}/goal`, { goal }),

@@ -83,7 +83,11 @@ export interface Job {
 export interface CourseDetail extends Course {
   /** The student's rules for this course's lecture notes. */
   note_rules: string;
+  /** The student's note on whether the exam asks what the materials do not have. */
+  off_material: string;
   material_list: Material[];
+  /** Class transcripts of every material of the course. */
+  transcripts: Transcript[];
   jobs: Job[];
 }
 
@@ -338,9 +342,72 @@ export interface LectureNote {
   blocks?: NoteBlock[];
 }
 
-/** A material with its course and the versions of its lecture note, newest first. */
+/** A material with its course, the versions of its lecture note (newest first) and its class transcripts. */
 export interface MaterialDetail extends Material {
   course_id: number;
   course_name: string;
   notes: LectureNote[];
+  transcripts: Transcript[];
+}
+
+/** What a paragraph of a class transcript is to the material: it explains the page, says what is not in the material, or is about the exam. */
+export type RemarkKind = 'explain' | 'extra' | 'exam';
+
+/** How a paragraph's page and kind were found; 'pending' is a guess waiting for the model. */
+export type Decided = 'text' | 'order' | 'model' | 'pending';
+
+/** A paragraph of a class transcript, placed on a page of the material. Times are milliseconds, -1 without. */
+export interface TranscriptParagraph {
+  seq: number;
+  start: number;
+  end: number;
+  text: string;
+  page: number;
+  kind: RemarkKind;
+  decided: Decided;
+}
+
+/** A class transcript paired with a PDF material. Only its paragraphs are kept, with the roll call taken out. */
+export interface Transcript {
+  id: number;
+  material_id: number;
+  material_name: string;
+  name: string;
+  format: 'srt' | 'vtt' | 'txt';
+  /** Roll-call stretches taken out, distinct names in them, and names masked elsewhere. */
+  roll_calls: number;
+  names: number;
+  masked: number;
+  paragraphs: number;
+  /** Paragraphs the text and the order left open, for the model. */
+  pending: number;
+  job_id: number;
+  /** 'ready': nothing started yet. */
+  status: JobStatus | 'ready';
+  error?: { code: string; message: string };
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: number;
+  finished_at: number;
+  /** Present when one transcript is read. */
+  items?: TranscriptParagraph[];
+}
+
+/** A paragraph of one of the course's transcripts, with where it was said. */
+export interface Remark extends TranscriptParagraph {
+  transcript_id: number;
+  transcript_name: string;
+  material_id: number;
+  material_name: string;
+}
+
+/** What a course's transcripts say that its materials do not, and what they say about the exam. */
+export interface Remarks {
+  course_id: number;
+  course_name: string;
+  off_material: string;
+  extra: Remark[];
+  exam: Remark[];
 }

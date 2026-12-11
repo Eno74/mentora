@@ -7,7 +7,9 @@ export type Route =
   | { page: 'course-import'; id: number; job: number }
   | { page: 'timetable' }
   | { page: 'job'; id: number }
-  | { page: 'material'; id: number }
+  /** `at`: the page of the PDF to open, from #/materials/7/12. */
+  | { page: 'material'; id: number; at?: number }
+  | { page: 'remarks'; id: number }
   | { page: 'planner' }
   | { page: 'replan' }
   | { page: 'calendar' }
@@ -32,13 +34,18 @@ export function parseRoute(hash: string): Route {
     if (rawId === 'replan') return { page: 'replan' };
     if (rawId === 'time') return { page: 'time' };
   }
-  if (head === 'materials' && rawId !== undefined && ID.test(rawId) && rest.length === 0) {
-    return { page: 'material', id: Number(rawId) };
+  if (head === 'materials' && rawId !== undefined && ID.test(rawId)) {
+    if (rest.length === 0) return { page: 'material', id: Number(rawId) };
+    const [at] = rest;
+    if (rest.length === 1 && at !== undefined && /^[1-9]\d{0,4}$/.test(at)) {
+      return { page: 'material', id: Number(rawId), at: Number(at) };
+    }
   }
   if ((head === 'courses' || head === 'jobs') && rawId !== undefined && ID.test(rawId)) {
     const id = Number(rawId);
     if (rest.length === 0) return { page: head === 'courses' ? 'course' : 'job', id };
     if (head === 'courses' && rest.length === 1 && rest[0] === 'edit') return { page: 'course-edit', id };
+    if (head === 'courses' && rest.length === 1 && rest[0] === 'remarks') return { page: 'remarks', id };
     const [sub, job] = rest;
     if (head === 'courses' && rest.length === 2 && sub === 'import' && job !== undefined && ID.test(job)) {
       return { page: 'course-import', id, job: Number(job) };
