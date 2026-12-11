@@ -13,7 +13,7 @@ study의 환경 파일과 systemd 배포 절차를 설명한다.
 
 # study
 
-> study는 apps 계정의 rootless 컨테이너로 옮긴다(`docs/containers.md`, 옮기는 절차 `docs/study-container-cutover.md`). 옮긴 뒤에는 아래의 study 4·5단계(system 유닛, `scripts/deploy.ps1`) 대신 `deploy/podman/deploy.sh study`로 배포한다. 1~3단계(Google 클라이언트, 환경 파일의 값, 터널)와 6단계의 확인은 그대로다.
+> study는 지금 apps 계정의 rootless 컨테이너로 돈다(`docs/containers.md`, 옮긴 절차 `docs/study-container-cutover.md`). 배포는 `deploy/podman/deploy.sh study`로 한다. 아래 1단계와 4·5단계(study 사용자, system 유닛, `scripts/deploy.ps1`)는 옮기기 전 방식이라 되돌리기에만 쓴다. 환경 파일과 마스터 키는 `/home/apps/study/`에 있다. 2·3단계의 값(Google 클라이언트, 환경 파일의 이름들, 터널)과 6단계의 확인은 그대로다.
 
 ## study 1. 전용 OS 사용자와 디렉터리 (ser8, root)
 
@@ -93,4 +93,4 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy.ps1
 - **백업은 아직 없다.** 대시보드와 달리 study 서버가 데이터베이스를 스스로 복사하지 않는다. 필요하면 `data/study.db`(`sqlite3 study.db ".backup ..."`)와 `data/materials/`를 같이 백업한다.
 - study를 모두에게 열 때는 `STUDY_ALLOWED_EMAILS=*`로 바꾸고 다시 시작한다. 목록에서 뺀 계정은 다시 시작한 뒤 바로 접근을 잃는다(세션도, 위젯 토큰도).
 - Google 로그인은 실제 Google로 확인한 적이 없다(OAuth 클라이언트가 없었다). 로컬에서는 Google을 흉내 낸 테스트 서버로만 흐름을 확인했다. 첫 배포에서 로그인이 안 되면 리디렉션 URI가 위 주소와 글자 하나까지 같은지 먼저 본다.
-- ser8에서 이 저장소의 테스트를 돌릴 일이 있으면 `scripts/test.sh`로만 돌린다(README의 '자식 프로세스와 테스트 한도'). 2026-11-25에 한도 없이 돌린 테스트 하나가 이 기계의 메모리를 다 썼다.
+- ser8에서 이 저장소의 테스트를 돌릴 일이 있으면 `scripts/test.sh`로만 돌린다(README의 '테스트'). 2026-11-25에 한도 없이 돌린 테스트 하나가 이 기계의 메모리를 다 썼다.

@@ -2,8 +2,6 @@
 
 ser8의 서비스를 하나씩 rootless Podman 컨테이너로 옮긴다. 첫 번째는 study이고(옮기는 절차: `docs/study-container-cutover.md`), stocks, 대시보드가 같은 방식으로 뒤따른다. 이 문서는 그 방식과, 다음 서비스를 더하는 순서다.
 
-contest-harness(전용 VM의 Autocontest-Harness 컨테이너)는 같은 방식에서 출발했고, 2026-12-11부터 배포 스크립트의 사본과 함께 `Eno74/contest-harness` 저장소에 있다.
-
 ## 방식
 
 | 무엇 | 어디 | 메모 |
@@ -66,5 +64,3 @@ deploy/podman/deploy.sh study --rollback       # 직전 이미지로 되돌리�
 4. Quadlet 파일을 위의 `-dryrun`으로 확인하고, `DEPLOY_TARGET=local`로 다른 포트에서 한 번 띄워 본다.
 5. 옮기기: study의 `docs/study-container-cutover.md`와 같은 순서(소유자가 apps 홈 준비 → `--install-only` → 옛 유닛 멈춤 → 데이터 복사 → 시작 → 확인, 되돌리기 절차 포함).
 6. 다 옮긴 서비스의 옛 system 유닛, 사용자, sudoers 줄은 되돌릴 필요가 없어진 뒤 지운다.
-
-타이머로 도는 작업과 계정 홈의 로그인 상태를 쓰는 프로그램은 contest-harness가 예다(`Eno74/contest-harness` 저장소의 `docs/contest-harness.md`): 상주 컨테이너에 사용자 타이머가 `podman exec`로 일을 시키고, 로그인 상태는 컨테이너의 데이터 볼륨에 둔다.
