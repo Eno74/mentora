@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -415,5 +416,46 @@ func TestSchemaSentToTheModelClosesObjectsAndOmitsLocalLimits(t *testing.T) {
 	want := `{"type":"object","properties":{"tags":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","enum":["a","b"]}},"additionalProperties":false}}},"required":["tags"],"additionalProperties":false}`
 	if string(raw) != want {
 		t.Fatalf("\n got %s\nwant %s", raw, want)
+	}
+}
+
+// A delegated run is held to the loop's contract: its value matches the
+// kind's result and passes Check, and the merge goes to the same delegate.
+func TestDelegatedRunsAreHeldToTheResultContract(t *testing.T) {
+	answers := []string{`{"title":"Part one","notes_md":"a"}`, `{"title":"Part two","notes_md":"b"}`, `{"title":"Merged","notes_md":"ab"}`, `{"title":"x"}`}
+	var tasks []string
+	delegate := func(_ context.Context, in Input) (*Result, error) {
+		tasks = append(tasks, in.Kind.System)
+		answer := answers[0]
+		answers = answers[1:]
+		return &Result{Value: json.RawMessage(answer), Usage: llm.Usage{InputTokens: 10, OutputTokens: 1}, Steps: 1}, nil
+	}
+	kind := testKind("read")
+	var parts []Part
+	for range 2 {
+		res, err := Run(context.Background(), Input{Kind: kind, Task: "part", Delegate: delegate})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, Part{Label: "part", Value: res.Value})
+	}
+	merged, err := Merge(context.Background(), Input{Kind: kind, Task: "merge", Delegate: delegate}, parts, 10_000)
+	if err != nil || string(merged.Value) != `{"title":"Merged","notes_md":"ab"}` || tasks[2] != kind.Merge {
+		t.Fatalf("merge: %v %s %q", err, merged.Value, tasks)
+	}
+	// The last answer lacks notes_md.
+	if _, err := Run(context.Background(), Input{Kind: kind, Task: "part", Delegate: delegate}); err == nil || !strings.Contains(err.Error(), "notes_md") {
+		t.Fatalf("a result without notes_md: %v", err)
+	}
+}
+
+type ownReason struct{}
+
+func (ownReason) Error() string                    { return "the CLI said something" }
+func (ownReason) Describe() (code, message string) { return "cli_login", "Sign in again." }
+
+func TestDescribeLetsAnErrorNameItself(t *testing.T) {
+	if code, message := Describe(fmt.Errorf("run: %w", ownReason{})); code != "cli_login" || message != "Sign in again." {
+		t.Fatalf("%s %q", code, message)
 	}
 }

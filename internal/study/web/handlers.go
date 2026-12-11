@@ -18,6 +18,8 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		Name         string `json:"name"`
 		Label        string `json:"label"`
 		DefaultModel string `json:"default_model"`
+		// Local is an AI CLI on the user's computer (the desktop app only).
+		Local bool `json:"local,omitempty"`
 	}
 	out := struct {
 		Providers   []provider `json:"providers"`
@@ -38,7 +40,7 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		MaterialsPerJob: study.MaxMaterialsPerJob,
 	}
 	for _, p := range s.svc.Providers {
-		out.Providers = append(out.Providers, provider{p.Name, p.Label, p.DefaultModel})
+		out.Providers = append(out.Providers, provider{p.Name, p.Label, p.DefaultModel, p.Local})
 	}
 	writeJSON(w, http.StatusOK, out)
 }

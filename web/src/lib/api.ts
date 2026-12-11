@@ -10,6 +10,7 @@ import type {
   Goal,
   Job,
   LectureNote,
+  LocalCli,
   Material,
   Planner,
   PlannerSettings,
@@ -180,4 +181,8 @@ export const api = {
   connectDrive: () => send<{ auth_url: string }>('POST', '/api/desktop/drive/connect'),
   syncDrive: () => send<DriveStatus>('POST', '/api/desktop/drive/sync'),
   disconnectDrive: () => send<{ revoked: boolean }>('POST', '/api/desktop/drive/disconnect'),
+  localClis: () => send<LocalCli[]>('GET', '/api/desktop/cli'),
+  /** Opens the CLI's own sign-in in a terminal window; opened is false where no window can be opened. */
+  openCliLogin: (name: string) =>
+    send<{ opened: boolean }>('POST', `/api/desktop/cli/${encodeURIComponent(name)}/login`),
 };

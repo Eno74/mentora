@@ -220,11 +220,11 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	provider, info, model, err := s.jobProvider(ctx, us, job, in.Provider)
+	m, err := s.jobModel(ctx, us, job, in.Provider)
 	if err != nil {
 		return nil, err
 	}
-	if im.Tokens+Syllabus.Limits.MaxOutputTokens+overheadTokens > info.ContextWindow(model) {
+	if im.Tokens+Syllabus.Limits.MaxOutputTokens+overheadTokens > m.info.ContextWindow(m.model) {
 		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
 	}
 	heading, _ := json.Marshal(map[string]string{"course": course.Name, "today": in.Today, "file": im.Name})
@@ -236,8 +236,8 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 	} else {
 		task += "=== input ===\n" + im.Text + "\n=== end of input ==="
 	}
-	res, err := agent.Run(ctx, agent.Input{Provider: provider, Model: model, Kind: Syllabus, Task: task, Images: images})
-	out := JobOutput{Provider: in.Provider, Model: model, Parts: 1}
+	res, err := agent.Run(ctx, m.input(agent.Input{Kind: Syllabus, Task: task, Images: images}))
+	out := JobOutput{Provider: in.Provider, Model: m.model, Parts: 1}
 	if res != nil {
 		out.InputTokens, out.OutputTokens = res.Usage.InputTokens, res.Usage.OutputTokens
 	}

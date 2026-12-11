@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 
 	"harness/internal/desktop"
 	"harness/internal/desktop/gdrive"
+	"harness/internal/desktop/localcli"
 	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/providers"
@@ -124,8 +126,10 @@ func run() error {
 		PerUser:     2,
 		MaxPending:  10,
 		MaxAttempts: 2,
-		JobTimeout:  30 * time.Minute,
-		Poll:        2 * time.Second,
+		// A local AI CLI is slower than an API call: a long lecture note is
+		// many runs of a few minutes each.
+		JobTimeout: 2 * time.Hour,
+		Poll:       2 * time.Second,
 	})
 	if err != nil {
 		return err
@@ -144,10 +148,17 @@ func run() error {
 		return err
 	}
 	vault := desktop.Keyring{Service: keyringService}
+	// Each run of a local AI CLI works in a folder of its own under this one;
+	// what a run that was cut off left behind goes now.
+	cliWork := filepath.Join(*dataDir, "cli-work")
+	_ = os.RemoveAll(cliWork)
+	clis := &localcli.Runner{Work: cliWork}
 	svc := &study.Service{
-		Store: st, Queue: jobs, Vault: vault, Files: files, Providers: providers.List(),
+		Store: st, Queue: jobs, Vault: vault, Files: files,
+		Providers:   append(providers.List(), localcli.Providers()...),
 		NewProvider: func(name, apiKey string) (llm.Provider, error) { return providers.New(name, apiKey, nil) },
 		Everytime:   everytime.New(),
+		Delegate:    clis.Delegate,
 	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -162,10 +173,12 @@ func run() error {
 		Sync:    &desktop.Syncer{DB: db, UserID: user.ID, Materials: materials, Temp: *dataDir, Device: device},
 		Ctx:     ctx,
 	}
+	routes := drive.Routes()
+	maps.Copy(routes, (&desktop.CLIs{Runner: clis}).Routes())
 	server, err := web.New(web.Config{
 		PublicURL: origin,
 		WebDir:    *webDir,
-		Desktop:   &web.Desktop{User: user, LaunchToken: token, Routes: drive.Routes()},
+		Desktop:   &web.Desktop{User: user, LaunchToken: token, Routes: routes},
 	}, svc)
 	if err != nil {
 		return err

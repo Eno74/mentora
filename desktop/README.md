@@ -4,6 +4,7 @@ study 서비스를 내 PC에서 혼자 쓰는 데스크톱 앱이다. 서버(stu
 
 - 데이터(과목, 자료, 노트, 작업)는 PC에 둔다: `%APPDATA%\Mentora`의 SQLite와 원본 파일.
 - LLM API 키는 Windows 자격 증명 관리자에 둔다. 요약은 앱이 제공자 API를 바로 호출한다.
+- API 키 대신 이 PC에 설치하고 내 구독으로 로그인한 AI CLI(Claude Code, Codex CLI, Antigravity CLI)로 실행할 수도 있다. 아래 [로컬 AI CLI](#로컬-ai-cli).
 - Google 드라이브 동기화는 선택이다. 앱 안의 유일한 로그인이다.
 
 구조: Tauri 2 창(`desktop/src-tauri`)이 Go 백엔드(`cmd/mentora`, 사이드카 `mentora-core.exe`)를 띄운다. 백엔드는 study 서비스 코드(`internal/study`, `internal/queue`, `internal/llm` …)와 화면(`web/`)을 그대로 쓰고, `127.0.0.1`의 임의 포트에서 창 하나에만 응답한다. 데스크톱 전용 코드는 `internal/desktop`에 있다.
@@ -16,16 +17,52 @@ study 서비스를 내 PC에서 혼자 쓰는 데스크톱 앱이다. 서버(stu
 3. 설치 파일에 코드 서명이 없어서 처음 실행할 때 **"Windows의 PC 보호"(SmartScreen)** 창이 뜬다. **추가 정보 → 실행**을 누른다.
 4. 시작 메뉴의 **Mentora**를 실행한다. WebView2 런타임은 Windows 10/11에 들어 있다. 없으면 설치 프로그램이 받아 설치한다.
 
-처음 할 일: **설정 → LLM API 키**에 키를 저장하고, **과목**에서 과목을 만들고 자료를 올린 뒤 요약을 실행한다.
+처음 할 일: **설정 → LLM API 키**에 키를 저장하거나 **설정 → 로컬 AI CLI**에서 CLI를 켜고, **과목**에서 과목을 만들고 자료를 올린 뒤 요약을 실행한다.
 
 | 무엇 | 어디 |
 |---|---|
 | 데이터베이스, 올린 원본 | `%APPDATA%\Mentora\mentora.db`, `%APPDATA%\Mentora\materials\` |
 | 로그 | `%APPDATA%\Mentora\logs\mentora.log` |
+| 로컬 AI CLI의 작업 폴더 (실행마다 만들고 지움) | `%APPDATA%\Mentora\cli-work\` |
 | API 키, 드라이브 토큰 | 자격 증명 관리자 → Windows 자격 증명 → `Mentora:…` |
 | 창 크기·위치, WebView2 프로필 | `%APPDATA%\party.eno74.mentora`, `%LOCALAPPDATA%\party.eno74.mentora` |
 
 앱을 지워도 `%APPDATA%\Mentora`와 자격 증명은 남는다. 완전히 지우려면 둘 다 직접 지운다.
+
+## 로컬 AI CLI
+
+API 키 대신, 내 PC에 설치한 공식 AI CLI를 내 구독으로 로그인해 두고 Mentora가 그 CLI를 불러 노트 만들기, 요약, 강의계획서 읽기, 녹취 분류를 하게 할 수 있다. 데스크톱 앱에서만 된다(웹 서비스는 API 키만).
+
+| CLI | 설치 (공식 문서) | 로그인 (CLI 자기 명령) |
+|---|---|---|
+| Claude Code | [code.claude.com/docs](https://code.claude.com/docs/en/setup) | `claude auth login` |
+| Codex CLI | [developers.openai.com/codex](https://developers.openai.com/codex/cli) | `codex login` (ChatGPT로 로그인) |
+| Antigravity CLI (`agy`) | [antigravity.google/docs](https://antigravity.google/docs/getting-started/) | `agy`를 실행하면 첫 화면에서 로그인 |
+
+사용자가 할 일:
+
+1. 쓸 CLI를 공식 설치 방법으로 설치한다. 앱은 `PATH`와 각 설치 프로그램의 기본 위치(`%USERPROFILE%\.local\bin`, `%APPDATA%\npm`, `%LOCALAPPDATA%\agy\bin`)에서 찾는다. 설치 직후 못 찾으면 Mentora를 다시 시작한다.
+2. **설정 → 로컬 AI CLI**에서 **로그인 창 열기**를 누르면 CLI의 로그인 명령이 새 터미널 창에서 열린다. 거기서 브라우저로 내 계정에 로그인하고 창을 닫는다. 터미널에서 위 명령을 직접 실행해도 된다.
+3. **다시 확인**을 눌러 "로그인됨"이 보이면 **Mentora에서 쓰기**를 누른다. 모델은 비워 두면 CLI에 설정한 기본 모델을 쓴다. 그 뒤 노트·요약·강의계획서·녹취 화면의 제공자 목록에 이 CLI가 나온다.
+
+실행 방식: 작업(예: PDF 몇 쪽의 노트, 자료 요약, 강의계획서 읽기, 녹취 문단 20개 분류)마다 CLI를 헤드리스로 한 번 실행한다. 지시, 자료 글, 결과 JSON 형식을 표준 입력으로 넘기고, 그림은 그 실행만의 임시 폴더(`cli-work\run-…`)에 두고, CLI가 낸 최종 답 하나를 결과로 받는다. 답이 형식에 맞지 않으면 이유를 붙여 한 번 더 맡기고, 그래도 안 되면 실패로 남긴다. 실패한 노트는 기존처럼 **이어서 만들기**로 이어받는다. 취소하거나 시간(실행당 20분)이 지나면 CLI와 그 CLI가 띄운 프로세스를 모두 끝낸다(Windows 작업 개체).
+
+CLI에 주는 권한은 각 CLI의 설정으로 좁힌다.
+
+| CLI | 실행 옵션 |
+|---|---|
+| Claude Code | `-p` · `--tools Read` · `--permission-mode dontAsk`(작업 폴더 안 읽기만) · `--strict-mcp-config` · `--disallowedTools mcp__*` · `--setting-sources project`(사용자 설정의 훅·허용 규칙 안 읽음) · `--no-session-persistence` |
+| Codex CLI | `exec` · `features.shell_tool=false`(명령 실행 끔) · `features.view_image=false` · `web_search=disabled` · `--ignore-user-config`(사용자 MCP 서버 안 띄움) · `--sandbox read-only` · `--ephemeral`, 그림은 `--image`로 첨부 |
+| Antigravity CLI | `--input-format stream-json`(프롬프트를 표준 입력으로) · `--mode accept-edits`(명령·웹·MCP·작업 폴더 밖 파일은 승인이 필요하고, 헤드리스에서는 거절됨) · `--sandbox` |
+
+오류는 알아듣는 문구로 보여 준다: CLI를 못 찾음, 로그인 안 됨·만료(로그인 창을 다시 열라고), 플랜 사용량 한도(한도가 풀린 뒤 다시), 그 밖의 오류. CLI가 출력한 원문은 화면에 보이지 않고 로그(`logs\mentora.log`)에 끝부분만 남는다.
+
+### 약관 경계 (2026-12-11에 세 약관을 다시 읽고 정함)
+
+- **Claude Code** ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance)): 사용자가 수정하지 않은 공식 Claude Code에 자기 구독으로 로그인해 실행하는 것은 허용된다. 앱이 claude.ai 로그인을 직접 띄우거나, OAuth 토큰·세션을 읽고 복사하고 저장하거나 중계하는 것, 바이너리를 바꾸는 것, 사용량을 대신 결제하거나 되파는 것은 안 된다. Mentora는 `claude auth status`/`claude auth login`(CLI 자기 명령)만 쓰고 자격 증명 파일을 열지 않는다. Claude·Anthropic 이름과 로고는 기능 이름이나 로고로 쓰지 않고, "Claude Code (이 PC)"처럼 무엇을 실행하는지 평문으로만 적는다.
+- **Antigravity** ([Additional Terms 6절](https://antigravity.google/terms), 2026-11-30 개정): 수정하지 않은 하네스를 헤드리스 CLI로 실행하거나 ACP로 연결하거나 다른 하네스의 도구·서브에이전트로 부르는 것은 허용된다. Antigravity OAuth 토큰을 다른 소프트웨어에서 쓰는 것, 런타임 우회, 하네스를 바깥 에이전트 루프의 원시 모델 프록시로 쓰는 것, 계정 공유는 안 된다. Mentora는 작업 하나를 통째로 맡기고 답 하나를 받는다. 모델 턴이나 토큰 단위로 주고받지 않는다.
+- **Codex CLI**: ChatGPT로 로그인한 `codex exec`를 같은 방식으로 실행한다. 로그인은 `codex login`(OpenAI 자기 흐름)이고, Mentora는 `codex login status`로 상태만 묻는다.
+- 사용량은 사용자 본인의 플랜에서 나가고, 각 CLI 회사와 사용자 사이의 약관을 따른다. Mentora는 사용량을 대신 결제하거나 다른 사람과 나누지 않는다.
 
 ## Google 드라이브 동기화
 
@@ -98,6 +135,7 @@ token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 - 백엔드는 `127.0.0.1`에서만 듣고, `Host`가 자기 주소가 아닌 요청(DNS rebinding)을 거절한다.
 - 창의 세션은 실행할 때마다 만드는 1회용 실행 토큰으로만 생긴다. 앱이 토큰을 백엔드의 표준 입력으로 넘기고, 창이 그 토큰으로 한 번 연다. 그 밖의 API 규칙(세션 쿠키, CSRF 토큰, 같은 출처 검사)은 웹 서비스와 같다.
 - 창은 자기 페이지와 백엔드 페이지만 연다. 다른 주소(노트 안의 링크, 드라이브 로그인)는 기본 브라우저로 넘긴다. 앱 페이지에는 Tauri API 권한을 주지 않는다.
+- 로컬 AI CLI는 사용자 환경 변수(`MENTORA_*` 제외)로 실행한다. 백엔드는 CLI의 자격 증명 파일이나 키체인 항목을 읽지 않는다. CLI 코드(`internal/desktop/localcli`)는 가짜 CLI 스크립트로 시험한다(감지, 실행, 재시도, 취소·시간 초과 때 프로세스 트리 종료, 오류 분류).
 
 ## 나중에 Microsoft Store(MSIX)로 낼 때
 

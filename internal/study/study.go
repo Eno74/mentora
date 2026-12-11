@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"harness/internal/agent"
 	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/providers"
@@ -52,6 +53,10 @@ type Service struct {
 	// Everytime reads timetables shared from Everytime: everytime.New() in
 	// production, a stand-in in tests and the dev build.
 	Everytime *everytime.Client
+	// Delegate hands the runs of a job to the local AI CLI called provider
+	// (one whose Info is Local), asking for model. The desktop app sets it;
+	// without it a local provider cannot run.
+	Delegate func(provider, model string) agent.Delegate
 }
 
 // Problem is a refusal the user can act on. Message is fixed English text for

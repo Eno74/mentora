@@ -266,14 +266,14 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 		return nil, &queue.Failure{Code: "unreadable", Message: "The PDF could not be read again."}
 	}
 
-	provider, info, model, err := s.jobProvider(ctx, us, job, in.Provider)
+	jm, err := s.jobModel(ctx, us, job, in.Provider)
 	if err != nil {
 		return nil, err
 	}
-	images := info.Images(model)
-	budget := min(partBudget(info.ContextWindow(model), LectureNote.Limits.MaxOutputTokens), notePartTokens)
+	images := jm.info.Images(jm.model)
+	budget := min(partBudget(jm.info.ContextWindow(jm.model), LectureNote.Limits.MaxOutputTokens), notePartTokens)
 	parts := planNote(lecture.Pages, note.PagesDone+1, budget, images)
-	out := JobOutput{Title: note.Title, Provider: in.Provider, Model: model, Parts: len(parts)}
+	out := JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model, Parts: len(parts)}
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": m.Name, "pages": note.Pages})
 
 	for i, part := range parts {
@@ -283,12 +283,12 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
 		}
 		task, pictures := noteTask(string(heading), note.Rules, lecture.Pages, part, images)
-		res, err := agent.Run(ctx, agent.Input{
-			Provider: provider, Model: model, Kind: k,
+		res, err := agent.Run(ctx, jm.input(agent.Input{
+			Kind:   k,
 			Task:   fmt.Sprintf("%s\nThis run covers pages %d to %d of %d (part %d of %d still to write).\n\n%s", heading, part.from, part.to, note.Pages, i+1, len(parts), task),
 			Images: pictures,
 			Check:  func(raw json.RawMessage) error { return checkNote(raw, part.from, part.to) },
-		})
+		}))
 		if res != nil {
 			out.InputTokens += res.Usage.InputTokens
 			out.OutputTokens += res.Usage.OutputTokens
@@ -301,7 +301,7 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 			return nil, fmt.Errorf("study: note result: %w", err)
 		}
 		saved, err := us.AddNotePart(ctx, note.ID, part.from, store.NotePart{
-			JobID: job.ID, Title: cleanName(result.Title, 200), Model: model, Blocks: noteBlocks(result, lecture.Pages),
+			JobID: job.ID, Title: cleanName(result.Title, 200), Model: jm.model, Blocks: noteBlocks(result, lecture.Pages),
 			PagesDone: part.to, InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens,
 		})
 		if errors.Is(err, store.ErrNotFound) {

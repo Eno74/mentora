@@ -75,6 +75,9 @@ type options struct {
 	vault   study.KeyVault
 	// everytime answers timetable links; nil leaves the service without one.
 	everytime *everytime.Client
+	// local are local CLI providers, run by delegate.
+	local    []providers.Info
+	delegate func(provider, model string) agent.Delegate
 }
 
 // testDesktopOrigin is where the desktop backend of a test listens.
@@ -122,7 +125,7 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: providers.List(), NewProvider: opts.provider, Everytime: opts.everytime}
+	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: append(providers.List(), opts.local...), NewProvider: opts.provider, Everytime: opts.everytime, Delegate: opts.delegate}
 	e.origin = testOrigin
 	if opts.desktop != nil {
 		user, err := st.SignIn(context.Background(), "desktop", "local@desktop")

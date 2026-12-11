@@ -112,24 +112,54 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	return handlers
 }
 
-// jobProvider opens the job owner's key for the provider the job names and
-// builds the provider with it.
-func (s *Service) jobProvider(ctx context.Context, us *store.UserStore, job queue.Job, name string) (llm.Provider, providers.Info, string, error) {
+// jobModel is what the runs of a job go to: a provider built with the owner's
+// key, or a local CLI that takes each run whole.
+type jobModel struct {
+	info     providers.Info
+	model    string
+	provider llm.Provider
+	delegate agent.Delegate
+}
+
+// input sends a run to the job's model.
+func (m jobModel) input(in agent.Input) agent.Input {
+	in.Provider, in.Model, in.Delegate = m.provider, m.model, m.delegate
+	return in
+}
+
+// jobModel opens the job owner's key for the provider the job names and
+// builds the provider with it. A local CLI has no key: its row only says the
+// owner turned it on, and which model to ask for.
+func (s *Service) jobModel(ctx context.Context, us *store.UserStore, job queue.Job, name string) (jobModel, error) {
+	unknown := &queue.Failure{Code: "unknown_provider", Message: "This provider is not available."}
+	info, ok := s.provider(name)
+	if ok && info.Local {
+		model, _, err := us.SealedKey(ctx, name)
+		if errors.Is(err, store.ErrNotFound) {
+			return jobModel{}, &queue.Failure{Code: "cli_off", Message: "This local CLI is not turned on."}
+		}
+		if err != nil {
+			return jobModel{}, err
+		}
+		if s.Delegate == nil {
+			return jobModel{}, unknown
+		}
+		return jobModel{info: info, model: model, delegate: s.Delegate(name, model)}, nil
+	}
 	key, model, err := s.openKey(ctx, us, name)
 	if errors.Is(err, errNoKey) {
-		return nil, providers.Info{}, "", &queue.Failure{Code: "key_missing", Message: "No API key is stored for this provider."}
+		return jobModel{}, &queue.Failure{Code: "key_missing", Message: "No API key is stored for this provider."}
 	}
 	if err != nil {
 		// A key sealed under another master key. Logged without the key or its row.
 		log.Printf("study: job %d: stored key cannot be opened", job.ID)
-		return nil, providers.Info{}, "", &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
+		return jobModel{}, &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
 	}
-	info, _ := s.provider(name)
 	provider, err := s.NewProvider(name, key)
 	if err != nil {
-		return nil, providers.Info{}, "", &queue.Failure{Code: "unknown_provider", Message: "This provider is not available."}
+		return jobModel{}, unknown
 	}
-	return provider, info, model, nil
+	return jobModel{info: info, model: model, provider: provider}, nil
 }
 
 // run executes one job: load the materials under the owner's scope, split
@@ -158,17 +188,17 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	provider, info, model, err := s.jobProvider(ctx, us, job, in.Provider)
+	m, err := s.jobModel(ctx, us, job, in.Provider)
 	if err != nil {
 		return nil, err
 	}
 
-	budget := partBudget(info.ContextWindow(model), kind.Limits.MaxOutputTokens)
+	budget := partBudget(m.info.ContextWindow(m.model), kind.Limits.MaxOutputTokens)
 	if budget < 2_000 {
 		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
 	}
 	parts := Plan(materials, budget)
-	out := JobOutput{Provider: in.Provider, Model: model, Parts: len(parts)}
+	out := JobOutput{Provider: in.Provider, Model: m.model, Parts: len(parts)}
 	spend := func(res *agent.Result) {
 		if res != nil {
 			out.InputTokens += res.Usage.InputTokens
@@ -189,11 +219,14 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 		if k.Limits.MaxTokens <= 0 {
 			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
 		}
-		res, err := agent.Run(ctx, agent.Input{
-			Provider: provider, Model: model, Kind: k,
-			Toolbox: partTools(part, i, len(parts)),
-			Task:    fmt.Sprintf("%s\nThis run covers part %d of %d.", heading, i+1, len(parts)),
-		})
+		task := fmt.Sprintf("%s\nThis run covers part %d of %d.", heading, i+1, len(parts))
+		tools := partTools(part, i, len(parts))
+		if m.delegate != nil {
+			// A local CLI cannot call these tools: it gets what they hold.
+			task += "\n\n" + toolOutputs(ctx, tools, part)
+			tools = nil
+		}
+		res, err := agent.Run(ctx, m.input(agent.Input{Kind: k, Toolbox: tools, Task: task}))
 		spend(res)
 		if err != nil {
 			return nil, failure(job, err)
@@ -208,8 +241,8 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 		}
 		// A merge call holds the partial results once and reads no tools, so it
 		// may use the window up to the same safety margin without the part cap.
-		mergeBudget := (info.ContextWindow(model) - kind.Limits.MaxOutputTokens - overheadTokens) / 2
-		res, err := agent.Merge(ctx, agent.Input{Provider: provider, Model: model, Kind: k, Task: string(heading)}, results, mergeBudget)
+		mergeBudget := (m.info.ContextWindow(m.model) - kind.Limits.MaxOutputTokens - overheadTokens) / 2
+		res, err := agent.Merge(ctx, m.input(agent.Input{Kind: k, Task: string(heading)}), results, mergeBudget)
 		spend(res)
 		if err != nil {
 			return nil, failure(job, err)
