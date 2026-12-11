@@ -30,6 +30,21 @@ fi
 if [ ! -e "$ACH_HOME/data/profile.md" ]; then
 	ach init > /dev/null || echo "contest-harness: ach init failed" >&2
 fi
+# Every start: this deployment's rules for the sessions, which the fork's
+# agents read before their own (documents, the owner's details, the final
+# PDFs). They are the image's: a change made in the volume lasts until the
+# next start, a change that is to stay is made in the repository.
+install -m 600 /opt/contest-harness/local-rules.md "$ACH_HOME/data/local-rules.md"
+# The owner's submission details and signature, outside the harness checkout
+# and any git repository. The owner writes both (docs/contest-harness.md);
+# here only the directory and, when there is none, the empty form. What is in
+# the directory is never read or replaced.
+mkdir -p /data/owner
+chmod 700 /data/owner
+if [ ! -e /data/owner/submission.md ]; then
+	install -m 600 /opt/contest-harness/owner-submission.md /data/owner/submission.md
+	echo "contest-harness: installed the empty form /data/owner/submission.md"
+fi
 
 # The checkout as omp's extension package (agents, skill, /contest commands).
 # Local and idempotent; a failure is reported by `ach doctor`, not fatal here.

@@ -1,0 +1,79 @@
+#!/bin/sh
+# doc-to-pdf [-o DIR] FILE...
+#
+# Converts documents to PDF: HWP, HWPX and HML with rhwp (`rhwp export-pdf`),
+# everything else (DOCX, ODT, PPTX, XLSX, ...) with LibreOffice, headless
+# (`soffice --headless --convert-to pdf`). Each PDF is written next to its
+# source, or into DIR, and its page count is printed. In the contest-harness
+# image as /usr/local/bin/doc-to-pdf; local-rules.md tells the sessions to
+# convert with it.
+#
+# The container has 4.5 GB for everything in it, so: one conversion at a time
+# (a lock; a second caller waits), each bounded in time (DOC_TO_PDF_SECONDS,
+# 300 by default). LibreOffice starts anew for every file, with a profile
+# under /tmp that holds nothing between container starts.
+#
+# Exit status: 0 when every file was converted; 1 otherwise (124 when the
+# time ran out).
+set -eu
+
+usage() {
+	echo "usage: doc-to-pdf [-o output directory] file..." >&2
+	exit 2
+}
+outdir=
+while getopts o: opt; do
+	case $opt in
+	o) outdir=$OPTARG ;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+[ $# -ge 1 ] || usage
+seconds=${DOC_TO_PDF_SECONDS:-300}
+case $seconds in '' | *[!0-9]*) echo "doc-to-pdf: DOC_TO_PDF_SECONDS must be a whole number" >&2; exit 2 ;; esac
+
+for file; do
+	[ -f "$file" ] || { echo "doc-to-pdf: not a file: $file" >&2; exit 1; }
+	base=$(basename -- "$file")
+	stem=${base%.*}
+	case $base in *.pdf | *.PDF) echo "doc-to-pdf: $file is a PDF already" >&2; exit 1 ;; esac
+	dir=${outdir:-$(dirname -- "$file")}
+	# For the converter, a name that cannot be taken for an option.
+	case $file in /*) arg=$file ;; *) arg=./$file ;; esac
+	mkdir -p -- "$dir"
+	# A converter may end with 0 having converted nothing, and overwrites what
+	# is there. So it writes into a directory of its own, and only a PDF that
+	# appears there counts.
+	tmp=$(mktemp -d -- "$dir/.doc-to-pdf.XXXXXX")
+	status=0
+	case $base in
+	*.[hH][wW][pP] | *.[hH][wW][pP][xX] | *.[hH][mM][lL])
+		flock -w 1800 /tmp/doc-to-pdf.lock \
+			timeout -k 10 "$seconds" \
+			rhwp export-pdf "$arg" -o "$tmp/$stem.pdf" > "$tmp/log" 2>&1 || status=$?
+		;;
+	*)
+		flock -w 1800 /tmp/doc-to-pdf.lock \
+			timeout -k 10 "$seconds" \
+			soffice -env:UserInstallation=file:///tmp/doc-to-pdf-profile \
+			--headless --norestore --nolockcheck --nodefault \
+			--convert-to pdf --outdir "$tmp" "$arg" > "$tmp/log" 2>&1 || status=$?
+		;;
+	esac
+	if [ "$status" = 0 ] && [ -s "$tmp/$stem.pdf" ]; then
+		mv -f -- "$tmp/$stem.pdf" "$dir/$stem.pdf"
+		rm -rf -- "$tmp"
+		pages=$(pdfinfo -- "$dir/$stem.pdf" 2> /dev/null | sed -n 's/^Pages: *//p')
+		echo "$dir/$stem.pdf: ${pages:-?} page(s)"
+	else
+		sed 's/^/doc-to-pdf: converter: /' "$tmp/log" >&2 || true
+		rm -rf -- "$tmp"
+		if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+			echo "doc-to-pdf: $file: not converted within $seconds s" >&2
+			exit 124
+		fi
+		echo "doc-to-pdf: $file: no PDF came out (converter exit status $status)" >&2
+		exit 1
+	fi
+done

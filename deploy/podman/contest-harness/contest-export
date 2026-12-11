@@ -12,13 +12,19 @@ it has), and as contest it asks the harness in the container:
     ach board --json              rewrites BOARD.md from the registry, prints its path
     head BOARD.md                 the board's "user attention" table
     ach approval-status <id>      for the entries in awaiting_approval only: the
-                                  token an approval is bound to, and whether the
-                                  owner may approve now
+                                  token an approval is bound to, whether the
+                                  owner may approve now or has, and the files
+                                  of the readiness record
+    python3 -c <MEASURE>          for those entries: the size and the pages of
+                                  the record's PDFs (the final files the owner
+                                  reads before approving; contest-command's
+                                  fetch_final hands one out)
 
 `ach approval-status` hashes the contest's files and scans its folder and git
 history on every call. So it is asked last, for at most MAX_APPROVALS entries
 and only while time is left: an entry it was not asked about, or did not
-answer for, leaves with an empty token and "approval_eligible": false.
+answer for, leaves with an empty token, "approval_eligible": false and no
+final files.
 
 Everything the container prints may be written by an agent that someone else
 steers. So no shell sees any of it, the amount read is bounded, each field of
@@ -86,6 +92,9 @@ MAX_TEXT = 300
 MAX_ATTENTION = 500
 MAX_APPROVALS = 20  # entries `ach approval-status` is asked about
 MAX_STATUS = 1024 * 1024  # what it may print for one
+MAX_FINALS = 20  # PDFs of one readiness record that are listed
+MAX_FILE = 15 * 1024 * 1024  # contest-command's fetch_final hands out no larger file
+CONTESTS_ROOT = "/data/contests"  # inside the container
 
 STATES = (
     "discovered", "gate_pass", "rejected", "hold", "routed", "running", "plan_review",
@@ -107,9 +116,53 @@ ATTENTION_ROW = re.compile(
     r"\| `([a-z0-9-]{1,100})` \| [a-z_]{1,32} \| ([a-z0-9_:]{1,64}(?:, [a-z0-9_:]{1,64}){0,15}|-) \| ([a-z0-9_]{1,64}) \| [^|]{0,64} \|\Z"
 )
 TOKEN = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
+SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+FOLDER = re.compile(r"/data/contests/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z")
 # The reason codes of `ach approval-status` that do not stand in the way of the
 # owner's own approval: the one that only says no delegation covers the contest.
 NOT_THE_OWNERS = {"delegation_not_granted"}
+# An entry in awaiting_approval that `ach approval-status` said nothing usable about.
+NO_APPROVAL = {"request_token": "", "approval_eligible": False, "approved": False, "final_files": []}
+
+# Runs in the container, as `python3 -I -c MEASURE`: {"root", "folder", "most",
+# "files": [{"path", "sha256"}]} on stdin, [{"size", "pages"}] in that order
+# on stdout. size: the file's bytes when it is a PDF inside the folder with
+# that SHA-256 (or just its size, unread, when it is larger than "most"), else
+# null. pages: as pdfinfo counts them, null when it cannot.
+MEASURE = r'''
+import hashlib, json, os, subprocess, sys
+
+req = json.load(sys.stdin)
+most, rows = req["most"], []
+folder = os.path.realpath(req["folder"])
+inside = os.path.dirname(folder) == os.path.realpath(req["root"]) and os.path.isdir(folder)
+for item in req["files"]:
+    row = {"size": None, "pages": None}
+    rows.append(row)
+    try:
+        full = os.path.realpath(os.path.join(folder, item["path"]))
+        if not inside or not full.startswith(folder + os.sep):
+            continue
+        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(fd)
+            if info.st_mode & 0o170000 != 0o100000:
+                continue
+            if info.st_size > most:
+                row["size"] = info.st_size
+                continue
+            data = f.read(most + 1)
+        if len(data) > most or hashlib.sha256(data).hexdigest() != item["sha256"] or not data.startswith(b"%PDF-"):
+            continue
+        row["size"] = len(data)
+        out = subprocess.run(["pdfinfo", "-"], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
+        for line in out.splitlines():
+            if line.startswith(b"Pages:"):
+                row["pages"] = int(line.split()[1])
+    except (OSError, ValueError, IndexError, KeyError, TypeError, subprocess.SubprocessError):
+        pass
+json.dump(rows, sys.stdout)
+'''
 STATE = re.compile(r"[a-z][a-z-]{0,31}\Z")
 HEALTH = re.compile(r"\((healthy|unhealthy|starting)\)")
 
@@ -202,20 +255,61 @@ def score(scores):
     return {"stage": stage, "total": total, "target": target, "verdict": verdict}
 
 
+def final_name(path):
+    """The name a file of the readiness record is shown under: the last part of PATH, when that is a PDF's name; else None."""
+    if not isinstance(path, str) or len(path) > 1024:
+        return None
+    name = "".join(
+        ch for ch in path.rsplit("/", 1)[-1] if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and ch != "\\"
+    ).strip()
+    return name if 4 < len(name) <= 200 and name.lower().endswith(".pdf") else None
+
+
 def approval(status):
-    """(request_token, approval_eligible) from what `ach approval-status` printed (parsed)."""
+    """(the entry's request_token, approval_eligible and approved; the PDFs of its readiness record as [(path, name, sha256)])
+    from what `ach approval-status` printed (parsed)."""
     if not isinstance(status, dict):
-        return "", False
+        return dict(NO_APPROVAL), []
     token, reasons = status.get("request_token"), status.get("reasons")
     if not isinstance(token, str) or not TOKEN.match(token):
-        return "", False
-    return token, isinstance(reasons, list) and all(isinstance(r, str) for r in reasons) and not set(reasons) - NOT_THE_OWNERS
+        return dict(NO_APPROVAL), []
+    record = status.get("readiness")
+    listed = record.get("artifacts") if isinstance(record, dict) else None
+    files = []
+    for item in listed if isinstance(listed, list) else []:
+        path, digest = (item.get("path"), item.get("sha256")) if isinstance(item, dict) else (None, None)
+        name = final_name(path)
+        if name and isinstance(digest, str) and SHA256.match(digest) and len(files) < MAX_FINALS:
+            files.append((path, name, digest))
+    return {
+        "request_token": token,
+        "approval_eligible": isinstance(reasons, list) and all(isinstance(r, str) for r in reasons) and not set(reasons) - NOT_THE_OWNERS,
+        "approved": status.get("submit_approval_valid") is True,
+        "final_files": [],
+    }, files
+
+
+def finals(files, measured):
+    """The contract's final_files for approval()'s FILES and what MEASURE printed about them (parsed), in the same order."""
+    if not isinstance(measured, list) or len(measured) != len(files):
+        measured = [None] * len(files)
+    out = []
+    for (_, name, digest), row in zip(files, measured):
+        size, pages = (row.get("size"), row.get("pages")) if isinstance(row, dict) else (None, None)
+        size = size if type(size) is int and 0 < size <= 10**12 else None
+        out.append({
+            "name": name,
+            "sha256": digest,
+            "size": size,
+            "pages": pages if type(pages) is int and 0 < pages <= 100000 and size is not None and size <= MAX_FILE else None,
+        })
+    return out
 
 
 def entry(raw, approvals):
     """(the contract's entry, when it last changed) for one registry entry, else None.
 
-    APPROVALS maps the id of an entry in awaiting_approval to its approval().
+    APPROVALS maps the id of an entry in awaiting_approval to the four fields it carries besides.
     """
     if not isinstance(raw, dict):
         return None
@@ -245,7 +339,7 @@ def entry(raw, approvals):
         "updated_at": updated,
     }
     if state == "awaiting_approval":
-        item["request_token"], item["approval_eligible"] = approvals.get(ident, ("", False))
+        item.update(approvals.get(ident, NO_APPROVAL))
     return item, updated_at
 
 
@@ -320,20 +414,28 @@ def build(listing, board, now, approvals=None, host=None):
     return out
 
 
-def harness(argv, deadline, env, step, limit=MAX_INPUT):
-    """What ARGV prints in the container, at most LIMIT bytes, by DEADLINE."""
+def harness(argv, deadline, env, step, limit=MAX_INPUT, stdin=None):
+    """What ARGV prints in the container, at most LIMIT bytes, by DEADLINE. STDIN (bytes) is its standard input."""
     left = deadline - time.monotonic()
     if left < 2:
         raise Failure("timeout")
     # timeout inside too: killing podman here does not end the command there.
-    command = ["/usr/bin/podman", "exec", CONTAINER, "timeout", "-k", "2", str(int(left)), *argv]
+    command = ["/usr/bin/podman", "exec", *(["-i"] if stdin is not None else []), CONTAINER, "timeout", "-k", "2", str(int(left)), *argv]
+    source = subprocess.DEVNULL
     try:
+        if stdin is not None:
+            source = os.memfd_create("contest-export", os.MFD_CLOEXEC)
+            os.write(source, stdin)
+            os.lseek(source, 0, os.SEEK_SET)
         child = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            command, stdin=source, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=env, cwd="/", start_new_session=True,
         )
     except OSError:
         raise Failure("container_unavailable") from None
+    finally:
+        if source != subprocess.DEVNULL:
+            os.close(source)
 
     def stop(code):
         try:
@@ -378,7 +480,7 @@ def parsed(data, step):
 
 
 def approvals(listing, deadline, env):
-    """{id: approval()} for the entries of LISTING in awaiting_approval, as far as the time goes."""
+    """{id: the four fields} for the entries of LISTING in awaiting_approval, as far as the time goes."""
     found = {}
     for raw in listing if isinstance(listing, list) else []:
         if len(found) == MAX_APPROVALS:
@@ -390,7 +492,16 @@ def approvals(listing, deadline, env):
             continue
         try:
             status = harness(["ach", "approval-status", ident, "--json"], deadline, env, "approval", MAX_STATUS)
-            found[ident] = approval(parsed(status, "approval"))
+            found[ident], files = approval(parsed(status, "approval"))
+            if not files:
+                continue
+            found[ident]["final_files"] = finals(files, None)  # what stays when the files cannot be measured
+            folder = raw.get("folder")
+            if not isinstance(folder, str) or not FOLDER.match(folder):
+                continue
+            request = {"root": CONTESTS_ROOT, "folder": folder, "most": MAX_FILE, "files": [{"path": p, "sha256": d} for p, _, d in files]}
+            measured = harness(["python3", "-I", "-c", MEASURE], deadline, env, "final", MAX_STATUS, encode(request))
+            found[ident]["final_files"] = finals(files, parsed(measured, "final"))
         except Failure as failure:
             if failure.code in ("timeout", "container_unavailable"):
                 break  # the document leaves without the rest
