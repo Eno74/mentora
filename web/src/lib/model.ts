@@ -130,6 +130,9 @@ export interface Meeting {
 }
 
 export interface CourseInfo {
+  /** The course number with its section (학수번호), by which a timetable imported again recognizes the course. */
+  code: string;
+  professor: string;
   overview: string;
   textbook: string;
   goal: Goal;
@@ -202,6 +205,42 @@ export interface Applied {
   events_added: number;
   weeks_added: number;
   proposed: number;
+}
+
+/** A course of the student's that a timetable subject with the same course number would update. */
+export interface TimetableMatch {
+  id: number;
+  name: string;
+  meetings: Meeting[];
+}
+
+export interface TimetableSubject {
+  name: string;
+  code: string;
+  professor: string;
+  meetings: Meeting[];
+  match: TimetableMatch | null;
+}
+
+/** A timetable shared from Everytime, read but not stored. `year` is 0 and `semester` '' when not given. */
+export interface Timetable {
+  year: number;
+  semester: string;
+  subjects: TimetableSubject[];
+}
+
+/** A confirmed subject: a new course when `course_id` is 0, else the course it updates. */
+export interface TimetableCourse {
+  course_id: number;
+  name: string;
+  code: string;
+  professor: string;
+  meetings: Meeting[];
+}
+
+export interface TimetableApplied {
+  created: number;
+  updated: number;
 }
 
 export type BlockKind = 'sleep' | 'work' | 'other';

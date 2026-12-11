@@ -7,14 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
+	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	"harness/internal/agent"
+	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/llm/providers"
@@ -243,4 +247,44 @@ func syllabusFrom(text string) map[string]any {
 		"meetings": []map[string]any{{"weekday": 2, "start": "10:30", "end": "11:45", "place": ""}},
 		"weeks":    weeks, "events": events,
 	}
+}
+
+// everytimeClient answers every Everytime link with a made-up timetable,
+// without the network. The identifier picks another answer: "private" is a
+// timetable for friends only, "missing" one that does not exist, "broken" an
+// endpoint that changed.
+func everytimeClient() *everytime.Client {
+	c := everytime.New()
+	c.HTTP.Transport = devEverytime{}
+	return c
+}
+
+type devEverytime struct{}
+
+const devTimetable = `<?xml version="1.0" encoding="UTF-8"?>
+<response><table year="2026" semester="2">
+<subject><internal value="DEV2010-01"/><name value="자료구조"/><professor value="김개발"/>
+<time value="월(1 ~ 3), 수(1 ~ 3)"><data day="0" starttime="108" endtime="126" place="개발관 101"/><data day="2" starttime="108" endtime="126" place="개발관 101"/></time></subject>
+<subject><internal value="DEV1001-03"/><name value="글쓰기와 소통"/><professor value="이개발"/>
+<time value="화(5 ~ 6)"><data day="1" starttime="156" endtime="174" place="개발관 B1"/></time></subject>
+<subject><internal value="DEV3001-01"/><name value="원격 강좌"/><professor value=""/><time value=""/></subject>
+</table></response>`
+
+func (devEverytime) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	form, _ := url.ParseQuery(string(body))
+	status, answer := http.StatusOK, devTimetable
+	switch form.Get("identifier") {
+	case "private":
+		answer = "<response>-2</response>"
+	case "missing":
+		answer = "<response>-1</response>"
+	case "broken":
+		status, answer = http.StatusServiceUnavailable, "<html>점검 중</html>"
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"text/xml"}}, Body: io.NopCloser(strings.NewReader(answer)), Request: r}, nil
 }

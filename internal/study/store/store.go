@@ -221,9 +221,14 @@ type Course struct {
 }
 
 func (u *UserStore) CreateCourse(ctx context.Context, name string) (Course, error) {
+	return insertCourse(ctx, u.db, name)
+}
+
+// insertCourse adds a course; ErrLimit when the user has MaxCourses.
+func insertCourse(ctx context.Context, db tenant.DB, name string) (Course, error) {
 	c := Course{Name: name}
 	// One statement, so two requests at once cannot both slip under the limit.
-	err := u.db.QueryRow(ctx, `INSERT INTO courses (user_id, name, created_at)
+	err := db.QueryRow(ctx, `INSERT INTO courses (user_id, name, created_at)
 		SELECT ?1, ?2, ?3 WHERE (SELECT COUNT(*) FROM courses WHERE user_id = ?1) < ?4
 		RETURNING id, created_at`, name, now(), MaxCourses).Scan(&c.ID, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {

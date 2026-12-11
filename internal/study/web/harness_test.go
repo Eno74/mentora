@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"harness/internal/agent"
+	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/llm/providers"
@@ -72,6 +73,8 @@ type options struct {
 	// and this launch token; newEnv fills in the account.
 	desktop *Desktop
 	vault   study.KeyVault
+	// everytime answers timetable links; nil leaves the service without one.
+	everytime *everytime.Client
 }
 
 // testDesktopOrigin is where the desktop backend of a test listens.
@@ -119,7 +122,7 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: providers.List(), NewProvider: opts.provider}
+	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: providers.List(), NewProvider: opts.provider, Everytime: opts.everytime}
 	e.origin = testOrigin
 	if opts.desktop != nil {
 		user, err := st.SignIn(context.Background(), "desktop", "local@desktop")

@@ -19,6 +19,10 @@ const (
 	maxEvents   = 60
 	maxGrades   = 20
 	maxMeetings = 14
+	// maxCode and maxProfessor bound a course number (학수번호) and a
+	// professor's name.
+	maxCode      = 40
+	maxProfessor = 60
 )
 
 var (
@@ -81,11 +85,13 @@ func invalidSyllabus(format string, args ...any) *Problem {
 // the student sees a blank to fill in. materials are the IDs a week may link.
 func normalize(in store.Syllabus, strict bool, materials map[int64]bool) (store.Syllabus, error) {
 	out := store.Syllabus{CourseInfo: store.CourseInfo{
-		Overview: cleanText(in.Overview, 2000),
-		Textbook: cleanText(in.Textbook, 300),
-		Goal:     in.Goal,
-		Grading:  []store.Grade{},
-		Meetings: []store.Meeting{},
+		Code:      cleanName(in.Code, maxCode),
+		Professor: cleanName(in.Professor, maxProfessor),
+		Overview:  cleanText(in.Overview, 2000),
+		Textbook:  cleanText(in.Textbook, 300),
+		Goal:      in.Goal,
+		Grading:   []store.Grade{},
+		Meetings:  []store.Meeting{},
 	}, Weeks: []store.Week{}, Events: []store.Event{}}
 	if !slices.Contains(goals, out.Goal) {
 		if strict {
@@ -108,20 +114,11 @@ func normalize(in store.Syllabus, strict bool, materials map[int64]bool) (store.
 			out.Grading = append(out.Grading, g)
 		}
 	}
-	for _, m := range in.Meetings {
-		start, ok1 := clockMinutes(m.Start)
-		end, ok2 := clockMinutes(m.End)
-		if m.Weekday < 0 || m.Weekday > 6 || !ok1 || !ok2 || end <= start {
-			if strict {
-				return out, invalidSyllabus("A class time needs a weekday and a start before its end.")
-			}
-			continue
-		}
-		m.Place = cleanName(m.Place, 60)
-		if len(out.Meetings) < maxMeetings {
-			out.Meetings = append(out.Meetings, m)
-		}
+	meetings, err := normalizeMeetings(in.Meetings, strict)
+	if err != nil {
+		return out, err
 	}
+	out.Meetings = meetings
 	seen := map[int]bool{}
 	for _, w := range in.Weeks {
 		if w.Week < 1 || w.Week > maxWeeks || seen[w.Week] {
@@ -191,6 +188,29 @@ func normalize(in store.Syllabus, strict bool, materials map[int64]bool) (store.
 		}
 		if len(out.Events) < maxEvents {
 			out.Events = append(out.Events, e)
+		}
+	}
+	return out, nil
+}
+
+// normalizeMeetings checks and tidies class times the way normalize does.
+func normalizeMeetings(in []store.Meeting, strict bool) ([]store.Meeting, error) {
+	out := []store.Meeting{}
+	if strict && len(in) > maxMeetings {
+		return out, invalidSyllabus("Too many rows.")
+	}
+	for _, m := range in {
+		start, ok1 := clockMinutes(m.Start)
+		end, ok2 := clockMinutes(m.End)
+		if m.Weekday < 0 || m.Weekday > 6 || !ok1 || !ok2 || end <= start {
+			if strict {
+				return out, invalidSyllabus("A class time needs a weekday and a start before its end.")
+			}
+			continue
+		}
+		m.Place = cleanName(m.Place, 60)
+		if len(out) < maxMeetings {
+			out = append(out, m)
 		}
 	}
 	return out, nil

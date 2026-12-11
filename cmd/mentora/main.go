@@ -28,6 +28,7 @@ import (
 
 	"harness/internal/desktop"
 	"harness/internal/desktop/gdrive"
+	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/providers"
 	"harness/internal/queue"
@@ -146,6 +147,7 @@ func run() error {
 	svc := &study.Service{
 		Store: st, Queue: jobs, Vault: vault, Files: files, Providers: providers.List(),
 		NewProvider: func(name, apiKey string) (llm.Provider, error) { return providers.New(name, apiKey, nil) },
+		Everytime:   everytime.New(),
 	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

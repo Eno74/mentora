@@ -84,7 +84,7 @@ func run() error {
 		return fmt.Errorf("open materials directory: %w", err)
 	}
 	list, build := providerSet()
-	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build}
+	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build, Everytime: everytimeClient()}
 	server, err := web.New(web.Config{
 		PublicURL: os.Getenv("STUDY_PUBLIC_URL"),
 		Google:    google,

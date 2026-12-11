@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/providers"
 	"harness/internal/queue"
@@ -48,6 +49,9 @@ type Service struct {
 	// NewProvider builds the provider called name for one API key. Production
 	// passes providers.New; a dev build adds its fake.
 	NewProvider func(name, apiKey string) (llm.Provider, error)
+	// Everytime reads timetables shared from Everytime: everytime.New() in
+	// production, a stand-in in tests and the dev build.
+	Everytime *everytime.Client
 }
 
 // Problem is a refusal the user can act on. Message is fixed English text for

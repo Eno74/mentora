@@ -10,6 +10,7 @@ import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/Planner
 import { LecturePage } from './pages/LecturePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
+import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
 
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
@@ -97,7 +98,7 @@ export default function App() {
           학습 노트
         </a>
         <nav>
-          <a href="#/" aria-current={route.page === 'courses' ? 'page' : undefined}>
+          <a href="#/" aria-current={['courses', 'timetable'].includes(route.page) ? 'page' : undefined}>
             과목
           </a>
           <a
@@ -129,6 +130,7 @@ export default function App() {
           <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
         )}
         {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
+        {route.page === 'timetable' && <TimetableImportPage />}
         {route.page === 'planner' && <PlannerPage />}
         {route.page === 'replan' && <ReplanPage />}
         {route.page === 'calendar' && <CalendarPage />}

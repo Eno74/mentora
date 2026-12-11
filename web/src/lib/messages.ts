@@ -20,6 +20,14 @@ const problems: Record<string, string> = {
     '올릴 수 없는 파일 형식입니다. 자료는 PDF와 텍스트(.txt, .md), 강의계획서는 PDF·텍스트와 그림(PNG, JPEG, WebP)을 받습니다.',
   syllabus_too_long: '강의계획서로 읽기에는 너무 깁니다. 강의 자료라면 자료로 올리세요.',
   invalid_syllabus: '입력한 값 중 형식이 맞지 않는 것이 있습니다. 날짜, 시각, 주 번호, 비율을 확인하세요.',
+  invalid_timetable_link:
+    '에브리타임 시간표 링크가 아닙니다. 에브리타임에서 시간표의 공유 링크(https://everytime.kr/@…)를 복사해 그대로 붙여 넣으세요.',
+  timetable_not_found: '이 링크의 시간표를 찾을 수 없습니다. 링크를 끝까지 복사했는지 확인하세요.',
+  timetable_private:
+    '이 시간표는 친구에게만 공개되어 있어 가져올 수 없습니다. 에브리타임에서 시간표 공개 범위를 "전체 공개"로 바꾸거나 시간표 캡처를 올리세요.',
+  timetable_unavailable: '에브리타임에서 시간표를 가져오지 못했습니다. 잠시 뒤 다시 시도하거나 시간표 캡처를 올리세요.',
+  timetable_empty: '이 시간표에는 과목이 없습니다.',
+  invalid_timetable: '가져올 과목을 하나 이상 고르고, 한 과목에 시간표 과목을 둘 이상 넣지 마세요.',
   invalid_time:
     '시간 설정을 확인하세요. 하루는 1시간 이상, 하루 공부는 30분에서 16시간 사이이고, 막힌 시간에는 요일을 하나 이상 골라야 합니다.',
   invalid_request: '요청 형식이 맞지 않습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',

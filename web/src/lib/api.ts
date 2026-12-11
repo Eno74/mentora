@@ -18,6 +18,9 @@ import type {
   StoredKey,
   Syllabus,
   SyllabusImport,
+  Timetable,
+  TimetableApplied,
+  TimetableCourse,
   WidgetToken,
 } from './model.ts';
 
@@ -136,6 +139,8 @@ export const api = {
     json<Job>('POST', `/api/courses/${courseId}/imports/${importId}/extract`, { provider, today }),
   acceptChange: (id: number) => send<void>('POST', `/api/changes/${id}/accept`),
   rejectChange: (id: number) => send<void>('POST', `/api/changes/${id}/reject`),
+  everytimeTimetable: (link: string) => json<Timetable>('POST', '/api/timetables/everytime', { link }),
+  applyTimetable: (courses: TimetableCourse[]) => json<TimetableApplied>('POST', '/api/timetables/apply', { courses }),
 
   planner: (from: string, to: string, today: string) =>
     send<Planner>('GET', `/api/planner?from=${from}&to=${to}&today=${today}`),

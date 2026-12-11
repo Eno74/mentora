@@ -37,7 +37,7 @@ type Lists = 'grading' | 'meetings' | 'weeks' | 'events';
 type EditorState = Omit<Syllabus, Lists> & { [K in Lists]: (Syllabus[K][number] & { _k: number })[] };
 
 let lastKey = 0;
-function withKey<T>(row: T): T & { _k: number } {
+export function withKey<T>(row: T): T & { _k: number } {
   lastKey += 1;
   return { ...row, _k: lastKey };
 }
@@ -78,6 +78,64 @@ function emptyEvent(): CourseEvent {
   };
 }
 
+export type KeyedMeeting = Meeting & { _k: number };
+
+/** The rows of a course's weekly class times, with buttons to add and remove one. */
+export function MeetingsFields({
+  meetings,
+  onChange,
+}: {
+  meetings: KeyedMeeting[];
+  onChange: (meetings: KeyedMeeting[]) => void;
+}) {
+  const setMeeting = (i: number, patch: Partial<Meeting>) =>
+    onChange(meetings.map((m, j) => (j === i ? { ...m, ...patch } : m)));
+  return (
+    <>
+      {meetings.map((m, i) => (
+        <div className="inline-form edit-row" key={m._k}>
+          <label className="field">
+            <span>요일</span>
+            <select value={m.weekday} onChange={(e) => setMeeting(i, { weekday: Number(e.target.value) })}>
+              {WEEKDAYS.map((name, d) => (
+                <option key={name} value={d}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>시작</span>
+            <input type="time" required value={m.start} onChange={(e) => setMeeting(i, { start: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>끝</span>
+            <input type="time" required value={m.end} onChange={(e) => setMeeting(i, { end: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>강의실</span>
+            <input value={m.place} onChange={(e) => setMeeting(i, { place: e.target.value })} />
+          </label>
+          <button
+            type="button"
+            className="button button-quiet"
+            onClick={() => onChange(meetings.filter((_, j) => j !== i))}
+          >
+            빼기
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        className="button"
+        onClick={() => onChange([...meetings, withKey({ weekday: 1, start: '09:00', end: '10:15', place: '' })])}
+      >
+        수업 시간 추가
+      </button>
+    </>
+  );
+}
+
 /**
  * The form for a course's information. The confirm screen fills it with what was read from a syllabus, the
  * editor with what is saved; nothing is stored until the student presses the save button.
@@ -105,8 +163,6 @@ export function SyllabusEditor({
 
   const setGrade = (i: number, patch: Partial<Grade>) =>
     set({ grading: s.grading.map((g, j) => (j === i ? { ...g, ...patch } : g)) });
-  const setMeeting = (i: number, patch: Partial<Meeting>) =>
-    set({ meetings: s.meetings.map((m, j) => (j === i ? { ...m, ...patch } : m)) });
   const setWeek = (i: number, patch: Partial<Week>) =>
     set({ weeks: s.weeks.map((w, j) => (j === i ? { ...w, ...patch } : w)) });
   const setEvent = (i: number, patch: Partial<CourseEvent>) =>
@@ -129,49 +185,18 @@ export function SyllabusEditor({
           <span>교재</span>
           <input value={s.textbook} onChange={(e) => set({ textbook: e.target.value })} />
         </label>
+        <div className="inline-form">
+          <label className="field">
+            <span>학수번호</span>
+            <input maxLength={40} value={s.code} onChange={(e) => set({ code: e.target.value })} />
+          </label>
+          <label className="field">
+            <span>교수</span>
+            <input maxLength={60} value={s.professor} onChange={(e) => set({ professor: e.target.value })} />
+          </label>
+        </div>
         <h3>수업 시간</h3>
-        {s.meetings.map((m, i) => (
-          <div className="inline-form edit-row" key={m._k}>
-            <label className="field">
-              <span>요일</span>
-              <select value={m.weekday} onChange={(e) => setMeeting(i, { weekday: Number(e.target.value) })}>
-                {WEEKDAYS.map((name, d) => (
-                  <option key={name} value={d}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>시작</span>
-              <input type="time" required value={m.start} onChange={(e) => setMeeting(i, { start: e.target.value })} />
-            </label>
-            <label className="field">
-              <span>끝</span>
-              <input type="time" required value={m.end} onChange={(e) => setMeeting(i, { end: e.target.value })} />
-            </label>
-            <label className="field">
-              <span>강의실</span>
-              <input value={m.place} onChange={(e) => setMeeting(i, { place: e.target.value })} />
-            </label>
-            <button
-              type="button"
-              className="button button-quiet"
-              onClick={() => set({ meetings: s.meetings.filter((_, j) => j !== i) })}
-            >
-              빼기
-            </button>
-          </div>
-        ))}
-        <button
-          type="button"
-          className="button"
-          onClick={() =>
-            set({ meetings: [...s.meetings, withKey({ weekday: 1, start: '09:00', end: '10:15', place: '' })] })
-          }
-        >
-          수업 시간 추가
-        </button>
+        <MeetingsFields meetings={s.meetings} onChange={(meetings) => set({ meetings })} />
       </section>
 
       <section className="card">

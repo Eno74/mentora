@@ -2,7 +2,7 @@ import { type FormEvent, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
 import { dateTime, failureText, isActive, problemText, statusText } from '../lib/messages.ts';
-import type { CourseEvent, CourseHomeDetail, DateChange, Goal, Job, StoredKey } from '../lib/model.ts';
+import type { CourseEvent, CourseHomeDetail, DateChange, Goal, Job, Meeting, StoredKey } from '../lib/model.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
 
@@ -18,9 +18,9 @@ function scopeText(e: CourseEvent): string {
   return [weeks, e.scope_text].filter(Boolean).join(' · ');
 }
 
-/** The class times in one line, such as "화·목 10:30–11:45". */
-export function meetingsText(course: CourseHomeDetail): string {
-  return course.info.meetings.map((m) => `${WEEKDAYS[m.weekday]} ${m.start}–${m.end}`).join(' · ');
+/** The class times in one line, such as "화 10:30–11:45 · 목 10:30–11:45". */
+export function meetingsText(meetings: Meeting[]): string {
+  return meetings.map((m) => `${WEEKDAYS[m.weekday]} ${m.start}–${m.end}${m.place && ` ${m.place}`}`).join(' · ');
 }
 
 /**
@@ -78,7 +78,10 @@ export function CourseHome({
             과목 정보 고치기
           </a>
         </div>
-        {meetingsText(course) && <p className="muted">{meetingsText(course)}</p>}
+        {(course.info.code || course.info.professor) && (
+          <p className="muted">{[course.info.code, course.info.professor].filter(Boolean).join(' · ')}</p>
+        )}
+        {course.info.meetings.length > 0 && <p className="muted">{meetingsText(course.info.meetings)}</p>}
         <p>{course.info.overview || <span className="muted">아직 개요가 없습니다.</span>}</p>
         {course.info.textbook && <p className="muted">교재: {course.info.textbook}</p>}
         <h3>성적 비율</h3>
@@ -259,6 +262,10 @@ function SyllabusImport({
         강의계획서(PDF, 텍스트)나 시간표 캡처(PNG, JPEG, WebP)를 올리면 내 API 키로 과목 정보와 날짜를 읽습니다. 읽은
         값은 확인 화면에서 고친 뒤에야 저장되고, 이미 있는 날짜는 덮어쓰지 않고 변경 제안으로 남습니다. 그림은 그림을
         읽을 수 있는 모델에서만 됩니다.
+      </p>
+      <p className="muted">
+        에브리타임 시간표는 API 키 없이 공유 링크로 가져올 수 있습니다.{' '}
+        <a href="#/timetable">에타 시간표 링크로 가져오기</a>
       </p>
       {keys.length === 0 ? (
         <p className="notice">
