@@ -81,11 +81,12 @@ var syncedTables = []string{"courses", "materials", "jobs",
 	"course_settings", "lecture_notes", "lecture_note_blocks"}
 
 // migratedTables are the synced tables of store/migrations (002_planner.sql,
-// 003_lecture_notes.sql) in the order a pull inserts them (a row before the
-// rows that refer to it), with their columns besides user_id. Uploads waiting
-// to be read (course_imports) stay on the device.
+// 003_lecture_notes.sql, and the columns later migrations added to them) in
+// the order a pull inserts them (a row before the rows that refer to it),
+// with their columns besides user_id. Uploads waiting to be read
+// (course_imports) stay on the device.
 var migratedTables = []struct{ name, columns string }{
-	{"course_info", "course_id, overview, textbook, goal, grading, meetings, updated_at"},
+	{"course_info", "course_id, code, professor, overview, textbook, goal, grading, meetings, updated_at"},
 	{"course_weeks", "course_id, week, date, topic, question, material_ids"},
 	{"course_events", "id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at"},
 	{"course_changes", "id, course_id, event_id, week, title, old_date, old_time, new_date, new_time, source, status, created_at, decided_at"},
@@ -721,6 +722,35 @@ func pullMaterials(ctx context.Context, d *gdrive.Drive, dir string, refs map[st
 	return nil
 }
 
+// remoteColumns returns those of columns (a list such as "a, b") that the
+// copy's table has, in the same form; "" when it has no such table.
+func remoteColumns(ctx context.Context, tx *sql.Tx, table, columns string) (string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT p.name FROM remote.sqlite_master m, pragma_table_info(m.name, 'remote') p
+		WHERE m.type = 'table' AND m.name = ?`, table)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return "", err
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	var out []string
+	for _, c := range strings.Split(columns, ", ") {
+		if have[c] {
+			out = append(out, c)
+		}
+	}
+	return strings.Join(out, ", "), nil
+}
+
 // importData replaces the synced tables with those of the database copy at
 // path, in one transaction, and records the copy as the new base.
 func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, sum string, remoteChangedAt int64) error {
@@ -779,17 +809,19 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 	// The course information, the planner and the lecture notes. A copy from a version of the
 	// app before them has none of these tables; the course rows above took
 	// their course's information with them, and the user's own settings stay.
+	// A copy from a version before a column was added lacks that column; it
+	// keeps its default.
 	for _, t := range migratedTables {
-		var present bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM remote.sqlite_master WHERE type = 'table' AND name = ?)`, t.name).Scan(&present); err != nil {
+		columns, err := remoteColumns(ctx, tx, t.name, t.columns)
+		if err != nil {
 			return err
 		}
-		if !present {
+		if columns == "" {
 			continue
 		}
 		for _, stmt := range []string{
 			`DELETE FROM ` + t.name + ` WHERE user_id = ?1`,
-			`INSERT INTO ` + t.name + ` (user_id, ` + t.columns + `) SELECT ?1, ` + t.columns + ` FROM remote.` + t.name,
+			`INSERT INTO ` + t.name + ` (user_id, ` + columns + `) SELECT ?1, ` + columns + ` FROM remote.` + t.name,
 		} {
 			if _, err := tx.ExecContext(ctx, stmt, s.UserID); err != nil {
 				return fmt.Errorf("desktop: import the Drive copy: %w", err)

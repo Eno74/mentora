@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 
+	"harness/internal/everytime"
 	"harness/internal/llm"
 	"harness/internal/llm/providers"
 	"harness/internal/study/web"
@@ -17,6 +18,9 @@ func checkBuild(_ string, google web.Google) error {
 	}
 	return nil
 }
+
+// everytimeClient asks Everytime itself.
+func everytimeClient() *everytime.Client { return everytime.New() }
 
 // providerSet is the real providers and nothing else.
 func providerSet() ([]providers.Info, func(name, apiKey string) (llm.Provider, error)) {

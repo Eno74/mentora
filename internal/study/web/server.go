@@ -71,6 +71,8 @@ type Server struct {
 	authLimit   *rateLimiter
 	widgetLimit *rateLimiter
 	uploadLimit *rateLimiter
+	// timetableLimit bounds the requests an account has the service send to Everytime.
+	timetableLimit *rateLimiter
 
 	launchMu sync.Mutex
 	launched bool // the desktop launch token was used
@@ -107,9 +109,10 @@ func New(cfg Config, svc *study.Service) (*Server, error) {
 		// Sign-in is a login plus a callback per attempt. The widget limit also
 		// slows guessing a token, which is 256 random bits anyway. Uploads start
 		// a PDF worker each, so they are limited per account.
-		authLimit:   newRateLimiter(20, time.Minute),
-		widgetLimit: newRateLimiter(60, time.Minute),
-		uploadLimit: newRateLimiter(30, 10*time.Minute),
+		authLimit:      newRateLimiter(20, time.Minute),
+		widgetLimit:    newRateLimiter(60, time.Minute),
+		uploadLimit:    newRateLimiter(30, 10*time.Minute),
+		timetableLimit: newRateLimiter(20, 10*time.Minute),
 	}, nil
 }
 
@@ -148,6 +151,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/courses/{id}/imports/{import}/extract", s.authed(s.startExtract))
 	mux.HandleFunc("POST /api/changes/{id}/accept", s.authed(s.decideChange(true)))
 	mux.HandleFunc("POST /api/changes/{id}/reject", s.authed(s.decideChange(false)))
+	mux.HandleFunc("POST /api/timetables/everytime", s.authed(s.everytimeTimetable))
+	mux.HandleFunc("POST /api/timetables/apply", s.authed(s.applyTimetable))
 
 	mux.HandleFunc("GET /api/planner", s.authed(s.getPlanner))
 	mux.HandleFunc("PUT /api/planner/time", s.authed(s.saveTime))

@@ -30,13 +30,17 @@ type Meeting struct {
 	Place   string `json:"place"`
 }
 
-// CourseInfo is what a course's home shows above its week table.
+// CourseInfo is what a course's home shows above its week table. Code is the
+// course number with its section (학수번호), by which a timetable imported
+// again recognizes the course.
 type CourseInfo struct {
-	Overview string    `json:"overview"`
-	Textbook string    `json:"textbook"`
-	Goal     string    `json:"goal"` // "a_plus", "pass" or ""
-	Grading  []Grade   `json:"grading"`
-	Meetings []Meeting `json:"meetings"`
+	Code      string    `json:"code"`
+	Professor string    `json:"professor"`
+	Overview  string    `json:"overview"`
+	Textbook  string    `json:"textbook"`
+	Goal      string    `json:"goal"` // "a_plus", "pass" or ""
+	Grading   []Grade   `json:"grading"`
+	Meetings  []Meeting `json:"meetings"`
 }
 
 // Week is a row of the week table.
@@ -120,8 +124,8 @@ func courseExists(ctx context.Context, db tenant.DB, courseID int64) error {
 func (u *UserStore) CourseInfo(ctx context.Context, courseID int64) (CourseInfo, error) {
 	var info CourseInfo
 	var grading, meetings string
-	err := u.db.QueryRow(ctx, `SELECT overview, textbook, goal, grading, meetings FROM course_info WHERE user_id = ?1 AND course_id = ?2`, courseID).
-		Scan(&info.Overview, &info.Textbook, &info.Goal, &grading, &meetings)
+	err := u.db.QueryRow(ctx, `SELECT code, professor, overview, textbook, goal, grading, meetings FROM course_info WHERE user_id = ?1 AND course_id = ?2`, courseID).
+		Scan(&info.Code, &info.Professor, &info.Overview, &info.Textbook, &info.Goal, &grading, &meetings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CourseInfo{Grading: []Grade{}, Meetings: []Meeting{}}, nil
 	}
@@ -149,11 +153,93 @@ func putInfo(ctx context.Context, tx tenant.DB, courseID int64, info CourseInfo,
 	if withGoal {
 		goalUpdate = ", goal = excluded.goal"
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, overview, textbook, goal, grading, meetings, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-		ON CONFLICT (user_id, course_id) DO UPDATE SET overview = excluded.overview, textbook = excluded.textbook,
-		grading = excluded.grading, meetings = excluded.meetings, updated_at = excluded.updated_at`+goalUpdate,
-		courseID, info.Overview, info.Textbook, info.Goal, jsonText(info.Grading), jsonText(info.Meetings), now())
+	_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, code, professor, overview, textbook, goal, grading, meetings, updated_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+		ON CONFLICT (user_id, course_id) DO UPDATE SET code = excluded.code, professor = excluded.professor, overview = excluded.overview,
+		textbook = excluded.textbook, grading = excluded.grading, meetings = excluded.meetings, updated_at = excluded.updated_at`+goalUpdate,
+		courseID, info.Code, info.Professor, info.Overview, info.Textbook, info.Goal, jsonText(info.Grading), jsonText(info.Meetings), now())
 	return err
+}
+
+// CodedCourse is a course that has a course number.
+type CodedCourse struct {
+	ID       int64
+	Name     string
+	Code     string
+	Meetings []Meeting
+}
+
+// CodedCourses returns the user's courses that have a course number, newest first.
+func (u *UserStore) CodedCourses(ctx context.Context) ([]CodedCourse, error) {
+	rows, err := u.db.Query(ctx, `SELECT c.id, c.name, i.code, i.meetings FROM courses c
+		JOIN course_info i ON i.user_id = c.user_id AND i.course_id = c.id
+		WHERE c.user_id = ?1 AND i.code != '' ORDER BY c.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []CodedCourse{}
+	for rows.Next() {
+		var c CodedCourse
+		var meetings string
+		if err := rows.Scan(&c.ID, &c.Name, &c.Code, &meetings); err != nil {
+			return nil, err
+		}
+		c.Meetings = jsonList[Meeting](meetings)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// TimetableCourse is a subject of an imported timetable the student
+// confirmed: a new course when CourseID is 0, else the course it updates.
+type TimetableCourse struct {
+	CourseID  int64     `json:"course_id"`
+	Name      string    `json:"name"`
+	Code      string    `json:"code"`
+	Professor string    `json:"professor"`
+	Meetings  []Meeting `json:"meetings"`
+}
+
+// TimetableApplied says what saving a timetable did.
+type TimetableApplied struct {
+	Created int `json:"created"`
+	Updated int `json:"updated"`
+}
+
+// ApplyTimetable saves the subjects of a timetable in one transaction. A new
+// course gets its name, number, professor and class times; an existing one
+// gets its number, professor and class times, and keeps its name and the rest
+// of its information. ErrNotFound when a course is not the user's, ErrLimit
+// when the new courses do not fit under MaxCourses.
+func (u *UserStore) ApplyTimetable(ctx context.Context, courses []TimetableCourse) (TimetableApplied, error) {
+	var out TimetableApplied
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		for _, c := range courses {
+			id := c.CourseID
+			if id == 0 {
+				created, err := insertCourse(ctx, tx, c.Name)
+				if err != nil {
+					return err
+				}
+				id = created.ID
+				out.Created++
+			} else {
+				if err := courseExists(ctx, tx, id); err != nil {
+					return err
+				}
+				out.Updated++
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, code, professor, meetings, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+				ON CONFLICT (user_id, course_id) DO UPDATE SET code = excluded.code, professor = excluded.professor,
+				meetings = excluded.meetings, updated_at = excluded.updated_at`,
+				id, c.Code, c.Professor, jsonText(c.Meetings), now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // Weeks returns the course's week table in order.

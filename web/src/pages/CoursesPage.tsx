@@ -54,6 +54,9 @@ export function CoursesPage() {
         <button type="submit" className="button button-primary" disabled={busy}>
           과목 만들기
         </button>
+        <a className="button" href="#/timetable">
+          에타 시간표 링크로 가져오기
+        </a>
       </form>
       {error && <p className="error">{error}</p>}
       {courses === null && !error && <p className="muted">불러오는 중…</p>}
