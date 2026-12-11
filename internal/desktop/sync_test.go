@@ -461,3 +461,40 @@ func TestPullStopsWhenTheDeviceChangedMeanwhile(t *testing.T) {
 		t.Fatalf("b's courses: %v", got)
 	}
 }
+
+func TestPullTakesOnlyStoredNamesFromTheCopy(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	a, b := newDevice(t, "desk-a"), newDevice(t, "desk-b")
+	course := a.course("OS")
+	a.material(course, "a.txt", "Paging maps virtual pages to frames.")
+	// A copy someone edited: a material whose original is a path.
+	if _, err := a.db.Exec(`INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, created_at)
+		VALUES (?, ?, 'evil', 'text', '../../outside.txt', 1, 0, 0, 1, 1, 'x', 0)`, a.user.ID, course); err != nil {
+		t.Fatal(err)
+	}
+	a.run(g, token)
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	var files []string
+	rows, err := b.db.Query(`SELECT file FROM materials`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, f)
+	}
+	if len(files) != 1 || !storedName.MatchString(files[0]) {
+		t.Fatalf("b's materials: %q", files)
+	}
+	var trusted int
+	if err := b.db.QueryRow(`PRAGMA trusted_schema`).Scan(&trusted); err != nil || trusted != 1 {
+		t.Fatalf("trusted_schema after the import: %d %v", trusted, err)
+	}
+}

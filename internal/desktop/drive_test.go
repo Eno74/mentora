@@ -94,6 +94,10 @@ func TestDriveConnectSyncDisconnect(t *testing.T) {
 	if _, err := vault.Get(refreshTokenName); err != nil {
 		t.Fatalf("the refresh token is not in the vault: %v", err)
 	}
+	// A second connect would orphan the first grant at Google.
+	if rec := call(t, s, "POST /api/desktop/drive/connect"); rec.Code != http.StatusConflict {
+		t.Fatalf("connect while connected: %d", rec.Code)
+	}
 	decode[driveStatus](t, call(t, s, "POST /api/desktop/drive/sync"), http.StatusAccepted)
 	st = settle(t, s, func(st driveStatus) bool { return !st.Syncing })
 	if st.Outcome != Uploaded || st.Problem != "" || st.SyncedAt == 0 {

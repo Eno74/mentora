@@ -10,7 +10,8 @@ study 서비스를 내 PC에서 혼자 쓰는 데스크톱 앱이다. 서버(stu
 
 ## 설치
 
-1. GitHub의 [Desktop 워크플로](https://github.com/Eno74/mentora/actions/workflows/desktop.yml)에서 성공한 실행을 열고, 맨 아래 Artifacts의 `mentora-windows`를 받아 압축을 푼다.
+1. 설치 파일은 **main에서 만든 것만** 받는다. GitHub의 [Releases](https://github.com/Eno74/mentora/releases)에 main이 빌드할 때마다 초안(draft) 릴리스 `desktop-build-<번호>`가 생긴다(초안은 저장소 권한이 있는 사람만 본다). 또는 [Desktop 워크플로](https://github.com/Eno74/mentora/actions/workflows/desktop.yml?query=branch%3Amain)에서 **branch가 main인** 성공한 실행의 Artifacts `mentora-windows`를 받는다. PR 실행은 빌드·테스트만 하고 설치 파일을 올리지 않는다.
+   - 받은 파일은 같이 있는 `SHA256SUMS.txt`와 맞춰 본다. PowerShell: `Get-FileHash .\Mentora_*_x64-setup.exe` 의 값이 목록의 값과 같아야 한다.
 2. `Mentora_<버전>_x64-setup.exe`를 실행한다. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없다. (`Mentora_<버전>_x64_en-US.msi`는 PC 전체에 설치하는 MSI다. 둘 중 하나만 쓴다.)
 3. 설치 파일에 코드 서명이 없어서 처음 실행할 때 **"Windows의 PC 보호"(SmartScreen)** 창이 뜬다. **추가 정보 → 실행**을 누른다.
 4. 시작 메뉴의 **Mentora**를 실행한다. WebView2 런타임은 Windows 10/11에 들어 있다. 없으면 설치 프로그램이 받아 설치한다.
@@ -60,7 +61,7 @@ API 키, 세션, 진행 중인 작업은 올리지 않는다. 동기화는 진�
 6. 나온 클라이언트 ID와 클라이언트 보안 비밀을 GitHub 저장소 **Settings → Secrets and variables → Actions**에 저장한다.
    - `MENTORA_GOOGLE_CLIENT_ID`
    - `MENTORA_GOOGLE_CLIENT_SECRET`
-7. Desktop 워크플로를 다시 실행(**Run workflow**)해 새 설치 파일을 받는다.
+7. Desktop 워크플로를 main에서 다시 실행(**Run workflow**, branch: main)해 새 설치 파일을 받는다.
 
 데스크톱 클라이언트의 보안 비밀은 Google도 비밀로 취급하지 않는다(설치 파일 안에 들어 있다). 그래도 저장소에는 넣지 않고 빌드할 때만 넣는다. 두 값이 없으면 앱은 그대로 동작하고, 드라이브 항목만 "설정되어 있지 않습니다"라고 나온다.
 
@@ -88,7 +89,7 @@ token=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 # 표준 입력을 닫으면(Ctrl+D) 백엔드가 멈춘다.
 ```
 
-테스트: `scripts/test.sh ./internal/desktop/... ./internal/study/...`. 드라이브는 `internal/desktop/gdrive/gdrivetest`의 가짜 Google 서버로 시험한다. CI의 Desktop 워크플로는 Windows에서 같은 테스트와 실제 자격 증명 관리자 테스트를 돌린 뒤 설치 파일을 만든다.
+테스트: `scripts/test.sh ./internal/desktop/... ./internal/study/...`. 드라이브는 `internal/desktop/gdrive/gdrivetest`의 가짜 Google 서버로 시험한다. CI의 Desktop 워크플로는 Windows에서 같은 테스트와 실제 자격 증명 관리자 테스트를 돌린 뒤 설치 파일을 만든다. main 푸시와 수동 실행만 설치 파일을 아티팩트와 초안 릴리스로 올린다. 워크플로가 쓰는 외부 액션은 커밋 SHA로 고정했다.
 
 아이콘은 `desktop/app-icon.svg`에서 만든다. 바꾼 뒤 `npm --prefix desktop run tauri -- icon app-icon.svg -o src-tauri/icons`를 실행하고 `icons/android`, `icons/ios`, `icon.icns`는 지운다.
 

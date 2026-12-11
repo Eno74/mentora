@@ -709,6 +709,16 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 		return err
 	}
 	defer conn.Close()
+	// The copy comes from Drive and is read as data only: no function, view
+	// or trigger of its schema may run with this connection's rights.
+	var trusted int
+	if err := conn.QueryRowContext(ctx, `PRAGMA trusted_schema`).Scan(&trusted); err != nil {
+		return err
+	}
+	if _, err := conn.ExecContext(ctx, `PRAGMA trusted_schema = OFF`); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), fmt.Sprintf(`PRAGMA trusted_schema = %d`, trusted))
 	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS remote`, path); err != nil {
 		return err
 	}
@@ -735,7 +745,9 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 		`DELETE FROM courses WHERE user_id = ?1`,
 		`INSERT INTO courses (id, user_id, name, created_at) SELECT id, ?1, name, created_at FROM remote.courses`,
 		`INSERT INTO materials (id, user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, created_at)
-			SELECT id, ?1, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, created_at FROM remote.materials`,
+			SELECT id, ?1, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, created_at FROM remote.materials
+			WHERE length(file) = 32 AND file NOT GLOB '*[^0-9a-f]*'`, // storedName: never a path
+
 		`INSERT INTO jobs (id, user_id, kind, subject, payload, status, attempts, error_code, error_message, result, created_at, started_at, finished_at)
 			SELECT id, ?1, kind, subject, payload, status, attempts, error_code, error_message, result, created_at, started_at, finished_at
 			FROM remote.jobs WHERE status IN ('done', 'failed')`,
