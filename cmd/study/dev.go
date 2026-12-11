@@ -44,7 +44,8 @@ func checkBuild(addr string, _ web.Google) error {
 }
 
 func providerSet() ([]providers.Info, func(name, apiKey string) (llm.Provider, error)) {
-	list := append(providers.List(), providers.Info{Name: "fake", Label: "Fake (dev build)", DefaultModel: "fake-1"})
+	// The fake "reads" pictures: it counts them, so the chat's picture questions can be tried.
+	list := append(providers.List(), providers.Info{Name: "fake", Label: "Fake (dev build)", DefaultModel: "fake-1"}.WithImages("fake-1"))
 	return list, func(name, apiKey string) (llm.Provider, error) {
 		if name == "fake" {
 			return fakeProvider(apiKey), nil
@@ -59,7 +60,7 @@ func providerSet() ([]providers.Info, func(name, apiKey string) (llm.Provider, e
 // behaviour: one containing "invalid" is rejected, "ratelimit" is throttled,
 // "slow" takes a few seconds per call.
 func fakeProvider(key string) llm.Provider {
-	return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	return devStreamer{fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
 		switch {
 		case strings.Contains(key, "invalid"):
 			return nil, &llm.Error{Provider: "fake", Kind: llm.KindAuth, Status: 401, Code: "authentication_error"}
@@ -71,6 +72,9 @@ func fakeProvider(key string) llm.Provider {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+		}
+		if len(req.Tools) == 0 && strings.HasPrefix(req.System, "You are Mentora") {
+			return chatAnswer(req), nil
 		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"weeks"`) {
 			return fake.Reply("", fake.Call("submit", agent.SubmitTool, syllabusFrom(req.Messages[0].Text))), nil
@@ -108,12 +112,74 @@ func fakeProvider(key string) llm.Provider {
 		}
 		title, notes := notesFrom(text)
 		return submit(title, notes), nil
-	})
+	}), key}
+}
+
+// devStreamer streams the fake's answers a few characters at a time, slowly
+// enough to watch (and stop) in the page; with a "slow" key, slower still.
+type devStreamer struct {
+	fake.Func
+	key string
+}
+
+func (p devStreamer) Stream(ctx context.Context, req llm.Request, text func(string)) (*llm.Response, error) {
+	resp, err := p.Complete(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	pause := 30 * time.Millisecond
+	if strings.Contains(p.key, "slow") {
+		pause = 300 * time.Millisecond
+	}
+	runes := []rune(resp.Message.Text)
+	for i := 0; i < len(runes); i += 6 {
+		select {
+		case <-time.After(pause):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		text(string(runes[i:min(i+6, len(runes))]))
+	}
+	return resp, nil
+}
+
+var devStudentPage = regexp.MustCompile(`The student is on page (\d+)\.`)
+
+// chatAnswer answers a chat question out of the pages it was given: the first
+// line of the page the student is on, cited, and what came with the question.
+func chatAnswer(req llm.Request) *llm.Response {
+	pages := map[string]string{}
+	first := ""
+	for _, m := range devChatPage.FindAllStringSubmatch(req.System, -1) {
+		pages[m[1]] = m[2]
+		if first == "" {
+			first = m[1]
+		}
+	}
+	page := first
+	if m := devStudentPage.FindStringSubmatch(req.System); m != nil && pages[m[1]] != "" {
+		page = m[1]
+	}
+	last := req.Messages[len(req.Messages)-1]
+	var b strings.Builder
+	b.WriteString("> 개발용 가짜 제공자의 답입니다. 실제 모델이 아닙니다.\n\n")
+	question := strings.TrimSpace(last.Text)
+	if r := []rune(question); len(r) > 200 {
+		question = string(r[:200]) + "…"
+	}
+	fmt.Fprintf(&b, "**받은 질문**\n\n%s\n\n", question)
+	if page != "" {
+		line, _, _ := strings.Cut(strings.TrimSpace(pages[page]), "\n")
+		fmt.Fprintf(&b, "%s쪽 첫 줄: %s [p.%s]\n\n", page, line, page)
+	}
+	fmt.Fprintf(&b, "앞선 대화 %d개, 그림 %d개를 받았습니다. 받지 않은 쪽 인용은 버튼이 되지 않습니다 [p.9999].", len(req.Messages)-1, len(last.Images))
+	return fake.Reply(b.String())
 }
 
 var (
-	devPage    = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n=== end of page \d+ ===`)
-	devCovered = regexp.MustCompile(`\[\[covered: ([^\]]*)\]\]`)
+	devChatPage = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n=== end of page \d+ ===`)
+	devPage     = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n=== end of page \d+ ===`)
+	devCovered  = regexp.MustCompile(`\[\[covered: ([^\]]*)\]\]`)
 )
 
 // lectureNote writes a lecture note the way the instructions ask, one block

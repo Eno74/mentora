@@ -1,8 +1,13 @@
 // Requests to the server that served this page (same origin, /api/...).
+import { splitLines } from './chat.ts';
 import type {
   Account,
   Applied,
   Block,
+  ChatDetail,
+  ChatEvent,
+  ChatSession,
+  DraftAttachment,
   Config,
   Course,
   CourseHomeDetail,
@@ -84,6 +89,57 @@ async function send<T>(method: string, path: string, body?: BodyInit, contentTyp
 
 function json<T>(method: string, path: string, body: unknown): Promise<T> {
   return send<T>(method, path, JSON.stringify(body), 'application/json');
+}
+
+/**
+ * Posts body and hands each line of the JSON-lines answer to onEvent as it arrives. A refusal before the stream starts
+ * throws ApiError like any request; a stream that breaks off ends with an `error` event.
+ */
+async function stream(path: string, body: unknown, onEvent: (event: ChatEvent) => void): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify(body),
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new ApiError(0, 'network');
+  }
+  if (!response.ok || !response.body) {
+    let code = 'unknown';
+    try {
+      const data: unknown = await response.json();
+      if (typeof data === 'object' && data !== null && 'code' in data && typeof data.code === 'string')
+        code = data.code;
+    } catch {
+      // The status says enough.
+    }
+    if (response.status === 401) globalThis.window?.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    throw new ApiError(response.status, code);
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = '';
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const [lines, unfinished] = splitLines(rest + value);
+      rest = unfinished;
+      for (const line of lines) onEvent(JSON.parse(line) as ChatEvent);
+    }
+  } catch {
+    onEvent({ type: 'error', code: 'network' });
+  }
+}
+
+export interface AskBody {
+  text: string;
+  provider: string;
+  /** The page on screen. */
+  page: number;
+  attachments: DraftAttachment[];
 }
 
 export const api = {
@@ -171,6 +227,24 @@ export const api = {
     json<Job>('POST', `/api/courses/${courseId}/jobs`, { kind: 'summary', provider, material_ids: materialIds }),
   job: (id: number) => send<Job>('GET', `/api/jobs/${id}`),
   cancelJob: (id: number) => send<void>('POST', `/api/jobs/${id}/cancel`),
+
+  chats: (materialId: number, page?: number) =>
+    send<ChatSession[]>('GET', `/api/materials/${materialId}/chats${page ? `?page=${page}` : ''}`),
+  createChat: (materialId: number, page: number) =>
+    json<ChatSession>('POST', `/api/materials/${materialId}/chats`, { page }),
+  chat: (id: number) => send<ChatDetail>('GET', `/api/chats/${id}`),
+  updateChat: (id: number, change: { title?: string; collapsed?: boolean }) =>
+    json<ChatSession>('PATCH', `/api/chats/${id}`, change),
+  deleteChat: (id: number) => send<void>('DELETE', `/api/chats/${id}`),
+  branchChat: (id: number, messageId: number) =>
+    json<ChatSession>('POST', `/api/chats/${id}/branch`, { message_id: messageId }),
+  stopChat: (id: number) => send<void>('POST', `/api/chats/${id}/stop`),
+  ask: (id: number, body: AskBody, onEvent: (event: ChatEvent) => void) =>
+    stream(`/api/chats/${id}/messages`, body, onEvent),
+  /** Answers the last question again, after its answer failed. */
+  retryChat: (id: number, provider: string, page: number, onEvent: (event: ChatEvent) => void) =>
+    stream(`/api/chats/${id}/retry`, { provider, page }, onEvent),
+  attachmentUrl: (id: number) => `/api/chat-attachments/${id}`,
 
   tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),
   createToken: (name: string) => json<WidgetToken>('POST', '/api/tokens', { name }),

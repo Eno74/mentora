@@ -51,9 +51,19 @@ type keyView struct {
 	Model     string `json:"model"`
 	Last4     string `json:"last4"`
 	UpdatedAt int64  `json:"updated_at"`
+	// Images: the model reads pictures, so a question may carry one.
+	Images bool `json:"images"`
 }
 
-func viewKey(k store.Key) keyView { return keyView{k.Provider, k.Model, k.Last4, k.UpdatedAt} }
+func (s *Server) viewKey(k store.Key) keyView {
+	v := keyView{Provider: k.Provider, Model: k.Model, Last4: k.Last4, UpdatedAt: k.UpdatedAt}
+	for _, p := range s.svc.Providers {
+		if p.Name == k.Provider {
+			v.Images = p.Images(k.Model)
+		}
+	}
+	return v
+}
 
 func (s *Server) listKeys(w http.ResponseWriter, r *http.Request, a account) {
 	keys, err := a.us.Keys(r.Context())
@@ -63,7 +73,7 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request, a account) {
 	}
 	out := make([]keyView, len(keys))
 	for i, k := range keys {
-		out[i] = viewKey(k)
+		out[i] = s.viewKey(k)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -81,7 +91,7 @@ func (s *Server) putKey(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "save key", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, viewKey(k))
+	writeJSON(w, http.StatusOK, s.viewKey(k))
 }
 
 func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request, a account) {

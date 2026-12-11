@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { MAX_QUOTE } from '../lib/chat.ts';
+import { ChatPanel } from '../lib/ChatPanel.tsx';
 import {
   blocksOfPage,
   initialLecture,
@@ -11,9 +13,18 @@ import {
   type View,
 } from '../lib/lecture.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
-import type { Config, LectureNote, MaterialDetail, NoteBlock, StoredKey, Transcript } from '../lib/model.ts';
+import type {
+  ChatSource,
+  Config,
+  DraftAttachment,
+  LectureNote,
+  MaterialDetail,
+  NoteBlock,
+  StoredKey,
+  Transcript,
+} from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
-import { PdfView } from '../lib/PdfView.tsx';
+import { PdfView, type Region } from '../lib/PdfView.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import { isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
@@ -21,6 +32,21 @@ import { MaterialTranscripts } from './Transcripts.tsx';
 const POLL_MS = 2000;
 /** Below this width of the lecture area the PDF and the note are tabs; from it on they can be side by side. */
 const SPLIT_MIN_WIDTH = 960;
+/** The chat panel beside the lecture; below CHAT_CONTENT_MIN of room left for the lecture, it opens as a sheet over it. */
+const CHAT_WIDTH = 440;
+const CHAT_CONTENT_MIN = 960;
+const CHAT_CLOSED_KEY = 'mentora.chat.closed';
+/** A question carries at most this many attachments (the server's limit). */
+const MAX_DRAFTS = 4;
+
+/** A selection or a cut-out region that can be asked about, and where its "질문하기" button goes. */
+interface Ask {
+  attachment: DraftAttachment;
+  x: number;
+  y: number;
+}
+
+const chatAsSheet = () => document.documentElement.clientWidth - CHAT_WIDTH < CHAT_CONTENT_MIN;
 
 const noBlocks: NoteBlock[] = [];
 
@@ -53,6 +79,15 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const pdfSide = useRef<HTMLElement>(null);
   const noteSide = useRef<HTMLElement>(null);
   const notePane = useRef<HTMLDivElement>(null);
+  const lecture = useRef<HTMLDivElement>(null);
+  const [sheet, setSheet] = useState(chatAsSheet);
+  const [docked, setDocked] = useState(() => localStorage.getItem(CHAT_CLOSED_KEY) !== '1');
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [drafts, setDrafts] = useState<DraftAttachment[]>([]);
+  const [askFocus, setAskFocus] = useState(0);
+  const [pending, setPending] = useState<Ask | null>(null);
+  const [regionMode, setRegionMode] = useState(false);
+  const chatOpen = sheet ? sheetOpen : docked;
 
   const blocks = note?.blocks ?? noBlocks;
   const split = wide && splitWanted;
@@ -171,6 +206,50 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     return () => window.removeEventListener('keydown', onKey);
   }, [state.view, switchTo]);
 
+  useEffect(() => {
+    const onResize = () => setSheet(chatAsSheet());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Text selected in the lecture (anything marked data-ask-source: a PDF page, a note block, the professor's words
+  // from a transcript) can be asked about. The selection is read once the pointer or key that made it is released.
+  useEffect(() => {
+    const onRelease = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.('.ask-button, .chat-panel')) return;
+      window.setTimeout(() => {
+        const selection = window.getSelection();
+        const text = selection?.toString().trim() ?? '';
+        const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+        const start = range?.startContainer;
+        const marked = (start instanceof Element ? start : start?.parentElement)?.closest<HTMLElement>(
+          '[data-ask-source]',
+        );
+        if (!range || text === '' || !marked || !lecture.current?.contains(marked)) {
+          setPending((p) => (p?.attachment.kind === 'text' ? null : p));
+          return;
+        }
+        const rect = range.getBoundingClientRect();
+        setPending({
+          attachment: {
+            kind: 'text',
+            source: marked.dataset.askSource as ChatSource,
+            page: Number(marked.dataset.askPage) || 0,
+            text: text.slice(0, MAX_QUOTE),
+          },
+          x: rect.right,
+          y: rect.top,
+        });
+      }, 0);
+    };
+    document.addEventListener('pointerup', onRelease);
+    document.addEventListener('keyup', onRelease);
+    return () => {
+      document.removeEventListener('pointerup', onRelease);
+      document.removeEventListener('keyup', onRelease);
+    };
+  }, []);
+
   // Bring the note to the paragraph the state points at.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when asked to
   useEffect(() => {
@@ -235,155 +314,242 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     }
   };
 
+  const setChatOpen = (open: boolean) => {
+    if (sheet) {
+      setSheetOpen(open);
+      return;
+    }
+    setDocked(open);
+    localStorage.setItem(CHAT_CLOSED_KEY, open ? '0' : '1');
+  };
+  const ask = () => {
+    if (!pending) return;
+    setDrafts((list) => [...list, pending.attachment].slice(-MAX_DRAFTS));
+    setPending(null);
+    window.getSelection()?.removeAllRanges();
+    setChatOpen(true);
+    setAskFocus((n) => n + 1);
+  };
+  const onRegion = (region: Region) => {
+    setRegionMode(false);
+    setPending({
+      attachment: { kind: 'image', source: 'pdf', page: region.page, media_type: region.mediaType, data: region.data },
+      x: region.rect.right,
+      y: region.rect.top,
+    });
+  };
+
   const onPage = blocksOfPage(blocks, state.page);
   const onPageRemarks = pageRemarks(transcripts, state.page, state.page);
   const showPdf = split || state.view === 'pdf';
   const showNote = split || state.view === 'note';
 
   return (
-    <>
-      <p className="crumb">
-        <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name} / {state.page}쪽
-      </p>
-      <div className="title-row">
-        <h1>{note?.title || material.name}</h1>
-        <button
-          type="button"
-          className="button button-primary"
-          onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
-        >
-          {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `원문 PDF ${state.page}쪽 보기`}
-        </button>
-      </div>
-      {error && <p className="error">{error}</p>}
+    <div className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}>
+      <div
+        className="lecture-main"
+        ref={lecture}
+        // The "질문하기" button stays where the selection was; once the text moves away, it goes.
+        onScrollCapture={() => setPending((p) => (p ? null : p))}
+      >
+        <p className="crumb">
+          <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name} / {state.page}쪽
+        </p>
+        <div className="title-row">
+          <h1>{note?.title || material.name}</h1>
+          <div className="actions">
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
+            >
+              {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `원문 PDF ${state.page}쪽 보기`}
+            </button>
+            {!chatOpen && (
+              <button type="button" className="button" onClick={() => setChatOpen(true)}>
+                AI 대화 열기
+              </button>
+            )}
+          </div>
+        </div>
+        {error && <p className="error">{error}</p>}
 
-      <div className="lecture-tabs" role="tablist" aria-label="보기">
-        <button
-          type="button"
-          role="tab"
-          className="button button-quiet"
-          aria-selected={state.view === 'pdf'}
-          onClick={() => switchTo('pdf')}
-        >
-          원문 PDF
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="button button-quiet"
-          aria-selected={state.view === 'note'}
-          onClick={() => switchTo('note')}
-        >
-          정리 노트
-        </button>
-        {wide && (
-          <label className="check lecture-split">
-            <input type="checkbox" checked={splitWanted} onChange={(e) => setSplitWanted(e.target.checked)} />
-            <span>나란히 보기</span>
-          </label>
-        )}
-        <span className="muted">Tab: 원문 ↔ 노트</span>
-      </div>
-
-      <div className={split ? 'lecture lecture-split-view' : 'lecture'} ref={area}>
-        <section
-          className="card lecture-side"
-          hidden={!showPdf}
-          aria-label="원문 PDF"
-          ref={pdfSide}
-          tabIndex={-1}
-          onPointerDown={() => dispatch({ type: 'lead', view: 'pdf' })}
-          onWheel={() => dispatch({ type: 'lead', view: 'pdf' })}
-          onFocus={() => dispatch({ type: 'lead', view: 'pdf' })}
-        >
-          <h2>원문 PDF</h2>
-          <p className="muted">
-            {material.name} · {state.page} / {material.pages}쪽
-          </p>
-          {material.kind === 'pdf' ? (
-            <PdfView
-              materialId={material.id}
-              pages={material.pages}
-              page={state.page}
-              scroll={state.scroll?.pane === 'pdf' ? state.scroll.seq : 0}
-              onPage={(page) => dispatch({ type: 'pdf-scrolled', page })}
-            />
-          ) : (
-            <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
+        <div className="lecture-tabs" role="tablist" aria-label="보기">
+          <button
+            type="button"
+            role="tab"
+            className="button button-quiet"
+            aria-selected={state.view === 'pdf'}
+            onClick={() => switchTo('pdf')}
+          >
+            원문 PDF
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="button button-quiet"
+            aria-selected={state.view === 'note'}
+            onClick={() => switchTo('note')}
+          >
+            정리 노트
+          </button>
+          {wide && (
+            <label className="check lecture-split">
+              <input type="checkbox" checked={splitWanted} onChange={(e) => setSplitWanted(e.target.checked)} />
+              <span>나란히 보기</span>
+            </label>
           )}
-        </section>
+          <span className="muted">Tab: 원문 ↔ 노트</span>
+        </div>
 
-        <section
-          className="card lecture-side"
-          hidden={!showNote}
-          aria-label="정리 노트"
-          ref={noteSide}
-          tabIndex={-1}
-          onPointerDown={() => dispatch({ type: 'lead', view: 'note' })}
-          onWheel={() => dispatch({ type: 'lead', view: 'note' })}
-          onFocus={() => dispatch({ type: 'lead', view: 'note' })}
-        >
-          <h2>정리 노트</h2>
-          <NoteControls
-            material={material}
-            note={note}
-            keys={keys}
-            provider={provider}
-            busy={busy}
-            providerLabel={providerLabel}
-            onProvider={setProvider}
-            onChoose={setNoteId}
-            onStart={() => act(() => api.startNote(material.id, provider))}
-            onResume={() => note && act(() => api.resumeNote(note.id, provider))}
-            onCancel={cancel}
-          />
-          <div className="note-pane" ref={notePane} onScroll={onNoteScroll}>
-            {blocks.map((block, index) => (
-              <div
-                // Blocks of a note never change order; a note is replaced as a whole.
-                // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                key={index}
-                className={onPage.includes(index) ? 'note-block note-block-current' : 'note-block'}
-                data-block={index}
-              >
+        <div className={split ? 'lecture lecture-split-view' : 'lecture'} ref={area}>
+          <section
+            className="card lecture-side"
+            hidden={!showPdf}
+            aria-label="원문 PDF"
+            ref={pdfSide}
+            tabIndex={-1}
+            onPointerDown={() => dispatch({ type: 'lead', view: 'pdf' })}
+            onWheel={() => dispatch({ type: 'lead', view: 'pdf' })}
+            onFocus={() => dispatch({ type: 'lead', view: 'pdf' })}
+          >
+            <div className="title-row">
+              <h2>원문 PDF</h2>
+              {material.kind === 'pdf' && (
                 <button
                   type="button"
-                  className="button button-quiet note-page"
-                  onClick={() => dispatch({ type: 'open-page', page: block.from })}
+                  className="button"
+                  aria-pressed={regionMode}
+                  onClick={() => setRegionMode((on) => !on)}
                 >
-                  원문 {pageLabel(block)}
+                  {regionMode ? '영역 선택 끄기' : '영역 선택'}
                 </button>
-                {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
-                <BlockRemarks remarks={pageRemarks(transcripts, block.from, block.to)} />
-              </div>
-            ))}
-          </div>
-        </section>
+              )}
+            </div>
+            <p className="muted">
+              {material.name} · {state.page} / {material.pages}쪽{regionMode && ' · 질문할 부분을 끌어서 고르세요.'}
+            </p>
+            {material.kind === 'pdf' ? (
+              <PdfView
+                materialId={material.id}
+                pages={material.pages}
+                page={state.page}
+                scroll={state.scroll?.pane === 'pdf' ? state.scroll.seq : 0}
+                onPage={(page) => dispatch({ type: 'pdf-scrolled', page })}
+                regionMode={regionMode}
+                onRegion={onRegion}
+              />
+            ) : (
+              <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
+            )}
+          </section>
+
+          <section
+            className="card lecture-side"
+            hidden={!showNote}
+            aria-label="정리 노트"
+            ref={noteSide}
+            tabIndex={-1}
+            onPointerDown={() => dispatch({ type: 'lead', view: 'note' })}
+            onWheel={() => dispatch({ type: 'lead', view: 'note' })}
+            onFocus={() => dispatch({ type: 'lead', view: 'note' })}
+          >
+            <h2>정리 노트</h2>
+            <NoteControls
+              material={material}
+              note={note}
+              keys={keys}
+              provider={provider}
+              busy={busy}
+              providerLabel={providerLabel}
+              onProvider={setProvider}
+              onChoose={setNoteId}
+              onStart={() => act(() => api.startNote(material.id, provider))}
+              onResume={() => note && act(() => api.resumeNote(note.id, provider))}
+              onCancel={cancel}
+            />
+            <div className="note-pane" ref={notePane} onScroll={onNoteScroll}>
+              {blocks.map((block, index) => (
+                <div
+                  // Blocks of a note never change order; a note is replaced as a whole.
+                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                  key={index}
+                  className={onPage.includes(index) ? 'note-block note-block-current' : 'note-block'}
+                  data-block={index}
+                  data-ask-source="note"
+                  data-ask-page={block.from}
+                >
+                  <button
+                    type="button"
+                    className="button button-quiet note-page"
+                    onClick={() => dispatch({ type: 'open-page', page: block.from })}
+                  >
+                    원문 {pageLabel(block)}
+                  </button>
+                  {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
+                  <BlockRemarks remarks={pageRemarks(transcripts, block.from, block.to)} />
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        {material.kind === 'pdf' && (
+          <section className="card" aria-label="교수님 말씀">
+            <h2>교수님 말씀 · {state.page}쪽</h2>
+            {transcripts.length === 0 ? (
+              <p className="muted">이 강의의 수업 녹취를 올리면 쪽마다 교수님이 하신 말이 붙습니다.</p>
+            ) : onPageRemarks.length === 0 ? (
+              <p className="muted">이 쪽에 붙은 말이 없습니다.</p>
+            ) : (
+              <RemarkList remarks={onPageRemarks} />
+            )}
+            <h3>수업 녹취</h3>
+            <MaterialTranscripts
+              materialId={material.id}
+              transcripts={material.transcripts}
+              keys={keys}
+              provider={provider}
+              providerLabel={providerLabel}
+              onProvider={setProvider}
+              refresh={loadMaterial}
+            />
+          </section>
+        )}
       </div>
 
-      {material.kind === 'pdf' && (
-        <section className="card" aria-label="교수님 말씀">
-          <h2>교수님 말씀 · {state.page}쪽</h2>
-          {transcripts.length === 0 ? (
-            <p className="muted">이 강의의 수업 녹취를 올리면 쪽마다 교수님이 하신 말이 붙습니다.</p>
-          ) : onPageRemarks.length === 0 ? (
-            <p className="muted">이 쪽에 붙은 말이 없습니다.</p>
-          ) : (
-            <RemarkList remarks={onPageRemarks} />
-          )}
-          <h3>수업 녹취</h3>
-          <MaterialTranscripts
-            materialId={material.id}
-            transcripts={material.transcripts}
-            keys={keys}
-            provider={provider}
-            providerLabel={providerLabel}
-            onProvider={setProvider}
-            refresh={loadMaterial}
-          />
-        </section>
+      {pending && (
+        <button
+          type="button"
+          className="button button-primary ask-button"
+          style={{
+            left: Math.min(pending.x + 4, document.documentElement.clientWidth - 120),
+            top: Math.max(8, pending.y - 48),
+          }}
+          // Pressing the button must not clear the selection it asks about.
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={ask}
+        >
+          질문하기 ↗
+        </button>
       )}
-    </>
+
+      {chatOpen && (
+        <ChatPanel
+          material={material}
+          page={state.page}
+          keys={keys}
+          providerLabel={providerLabel}
+          isLocal={(name) => config.providers.some((p) => p.name === name && p.local)}
+          drafts={drafts}
+          onDrafts={setDrafts}
+          focus={askFocus}
+          onOpenPage={(page) => dispatch({ type: 'open-page', page })}
+          onClose={() => setChatOpen(false)}
+          sheet={sheet}
+        />
+      )}
+    </div>
   );
 }
 

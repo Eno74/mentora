@@ -1,0 +1,699 @@
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError, api } from './api.ts';
+import { chipLabel, citeMarkdown, layoutTree, sourceLabel } from './chat.ts';
+import { dateTime, failureText, modelText, problemText } from './messages.ts';
+import type {
+  ChatDetail,
+  ChatEvent,
+  ChatMessage,
+  ChatSession,
+  DraftAttachment,
+  MaterialDetail,
+  StoredKey,
+} from './model.ts';
+import { Notes } from './Notes.tsx';
+
+const PROVIDER_KEY = 'mentora.chat.provider';
+/** The page has to stay put this long before the panel follows it to that page's conversation. */
+const FOLLOW_DELAY_MS = 350;
+
+/**
+ * The AI chat beside a lecture. It shows one conversation (a session) and, from the tree button, the tree of the
+ * sessions of a page.
+ *
+ * Sessions are kept with the page they were started on. While the student only reads, the panel follows the page: it
+ * opens the conversation talked in last on that page, or a new one. Once the student talks, opens a session or follows
+ * a citation, the conversation stays until they pick another one.
+ */
+export function ChatPanel({
+  material,
+  page,
+  keys,
+  providerLabel,
+  isLocal,
+  drafts,
+  onDrafts,
+  focus,
+  onOpenPage,
+  onClose,
+  sheet,
+}: {
+  material: MaterialDetail;
+  /** The page on screen. */
+  page: number;
+  keys: StoredKey[];
+  providerLabel: (name: string) => string;
+  /** The provider is an AI CLI on this computer: it answers in one piece, not streamed. */
+  isLocal: (name: string) => boolean;
+  /** Attachments of the next question, added by "질문하기" on the lecture. */
+  drafts: DraftAttachment[];
+  onDrafts: (drafts: DraftAttachment[]) => void;
+  /** Grows when the question box should take the focus. */
+  focus: number;
+  onOpenPage: (page: number) => void;
+  onClose: () => void;
+  /** Shown as a sheet over the lecture instead of beside it. */
+  sheet: boolean;
+}) {
+  const [mode, setMode] = useState<'chat' | 'tree'>('chat');
+  const [sessionId, setSessionId] = useState<number | null>(null);
+  const [detail, setDetail] = useState<ChatDetail | null>(null);
+  const [pageSessions, setPageSessions] = useState<ChatSession[]>([]);
+  const [follow, setFollow] = useState(true);
+  const [listOpen, setListOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [provider, setProvider] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
+  const [streaming, setStreaming] = useState<{ sessionId: number; text: string } | null>(null);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  const key = keys.find((k) => k.provider === provider) ?? keys[0];
+  // Read by the page follower without making it run again.
+  const detailRef = useRef(detail);
+  detailRef.current = detail;
+  const followRef = useRef(follow);
+  followRef.current = follow;
+  const idle = useRef(true);
+  idle.current = streaming === null && text.trim() === '' && drafts.length === 0;
+
+  // Follow the page: list its sessions and, while only reading, open the last one talked in.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reload` asks for the list again
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api.chats(material.id, page).then(
+        (list) => {
+          if (cancelled) return;
+          setPageSessions(list);
+          // The first question names a session: show the name it has now.
+          setDetail((d) => {
+            const fresh = list.find((s) => s.id === d?.session.id);
+            return d && fresh ? { ...d, session: fresh } : d;
+          });
+          if (followRef.current && idle.current) setSessionId(list[0]?.id ?? null);
+        },
+        (failure) => {
+          if (!cancelled) setError(problemText(failure));
+        },
+      );
+    }, FOLLOW_DELAY_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [material.id, page, reload]);
+
+  useEffect(() => {
+    if (sessionId === null) {
+      setDetail(null);
+      return;
+    }
+    if (detailRef.current?.session.id === sessionId) return;
+    let cancelled = false;
+    api.chat(sessionId).then(
+      (d) => {
+        if (!cancelled) setDetail(d);
+      },
+      (failure) => {
+        if (!cancelled) setError(problemText(failure));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (focus === 0) return;
+    setMode('chat');
+    // The box exists once the chat view is back.
+    window.setTimeout(() => input.current?.focus(), 0);
+  }, [focus]);
+
+  // Keep the newest message in view, unless the student scrolled up to read.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the conversation grows
+  useLayoutEffect(() => {
+    const box = log.current;
+    if (box && stick.current) box.scrollTop = box.scrollHeight;
+  }, [detail, streaming?.text]);
+
+  const show = (d: ChatDetail) => {
+    detailRef.current = d;
+    setDetail(d);
+    setSessionId(d.session.id);
+  };
+
+  const open = (id: number | null) => {
+    setFollow(id === null);
+    setSessionId(id);
+    setMode('chat');
+    setListOpen(false);
+    setError('');
+  };
+
+  // Applies one line of an answer's stream to the conversation it belongs to.
+  const apply = (id: number) => (event: ChatEvent) => {
+    const update = (change: (d: ChatDetail) => ChatDetail) =>
+      setDetail((d) => (d && d.session.id === id ? change(d) : d));
+    switch (event.type) {
+      case 'question':
+        update((d) => ({ ...d, messages: [...d.messages, event.message] }));
+        break;
+      case 'text':
+        setStreaming((s) => (s && s.sessionId === id ? { ...s, text: s.text + event.text } : s));
+        break;
+      case 'answer':
+        update((d) => {
+          // Answered again: the failed answer gives way to the new one.
+          const kept = d.messages.at(-1)?.status === 'failed' ? d.messages.slice(0, -1) : d.messages;
+          return { ...d, messages: [...kept, event.message] };
+        });
+        setStreaming(null);
+        break;
+      case 'error':
+        setError(problemText(new ApiError(0, event.code)));
+        break;
+    }
+  };
+
+  const send = async (event?: FormEvent) => {
+    event?.preventDefault();
+    const question = text.trim();
+    if (!key || streaming || (question === '' && drafts.length === 0)) return;
+    const attachments = drafts;
+    setError('');
+    let id = sessionId;
+    if (id === null) {
+      try {
+        const session = await api.createChat(material.id, page);
+        show({ session, inherited: [], messages: [] });
+        id = session.id;
+      } catch (failure) {
+        setError(problemText(failure));
+        return;
+      }
+    }
+    setFollow(false);
+    setText('');
+    onDrafts([]);
+    stick.current = true;
+    setStreaming({ sessionId: id, text: '' });
+    try {
+      await api.ask(id, { text: question, provider: key.provider, page, attachments }, apply(id));
+    } catch (failure) {
+      // Refused before anything was saved: the question is still the student's to send.
+      setText(question);
+      onDrafts(attachments);
+      setError(problemText(failure));
+    } finally {
+      setStreaming(null);
+      setReload((n) => n + 1);
+    }
+  };
+
+  const retry = async () => {
+    if (!key || !detail || streaming) return;
+    const id = detail.session.id;
+    setError('');
+    setStreaming({ sessionId: id, text: '' });
+    try {
+      await api.retryChat(id, key.provider, page, apply(id));
+    } catch (failure) {
+      setError(problemText(failure));
+    } finally {
+      setStreaming(null);
+    }
+  };
+
+  const stop = () => {
+    if (streaming) api.stopChat(streaming.sessionId).catch((failure) => setError(problemText(failure)));
+  };
+
+  const branch = async (message: ChatMessage) => {
+    if (!detail) return;
+    try {
+      const session = await api.branchChat(detail.session.id, message.id);
+      show(await api.chat(session.id));
+      setFollow(false);
+      setReload((n) => n + 1);
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  const cite = (target: number) => {
+    // Going to the page cited must not swap the conversation for that page's.
+    setFollow(false);
+    onOpenPage(target);
+  };
+
+  const current = detail && detail.session.id === sessionId ? detail : null;
+  const own = current?.messages ?? [];
+  const last = own.at(-1);
+  const answering = streaming !== null && streaming.sessionId === current?.session.id;
+  const unanswered = !answering && last !== undefined && (last.role === 'user' || last.status === 'failed');
+  const visionBlocked = key !== undefined && !key.images && drafts.some((d) => d.kind === 'image');
+  const choose = (name: string) => {
+    setProvider(name);
+    localStorage.setItem(PROVIDER_KEY, name);
+  };
+
+  return (
+    <aside className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'} aria-label="AI 대화">
+      <header className="chat-head">
+        <p className="crumb muted">
+          {material.course_name} / {material.name} / {page}쪽
+        </p>
+        <div className="title-row">
+          <h2>{mode === 'chat' ? 'AI 대화' : '세션 나무'}</h2>
+          <div className="actions">
+            <button type="button" className="button" onClick={() => setMode(mode === 'chat' ? 'tree' : 'chat')}>
+              {mode === 'chat' ? '세션 나무' : '대화 보기'}
+            </button>
+            <button type="button" className="button" aria-label="AI 대화 닫기" onClick={onClose}>
+              {sheet ? '×' : '›'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {mode === 'tree' ? (
+        <SessionTree
+          materialId={material.id}
+          page={current?.session.page ?? page}
+          currentId={current?.session.id ?? null}
+          onOpen={open}
+          onChanged={(deleted) => {
+            // The deleted conversation was on screen: its parent takes its place, or a new conversation.
+            if (deleted && deleted.id === sessionId) {
+              setFollow(!deleted.parent_id);
+              setSessionId(deleted.parent_id || null);
+            }
+            setReload((n) => n + 1);
+          }}
+        />
+      ) : (
+        <>
+          <div className="chat-session-row">
+            <h3>{current?.session.title ?? '새 대화'}</h3>
+            <button type="button" className="button" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)}>
+              이 쪽의 세션 {pageSessions.length}
+            </button>
+          </div>
+          {listOpen && (
+            <ul className="list chat-list">
+              {pageSessions.map((s) => (
+                <li key={s.id} className="row">
+                  <button
+                    type="button"
+                    className="button button-quiet grow"
+                    aria-current={s.id === sessionId ? 'true' : undefined}
+                    onClick={() => open(s.id)}
+                  >
+                    {s.title}
+                  </button>
+                  <span className="muted">{dateTime(s.updated_at)}</span>
+                </li>
+              ))}
+              <li className="row">
+                <button type="button" className="button" onClick={() => open(null)}>
+                  {page}쪽에서 새 대화
+                </button>
+              </li>
+            </ul>
+          )}
+
+          <div
+            className="chat-log"
+            ref={log}
+            onScroll={() => {
+              const box = log.current;
+              if (box) stick.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+            }}
+          >
+            {current && current.inherited.length > 0 && (
+              <>
+                <div className="chat-inherited">
+                  {current.inherited.map((m) => (
+                    <Message key={m.id} message={m} onCite={cite} />
+                  ))}
+                </div>
+                <p className="chat-branch-mark">↳ 이 답변까지 이어받은 새 세션</p>
+              </>
+            )}
+            {own.map((m) => (
+              <Message
+                key={m.id}
+                message={m}
+                onCite={cite}
+                onBranch={m.role === 'assistant' && m.status !== 'failed' && m.text ? () => branch(m) : undefined}
+              />
+            ))}
+            {answering && (
+              <div className="chat-answer">
+                <p className="chat-who">Mentora</p>
+                {streaming.text ? (
+                  <Notes markdown={citeMarkdown(streaming.text)} />
+                ) : (
+                  <p className="muted">
+                    {key && isLocal(key.provider)
+                      ? '이 PC의 CLI가 답을 쓰는 중… 다 쓰면 한 번에 보입니다.'
+                      : '답을 쓰는 중…'}
+                  </p>
+                )}
+              </div>
+            )}
+            {unanswered && (
+              <p className="notice">
+                {last.role === 'user' ? '이 질문의 답을 받지 못했습니다. ' : ''}
+                <button type="button" className="button" disabled={!key} onClick={retry}>
+                  다시 답하기
+                </button>
+              </p>
+            )}
+            {!current && own.length === 0 && !answering && (
+              <p className="muted">
+                {page}쪽에 대해 묻고 싶은 것을 쓰세요. 원문이나 노트에서 글을 드래그하거나 원문에서 영역을 잘라
+                "질문하기"를 누르면 그 부분이 질문에 붙습니다.
+              </p>
+            )}
+          </div>
+
+          {error && <p className="error">{error}</p>}
+
+          <form className="chat-composer" onSubmit={send}>
+            {drafts.length > 0 && (
+              <div className="chat-chips">
+                {drafts.map((d, i) => (
+                  // A draft has no identity but its place; the list only grows at the end or loses an item.
+                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                  <span key={i} className="chat-chip">
+                    {d.kind === 'image' && d.data && <img src={`data:${d.media_type};base64,${d.data}`} alt="" />}
+                    {chipLabel(d)}
+                    <button
+                      type="button"
+                      className="button-quiet"
+                      aria-label={`첨부 빼기: ${chipLabel(d)}`}
+                      onClick={() => onDrafts(drafts.filter((_, j) => j !== i))}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <textarea
+              ref={input}
+              rows={3}
+              placeholder="이 강의에 질문하기"
+              aria-label="질문"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter sends, Shift+Enter breaks the line; Enter that ends a Korean syllable is the input method's.
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
+              }}
+            />
+            {visionBlocked && (
+              <p className="error">
+                {modelText(key.model)} 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림 첨부를 빼거나 그림을
+                읽는 모델의 키를 고르세요.
+              </p>
+            )}
+            {keys.length === 0 ? (
+              <p className="notice">
+                저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
+              </p>
+            ) : (
+              <div className="inline-form">
+                <label className="field">
+                  <span>모델</span>
+                  <select value={key?.provider ?? ''} onChange={(e) => choose(e.target.value)}>
+                    {keys.map((k) => (
+                      <option key={k.provider} value={k.provider}>
+                        {providerLabel(k.provider)} · {modelText(k.model)}
+                        {k.images ? '' : ' (글만)'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {streaming ? (
+                  <button type="button" className="button" onClick={stop}>
+                    중지
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="button button-primary"
+                    disabled={visionBlocked || (text.trim() === '' && drafts.length === 0)}
+                  >
+                    보내기
+                  </button>
+                )}
+              </div>
+            )}
+          </form>
+        </>
+      )}
+    </aside>
+  );
+}
+
+function Message({
+  message,
+  onCite,
+  onBranch,
+}: {
+  message: ChatMessage;
+  onCite: (page: number) => void;
+  /** Absent for a message a branch inherits, and for a question. */
+  onBranch?: () => void;
+}) {
+  if (message.role === 'user') {
+    return (
+      <div className="chat-question">
+        {message.attachments.map((a) => (
+          <div key={a.id} className="chat-quote">
+            <p className="muted">{sourceLabel(a)}</p>
+            {a.kind === 'text' ? (
+              <p className="chat-quote-text">{a.text}</p>
+            ) : (
+              <img src={api.attachmentUrl(a.id)} alt={`${sourceLabel(a)}에서 잘라낸 영역`} />
+            )}
+          </div>
+        ))}
+        {message.text && <p className="chat-text">{message.text}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="chat-answer">
+      <p className="chat-who">Mentora</p>
+      {message.text && <Notes markdown={citeMarkdown(message.text)} />}
+      {message.status === 'stopped' && <p className="muted">중지한 답입니다.</p>}
+      {message.status === 'failed' && (
+        <p className="error">{failureText({ error: { code: message.error ?? '', message: '' } })}</p>
+      )}
+      {(message.cites.length > 0 || onBranch) && (
+        <div className="actions">
+          {message.cites.map((p) => (
+            <button key={p} type="button" className="button" onClick={() => onCite(p)}>
+              근거 · 원문 {p}쪽
+            </button>
+          ))}
+          {onBranch && (
+            <button type="button" className="button" onClick={onBranch}>
+              여기서 갈래
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const COLUMN = 140;
+const ROW = 92;
+
+/** The sessions of one page as a tree, top to bottom; each node opens a menu. */
+function SessionTree({
+  materialId,
+  page,
+  currentId,
+  onOpen,
+  onChanged,
+}: {
+  materialId: number;
+  page: number;
+  currentId: number | null;
+  onOpen: (id: number) => void;
+  /** Something changed; `deleted` is the session deleted, if one was. */
+  onChanged: (deleted?: ChatSession) => void;
+}) {
+  const [sessions, setSessions] = useState<ChatSession[] | null>(null);
+  const [menu, setMenu] = useState<number | null>(null);
+  const [renaming, setRenaming] = useState<{ id: number; title: string } | null>(null);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` asks for the list again
+  useEffect(() => {
+    let cancelled = false;
+    api.chats(materialId, page).then(
+      (list) => {
+        if (!cancelled) setSessions(list);
+      },
+      (failure) => {
+        if (!cancelled) setError(problemText(failure));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [materialId, page, tick]);
+
+  const act = async (work: () => Promise<unknown>, deleted?: ChatSession) => {
+    setMenu(null);
+    setError('');
+    try {
+      await work();
+      setTick((n) => n + 1);
+      onChanged(deleted);
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  if (sessions === null) return <p className="muted chat-tree-box">{error || '불러오는 중…'}</p>;
+  const layout = layoutTree(sessions);
+  const width = Math.max(1, layout.columns) * COLUMN;
+  const height = layout.rows * ROW;
+  const centre = (x: number) => x * COLUMN + COLUMN / 2;
+  const dot = (depth: number) => depth * ROW + 12;
+
+  return (
+    <div className="chat-tree-box">
+      <p className="muted">
+        {page}쪽에 연결된 세션 {sessions.length}개
+      </p>
+      {error && <p className="error">{error}</p>}
+      {sessions.length === 0 ? (
+        <p className="muted">아직 이 쪽에서 나눈 대화가 없습니다.</p>
+      ) : (
+        <div className="chat-tree" style={{ width, height }}>
+          <svg width={width} height={height} aria-hidden="true">
+            {layout.edges.map(({ from, to }) => (
+              <path
+                key={to.session.id}
+                d={`M${centre(from.x)} ${dot(from.depth)} V${dot(from.depth) + ROW / 2} H${centre(to.x)} V${dot(to.depth)}`}
+              />
+            ))}
+            {layout.nodes.map((n) => (
+              <circle
+                key={n.session.id}
+                cx={centre(n.x)}
+                cy={dot(n.depth)}
+                r={7}
+                className={n.session.id === currentId ? 'chat-tree-current' : undefined}
+              />
+            ))}
+          </svg>
+          {layout.nodes.map((n) => {
+            const s = n.session;
+            const isCurrent = s.id === currentId;
+            return (
+              <div
+                key={s.id}
+                className="chat-node"
+                style={{ left: n.x * COLUMN, top: n.depth * ROW + 24, width: COLUMN }}
+              >
+                {renaming?.id === s.id ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const title = renaming.title;
+                      setRenaming(null);
+                      void act(() => api.updateChat(s.id, { title }));
+                    }}
+                  >
+                    <input
+                      aria-label="세션 이름"
+                      value={renaming.title}
+                      maxLength={60}
+                      // biome-ignore lint/a11y/noAutofocus: the field appears because the student asked to rename
+                      autoFocus
+                      onChange={(e) => setRenaming({ id: s.id, title: e.target.value })}
+                      onKeyDown={(e) => e.key === 'Escape' && setRenaming(null)}
+                    />
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className={isCurrent ? 'button button-primary chat-node-label' : 'button chat-node-label'}
+                    aria-haspopup="menu"
+                    aria-expanded={menu === s.id}
+                    title={s.title}
+                    onClick={() => setMenu(menu === s.id ? null : s.id)}
+                  >
+                    {s.title}
+                    {n.hidden > 0 && ` +${n.hidden}`}
+                  </button>
+                )}
+                {isCurrent && <span className="chat-node-note">현재 세션</span>}
+                {menu === s.id && (
+                  <div className="chat-menu" role="menu">
+                    <button type="button" role="menuitem" className="button button-quiet" onClick={() => onOpen(s.id)}>
+                      세션 열기
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="button button-quiet"
+                      onClick={() => {
+                        setMenu(null);
+                        setRenaming({ id: s.id, title: s.title });
+                      }}
+                    >
+                      이름 바꾸기
+                    </button>
+                    {(n.children > 0 || s.collapsed) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="button button-quiet"
+                        onClick={() => act(() => api.updateChat(s.id, { collapsed: !s.collapsed }))}
+                      >
+                        {s.collapsed ? '가지 펴기' : '가지 접기'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="button button-quiet button-danger"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `"${s.title}" 세션을 지웁니다. 이 세션에서 뻗은 갈래는 남아서 한 단계 위에 붙고, 갈래가 이어받은 대화도 그대로 남습니다.`,
+                          )
+                        ) {
+                          void act(() => api.deleteChat(s.id), s);
+                        } else {
+                          setMenu(null);
+                        }
+                      }}
+                    >
+                      지우기
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

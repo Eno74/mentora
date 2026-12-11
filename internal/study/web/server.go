@@ -73,6 +73,7 @@ type Server struct {
 	uploadLimit *rateLimiter
 	// timetableLimit bounds the requests an account has the service send to Everytime.
 	timetableLimit *rateLimiter
+	chatLimit      *rateLimiter
 
 	launchMu sync.Mutex
 	launched bool // the desktop launch token was used
@@ -113,6 +114,8 @@ func New(cfg Config, svc *study.Service) (*Server, error) {
 		widgetLimit:    newRateLimiter(60, time.Minute),
 		uploadLimit:    newRateLimiter(30, 10*time.Minute),
 		timetableLimit: newRateLimiter(20, 10*time.Minute),
+		// Each question is a model call on the student's key.
+		chatLimit: newRateLimiter(60, 10*time.Minute),
 	}, nil
 }
 
@@ -143,6 +146,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/notes/{id}", s.authed(s.getNote))
 	mux.HandleFunc("POST /api/notes/{id}/resume", s.authed(s.resumeNote))
 	mux.HandleFunc("PUT /api/courses/{id}/note-rules", s.authed(s.putNoteRules))
+	s.chatRoutes(mux)
 
 	mux.HandleFunc("POST /api/materials/{id}/transcripts", s.authed(s.uploadTranscript))
 	mux.HandleFunc("GET /api/transcripts/{id}", s.authed(s.getTranscript))
@@ -282,7 +286,12 @@ func fail(w http.ResponseWriter, what string, err error) {
 
 // readJSON decodes a small JSON request body into v.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+	return readJSONUpTo(w, r, v, 64<<10)
+}
+
+// readJSONUpTo decodes a JSON request body of at most limit bytes into v.
+func readJSONUpTo(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "The request body is not the expected JSON.")

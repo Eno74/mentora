@@ -116,6 +116,20 @@ func (i Info) ContextWindow(model string) int {
 // Images reports whether model takes image input on this provider.
 func (i Info) Images(model string) bool { return i.allImages || i.images[model] }
 
+// WithImages returns i with models taking image input, for a provider that is
+// not in this package's list (the dev build's fake).
+func (i Info) WithImages(models ...string) Info {
+	images := map[string]bool{}
+	for m, ok := range i.images {
+		images[m] = ok
+	}
+	for _, m := range models {
+		images[m] = true
+	}
+	i.images = images
+	return i
+}
+
 // New builds the provider called name for one API key. client nil means the
 // hardened default; tests pass one that points at a local server.
 func New(name, apiKey string, client *http.Client) (llm.Provider, error) {
