@@ -1,8 +1,10 @@
 name: Desktop
 
-# Builds the Windows installers of the Mentora desktop app (desktop/) and
-# keeps them as an artifact of the run. Nothing is signed yet: Windows
-# SmartScreen warns on the first start (desktop/README.md).
+# Builds the Windows installers of the Mentora desktop app (desktop/). A pull
+# request only builds and tests them: code from a branch never becomes a
+# download. A push to main or a manual run also keeps them as an artifact and
+# as a draft GitHub Release, with SHA-256 checksums. Nothing is signed yet:
+# Windows SmartScreen warns on the first start (desktop/README.md).
 
 on:
   push:
@@ -26,26 +28,31 @@ on:
       - .github/workflows/desktop.yml
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: |
             web/package-lock.json
             desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          # Pinned by commit, the action cannot read the toolchain from its ref.
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
       - run: npm --prefix web ci
@@ -66,11 +73,44 @@ jobs:
       # processes, so they run without the limits of scripts/test.sh.
       - name: Test the desktop backend on Windows
         run: go test -timeout 5m ./internal/desktop/... ./cmd/mentora/...
-      - uses: actions/upload-artifact@v4
+      - name: Checksums
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          mkdir dist
+          cp desktop/src-tauri/target/release/bundle/nsis/*.exe desktop/src-tauri/target/release/bundle/msi/*.msi dist/
+          cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'pull_request'
         with:
           name: mentora-windows
-          path: |
-            desktop/src-tauri/target/release/bundle/nsis/*.exe
-            desktop/src-tauri/target/release/bundle/msi/*.msi
+          path: dist/
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    # Only what main built becomes a release, and only as a draft: the owner
+    # publishes it after trying the installer.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mentora-windows
+          path: dist
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS.txt
+          tag="desktop-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "Mentora (Windows) build ${GITHUB_RUN_NUMBER}" \
+            --notes "Built from ${GITHUB_SHA} by ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}. Unsigned: SmartScreen warns on the first start. Check the download against SHA256SUMS.txt." \
+            ./*

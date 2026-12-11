@@ -116,6 +116,17 @@ func (s *DriveSync) connect(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "drive_unavailable", "This build has no Google OAuth client.")
 		return
 	}
+	// One account at a time: connecting again would leave the old grant
+	// alive at Google with nothing on this PC that could revoke it.
+	if connected, err := s.connected(); err != nil || connected {
+		if err != nil {
+			log.Printf("desktop: drive connect: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal", "Internal error.")
+			return
+		}
+		writeError(w, http.StatusConflict, "drive_connected", "Google Drive is already connected. Disconnect it first.")
+		return
+	}
 	login, err := s.OAuth.StartLogin(s.Ctx)
 	if err != nil {
 		log.Printf("desktop: drive connect: %v", err)
@@ -149,6 +160,11 @@ func (s *DriveSync) finishLogin(login *gdrive.Login) {
 	s.login = nil
 	s.access = ""
 	if err == nil {
+		// A token stored meanwhile is replaced; it is withdrawn at Google
+		// first, so no grant outlives its last copy.
+		if old, getErr := s.Secrets.Get(refreshTokenName); getErr == nil && old != refresh {
+			go s.OAuth.Revoke(context.WithoutCancel(s.Ctx), old)
+		}
 		err = s.Secrets.Put(refreshTokenName, refresh)
 	}
 	switch {

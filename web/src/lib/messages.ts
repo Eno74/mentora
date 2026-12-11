@@ -32,6 +32,7 @@ const problems: Record<string, string> = {
   drive_unavailable: '이 앱 빌드에는 Google 드라이브 연결이 설정되어 있지 않습니다.',
   drive_not_connected: 'Google 드라이브를 먼저 연결하세요.',
   drive_busy: '동기화가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.',
+  drive_connected: 'Google 드라이브가 이미 연결되어 있습니다. 다른 계정을 쓰려면 먼저 연결을 끊으세요.',
   jobs_active: '진행 중인 요약 작업이 있습니다. 작업이 끝난 뒤 동기화하세요.',
 };
 
