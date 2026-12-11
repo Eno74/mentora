@@ -93,12 +93,22 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		fail(w, "list notes", err)
 		return
 	}
+	transcripts, err := a.us.Transcripts(r.Context(), id)
+	if err != nil {
+		fail(w, "list transcripts", err)
+		return
+	}
 	out := struct {
 		materialView
-		CourseID   int64      `json:"course_id"`
-		CourseName string     `json:"course_name"`
-		Notes      []noteView `json:"notes"`
+		CourseID    int64            `json:"course_id"`
+		CourseName  string           `json:"course_name"`
+		Notes       []noteView       `json:"notes"`
+		Transcripts []transcriptView `json:"transcripts"`
 	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name, Notes: make([]noteView, len(notes))}
+	if out.Transcripts, err = s.viewTranscripts(r, a, transcripts); err != nil {
+		fail(w, "read transcript job", err)
+		return
+	}
 	for i, n := range notes {
 		if out.Notes[i], err = s.viewNote(r, a, n); err != nil {
 			fail(w, "read note job", err)

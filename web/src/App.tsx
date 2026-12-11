@@ -11,6 +11,7 @@ import { LecturePage } from './pages/LecturePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
+import { RemarksPage } from './pages/Transcripts.tsx';
 
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
@@ -135,7 +136,8 @@ export default function App() {
         {route.page === 'replan' && <ReplanPage />}
         {route.page === 'calendar' && <CalendarPage />}
         {route.page === 'time' && <TimePage />}
-        {route.page === 'material' && <LecturePage key={route.id} id={route.id} config={config} />}
+        {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
+        {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} />}
         {route.page === 'settings' && <SettingsPage config={config} />}
         {route.page === 'missing' && (
           <p className="muted">

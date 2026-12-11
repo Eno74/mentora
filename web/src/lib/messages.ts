@@ -48,7 +48,11 @@ const problems: Record<string, string> = {
   drive_busy: '동기화가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.',
   drive_connected: 'Google 드라이브가 이미 연결되어 있습니다. 다른 계정을 쓰려면 먼저 연결을 끊으세요.',
   jobs_active: '진행 중인 요약 작업이 있습니다. 작업이 끝난 뒤 동기화하세요.',
-  not_pdf: '강의 노트는 PDF 자료로만 만들 수 있습니다.',
+  not_pdf: '강의 노트와 수업 녹취는 PDF 자료에만 붙일 수 있습니다.',
+  transcript_empty: '이 파일에서 녹취 글을 읽지 못했습니다. txt, srt, vtt 파일인지 확인하세요.',
+  transcript_too_long: '녹취가 너무 깁니다. 수업 하나씩 나눠서 올려 주세요.',
+  transcript_busy: '이 녹취는 이미 다 정리됐거나 지금 정리하는 중입니다.',
+  off_material_too_long: '메모가 너무 깁니다. 1,000자 안으로 줄여 주세요.',
   rules_too_long: '노트 규칙이 너무 깁니다. 4,000자 안으로 줄여 주세요.',
   note_busy: '이 노트는 이미 끝났거나 지금 만드는 중입니다.',
 };
@@ -120,6 +124,7 @@ const failures: Record<string, string> = {
   import_missing: '올린 파일이 지워졌습니다. 다시 올려 주세요.',
   unreadable: 'PDF를 다시 읽지 못했습니다. 손상된 파일일 수 있습니다.',
   note_busy: '다른 작업이 이 노트를 이어받았습니다.',
+  transcript_busy: '다른 작업이 이 녹취를 이어받았습니다.',
 };
 
 /** Why a failed job failed, in words. */
@@ -128,14 +133,15 @@ export function failureText(job: Pick<Job, 'error'>): string {
   return failures[code] ?? '서버 안에서 오류가 났습니다. 다시 실행해 보세요.';
 }
 
-const statuses: Record<JobStatus, string> = {
+const statuses: Record<JobStatus | 'ready', string> = {
+  ready: '시작 전',
   queued: '대기 중',
   running: '실행 중',
   done: '완료',
   failed: '실패',
 };
 
-export function statusText(status: JobStatus): string {
+export function statusText(status: JobStatus | 'ready'): string {
   return statuses[status];
 }
 

@@ -11,9 +11,12 @@ import {
   type View,
 } from '../lib/lecture.ts';
 import { dateTime, failureText, problemText, statusText } from '../lib/messages.ts';
-import type { Config, LectureNote, MaterialDetail, NoteBlock, StoredKey } from '../lib/model.ts';
+import type { Config, LectureNote, MaterialDetail, NoteBlock, StoredKey, Transcript } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView } from '../lib/PdfView.tsx';
+import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
+import { isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
+import { MaterialTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
 /** Below this width of the lecture area the PDF and the note are tabs; from it on they can be side by side. */
@@ -21,12 +24,23 @@ const SPLIT_MIN_WIDTH = 960;
 
 const noBlocks: NoteBlock[] = [];
 
+/** The professor's words of pages `from` to `to`, for a list; the transcript is named when there are several. */
+function pageRemarks(transcripts: readonly Transcript[], from: number, to: number): ShownRemark[] {
+  return remarksOfPages(transcripts, from, to).map((r) => ({
+    ...r,
+    id: `${r.transcriptId}:${r.seq}`,
+    where: transcripts.length > 1 ? r.transcript : undefined,
+  }));
+}
+
 /**
  * A lecture: the original PDF and its note, as tabs or side by side, kept at the same place. Tab switches between
- * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF.
+ * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF. Under them, what the
+ * professor said at the page on screen, from the class transcripts. `at` opens a page of the PDF (#/materials/7/12).
  */
-export function LecturePage({ id, config }: { id: number; config: Config }) {
+export function LecturePage({ id, config, at }: { id: number; config: Config; at?: number }) {
   const [material, setMaterial] = useState<MaterialDetail | null>(null);
+  const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const [note, setNote] = useState<LectureNote | null>(null);
   const [noteId, setNoteId] = useState<number | null>(null);
   const [keys, setKeys] = useState<StoredKey[]>([]);
@@ -83,6 +97,33 @@ export function LecturePage({ id, config }: { id: number; config: Config }) {
     void loadNote();
   }, [loadNote]);
 
+  // The paragraphs of every transcript, read again only when one was added, removed or placed further.
+  const transcriptState = material?.transcripts.map((t) => `${t.id}:${t.status}:${t.pending}`).join(',') ?? '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: transcriptState is what says the list changed
+  useEffect(() => {
+    if (!material) return;
+    let cancelled = false;
+    Promise.all(material.transcripts.map((t) => api.transcript(t.id))).then(
+      (list) => {
+        if (!cancelled) setTranscripts(list);
+      },
+      (failure) => {
+        if (!cancelled) setError(problemText(failure));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [transcriptState]);
+
+  // While a transcript is being placed, ask again; its paragraphs are read again as they are placed.
+  const placing = material?.transcripts.some(isPlacing) ?? false;
+  useEffect(() => {
+    if (!placing) return;
+    const timer = window.setInterval(() => void loadMaterial(), POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [placing, loadMaterial]);
+
   // While the note is being written, ask again; finished parts show up as they are saved.
   const active = note?.status === 'queued' || note?.status === 'running';
   useEffect(() => {
@@ -96,6 +137,11 @@ export function LecturePage({ id, config }: { id: number; config: Config }) {
 
   // The lecture area decides between tabs and side by side by its own width. It exists once the material is loaded.
   const loaded = material !== null;
+
+  // An address with a page (from the course's collection of remarks) opens that page of the PDF.
+  useEffect(() => {
+    if (loaded && at !== undefined) dispatch({ type: 'open-page', page: at });
+  }, [loaded, at]);
   useLayoutEffect(() => {
     const el = area.current;
     if (!loaded || !el) return;
@@ -190,6 +236,7 @@ export function LecturePage({ id, config }: { id: number; config: Config }) {
   };
 
   const onPage = blocksOfPage(blocks, state.page);
+  const onPageRemarks = pageRemarks(transcripts, state.page, state.page);
   const showPdf = split || state.view === 'pdf';
   const showNote = split || state.view === 'note';
 
@@ -307,12 +354,47 @@ export function LecturePage({ id, config }: { id: number; config: Config }) {
                   원문 {pageLabel(block)}
                 </button>
                 {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
+                <BlockRemarks remarks={pageRemarks(transcripts, block.from, block.to)} />
               </div>
             ))}
           </div>
         </section>
       </div>
+
+      {material.kind === 'pdf' && (
+        <section className="card" aria-label="교수님 말씀">
+          <h2>교수님 말씀 · {state.page}쪽</h2>
+          {transcripts.length === 0 ? (
+            <p className="muted">이 강의의 수업 녹취를 올리면 쪽마다 교수님이 하신 말이 붙습니다.</p>
+          ) : onPageRemarks.length === 0 ? (
+            <p className="muted">이 쪽에 붙은 말이 없습니다.</p>
+          ) : (
+            <RemarkList remarks={onPageRemarks} />
+          )}
+          <h3>수업 녹취</h3>
+          <MaterialTranscripts
+            materialId={material.id}
+            transcripts={material.transcripts}
+            keys={keys}
+            provider={provider}
+            providerLabel={providerLabel}
+            onProvider={setProvider}
+            refresh={loadMaterial}
+          />
+        </section>
+      )}
     </>
+  );
+}
+
+/** The professor's words at the pages of a note block, folded under the block. */
+function BlockRemarks({ remarks }: { remarks: ShownRemark[] }) {
+  if (remarks.length === 0) return null;
+  return (
+    <details className="remarks">
+      <summary className="muted">교수님 말씀 · {kindCounts(remarks)}</summary>
+      <RemarkList remarks={remarks} />
+    </details>
   );
 }
 

@@ -78,12 +78,12 @@ INSERT OR IGNORE INTO desktop_sync (id) VALUES (1);
 // in importData must follow store/schema.sql and queue/schema.sql.
 var syncedTables = []string{"courses", "materials", "jobs",
 	"course_info", "course_weeks", "course_events", "course_changes", "blocked_times", "planner_settings", "plan_items",
-	"course_settings", "lecture_notes", "lecture_note_blocks"}
+	"course_settings", "lecture_notes", "lecture_note_blocks", "transcripts", "transcript_paragraphs"}
 
 // migratedTables are the synced tables of store/migrations (002_planner.sql,
-// 003_lecture_notes.sql, and the columns later migrations added to them) in
-// the order a pull inserts them (a row before the rows that refer to it),
-// with their columns besides user_id. Uploads waiting to be read
+// 003_lecture_notes.sql, 005_transcripts.sql, and the columns later migrations
+// added to them) in the order a pull inserts them (a row before the rows that
+// refer to it), with their columns besides user_id. Uploads waiting to be read
 // (course_imports) stay on the device.
 var migratedTables = []struct{ name, columns string }{
 	{"course_info", "course_id, code, professor, overview, textbook, goal, grading, meetings, updated_at"},
@@ -93,9 +93,11 @@ var migratedTables = []struct{ name, columns string }{
 	{"plan_items", "id, course_id, event_id, task, kind, title, date, start_min, end_min, done, done_at"},
 	{"blocked_times", "id, label, kind, days, start_min, end_min, created_at"},
 	{"planner_settings", "day_start, day_end, daily_max, unplaced, built_on, updated_at"},
-	{"course_settings", "course_id, note_rules, updated_at"},
+	{"course_settings", "course_id, note_rules, off_material, updated_at"},
 	{"lecture_notes", "id, material_id, version, job_id, pages, pages_done, title, provider, model, rules, input_tokens, output_tokens, created_at, finished_at"},
 	{"lecture_note_blocks", "note_id, seq, page_from, page_to, markdown, skipped"},
+	{"transcripts", "id, material_id, name, format, roll_calls, names, masked, job_id, provider, model, input_tokens, output_tokens, created_at, finished_at"},
+	{"transcript_paragraphs", "transcript_id, seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to"},
 }
 
 // PrepareSync adds the sync's state and triggers to the app's database. It

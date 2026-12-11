@@ -628,3 +628,44 @@ func TestPullOfACopyWithoutCourseNumbers(t *testing.T) {
 		t.Fatalf("b's course: %+v %v", home.Info, err)
 	}
 }
+
+// Class transcripts, their placed paragraphs and the course's note on
+// off-material questions travel with the course.
+func TestSyncCarriesTranscripts(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+	a := newDevice(t, "desk-a")
+	course := a.course("운영체제")
+	m := a.material(course, "week1.txt", "Processes and threads, week 1 of the lecture.")
+	if err := a.us.SetOffMaterial(ctx, course, "자료 밖 내용도 출제됨"); err != nil {
+		t.Fatal(err)
+	}
+	paragraphs := []store.TranscriptParagraph{
+		{Seq: 1, Start: 1000, End: 9000, Text: "PCB 구성은 시험에 나옵니다", Page: 1, Kind: "exam", Decided: "text", From: 1, To: 1},
+		{Seq: 2, Start: -1, End: -1, Text: "리눅스를 처음 깔았을 때 이야기", Page: 1, Kind: "extra", Decided: "pending", From: 1, To: 2},
+	}
+	tr, err := a.us.AddTranscript(ctx, m.ID, store.NewTranscript{Name: "1주차.srt", Format: "srt", RollCalls: 1, Names: 5, Masked: 1, Paragraphs: paragraphs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	got, err := b.us.Transcript(ctx, tr.ID)
+	if err != nil || got.Name != "1주차.srt" || got.Names != 5 || got.Paragraphs != 2 || got.Pending != 1 {
+		t.Fatalf("b's transcript: %+v %v", got, err)
+	}
+	items, err := b.us.TranscriptParagraphs(ctx, tr.ID, false)
+	if err != nil || fmt.Sprint(items) != fmt.Sprint(paragraphs) {
+		t.Fatalf("b's paragraphs: %+v %v", items, err)
+	}
+	if note, err := b.us.OffMaterial(ctx, course); err != nil || note != "자료 밖 내용도 출제됨" {
+		t.Fatalf("b's note: %q %v", note, err)
+	}
+}

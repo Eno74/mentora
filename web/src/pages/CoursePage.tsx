@@ -3,6 +3,7 @@ import { api } from '../lib/api.ts';
 import { dateTime, failureText, isActive, materialSummary, problemText, statusText } from '../lib/messages.ts';
 import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
 import { CourseHome } from './CourseHome.tsx';
+import { CourseTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
 
@@ -224,6 +225,16 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
         )}
         {jobError && <p className="error">{jobError}</p>}
       </section>
+
+      <CourseTranscripts
+        courseId={id}
+        materials={course.material_list}
+        transcripts={course.transcripts}
+        offMaterial={course.off_material}
+        keys={keys}
+        providerLabel={providerLabel}
+        refresh={refresh}
+      />
 
       <NoteRules courseId={id} saved={course.note_rules} onSaved={refresh} />
 
