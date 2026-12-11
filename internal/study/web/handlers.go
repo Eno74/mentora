@@ -1,8 +1,10 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"strconv"
@@ -11,6 +13,7 @@ import (
 	"harness/internal/queue"
 	"harness/internal/study"
 	"harness/internal/study/store"
+	"harness/internal/tenant"
 )
 
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
@@ -158,6 +161,17 @@ type jobView struct {
 	FinishedAt  int64      `json:"finished_at"`
 }
 
+// snapshot runs fn with the user's store and job queue in one transaction, so
+// that rows and the jobs writing them are read as of one moment. Read one
+// after the other, a job could finish in between: the row read before it
+// would be missing what the job wrote last, next to a job that says it is
+// over.
+func (s *Server) snapshot(ctx context.Context, a account, fn func(us *store.UserStore, jobs *queue.UserQueue) error) error {
+	return a.us.Tx(ctx, func(tx tenant.DB) error {
+		return fn(a.us.In(tx), s.svc.Queue.ForUser(a.user.ID).In(tx))
+	})
+}
+
 // viewJob shapes a queue row for the page. notes says whether to include the
 // notes themselves, which a list leaves out.
 func viewJob(j queue.Job, notes bool) jobView {
@@ -251,11 +265,6 @@ func (s *Server) getCourse(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read off-material note", err)
 		return
 	}
-	transcripts, err := a.us.CourseTranscripts(r.Context(), id)
-	if err != nil {
-		fail(w, "list transcripts", err)
-		return
-	}
 	out := struct {
 		courseView
 		NoteRules    string           `json:"note_rules"`
@@ -265,8 +274,18 @@ func (s *Server) getCourse(w http.ResponseWriter, r *http.Request, a account) {
 		Jobs         []jobView        `json:"jobs"`
 		study.CourseHome
 	}{courseView: viewCourse(c), NoteRules: rules, OffMaterial: offMaterial, CourseHome: home, MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
-	if out.Transcripts, err = s.viewTranscripts(r, a, transcripts); err != nil {
-		fail(w, "read transcript job", err)
+	err = s.snapshot(r.Context(), a, func(us *store.UserStore, q *queue.UserQueue) error {
+		transcripts, err := us.CourseTranscripts(r.Context(), id)
+		if err != nil {
+			return fmt.Errorf("list transcripts: %w", err)
+		}
+		if out.Transcripts, err = viewTranscripts(r.Context(), q, transcripts); err != nil {
+			return fmt.Errorf("read transcript job: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		fail(w, "read transcripts", err)
 		return
 	}
 	for i, m := range materials {

@@ -1,7 +1,9 @@
 package web
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"strconv"
@@ -50,15 +52,22 @@ func viewParagraph(p store.TranscriptParagraph) paragraphView {
 	return paragraphView{Seq: p.Seq, Start: p.Start, End: p.End, Text: p.Text, Page: p.Page, Kind: p.Kind, Decided: p.Decided}
 }
 
-// viewTranscript shapes a transcript with the state of the job placing it. A
-// finished transcript is done whatever became of its job.
-func (s *Server) viewTranscript(r *http.Request, a account, t store.Transcript) (transcriptView, error) {
-	v := transcriptView{
+// transcriptFields is a transcript without the state of its job.
+func transcriptFields(t store.Transcript) transcriptView {
+	return transcriptView{
 		ID: t.ID, MaterialID: t.MaterialID, MaterialName: t.MaterialName, Name: t.Name, Format: t.Format,
 		RollCalls: t.RollCalls, Names: t.Names, Masked: t.Masked, Paragraphs: t.Paragraphs, Pending: t.Pending,
 		JobID: t.JobID, Provider: t.Provider, Model: t.Model, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
 		CreatedAt: t.CreatedAt, FinishedAt: t.FinishedAt,
 	}
+}
+
+// viewTranscript shapes a transcript with the state of the job placing it.
+// jobs must read in the snapshot t was read in: a job that ends after the
+// transcript was read would make it look failed (see snapshot). A finished
+// transcript is done whatever became of its job.
+func viewTranscript(ctx context.Context, jobs *queue.UserQueue, t store.Transcript) (transcriptView, error) {
+	v := transcriptFields(t)
 	switch {
 	case t.FinishedAt != 0:
 		v.Status = string(queue.Done)
@@ -67,7 +76,7 @@ func (s *Server) viewTranscript(r *http.Request, a account, t store.Transcript) 
 		v.Status = "ready"
 		return v, nil
 	}
-	job, err := s.svc.Queue.ForUser(a.user.ID).Get(r.Context(), t.JobID)
+	job, err := jobs.Get(ctx, t.JobID)
 	switch {
 	case errors.Is(err, queue.ErrNotFound):
 		v.Status, v.Error = string(queue.Failed), &jobError{"interrupted", "The job placing this transcript is gone. Resume it."}
@@ -85,10 +94,10 @@ func (s *Server) viewTranscript(r *http.Request, a account, t store.Transcript) 
 	return v, nil
 }
 
-func (s *Server) viewTranscripts(r *http.Request, a account, list []store.Transcript) ([]transcriptView, error) {
+func viewTranscripts(ctx context.Context, jobs *queue.UserQueue, list []store.Transcript) ([]transcriptView, error) {
 	out := make([]transcriptView, len(list))
 	for i, t := range list {
-		v, err := s.viewTranscript(r, a, t)
+		v, err := viewTranscript(ctx, jobs, t)
 		if err != nil {
 			return nil, err
 		}
@@ -130,7 +139,13 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 		fail(w, "add transcript", err)
 		return
 	}
-	s.writeTranscript(w, r, a, t, http.StatusCreated, false)
+	// A new transcript has no job: no job is read.
+	v, err := viewTranscript(r.Context(), s.svc.Queue.ForUser(a.user.ID), t)
+	if err != nil {
+		fail(w, "read transcript job", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, v)
 }
 
 func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, a account) {
@@ -138,7 +153,25 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, a account
 	if !ok {
 		return
 	}
-	t, err := a.us.Transcript(r.Context(), id)
+	var v transcriptView
+	err := s.snapshot(r.Context(), a, func(us *store.UserStore, jobs *queue.UserQueue) error {
+		t, err := us.Transcript(r.Context(), id)
+		if err != nil {
+			return err
+		}
+		if v, err = viewTranscript(r.Context(), jobs, t); err != nil {
+			return fmt.Errorf("read transcript job: %w", err)
+		}
+		list, err := us.TranscriptParagraphs(r.Context(), t.ID, false)
+		if err != nil {
+			return fmt.Errorf("read transcript paragraphs: %w", err)
+		}
+		v.Items = make([]paragraphView, len(list))
+		for i, p := range list {
+			v.Items[i] = viewParagraph(p)
+		}
+		return nil
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "No such item.")
 		return
@@ -147,7 +180,7 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, a account
 		fail(w, "read transcript", err)
 		return
 	}
-	s.writeTranscript(w, r, a, t, http.StatusOK, true)
+	writeJSON(w, http.StatusOK, v)
 }
 
 // placeTranscript starts the job that places the open paragraphs, or resumes
@@ -168,7 +201,10 @@ func (s *Server) placeTranscript(w http.ResponseWriter, r *http.Request, a accou
 		fail(w, "start transcript job", err)
 		return
 	}
-	s.writeTranscript(w, r, a, t, http.StatusOK, false)
+	// The transcript was stored together with its new job, queued in that moment.
+	v := transcriptFields(t)
+	v.Status = string(queue.Queued)
+	writeJSON(w, http.StatusOK, v)
 }
 
 func (s *Server) deleteTranscript(w http.ResponseWriter, r *http.Request, a account) {
@@ -181,26 +217,6 @@ func (s *Server) deleteTranscript(w http.ResponseWriter, r *http.Request, a acco
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) writeTranscript(w http.ResponseWriter, r *http.Request, a account, t store.Transcript, status int, items bool) {
-	v, err := s.viewTranscript(r, a, t)
-	if err != nil {
-		fail(w, "read transcript job", err)
-		return
-	}
-	if items {
-		list, err := a.us.TranscriptParagraphs(r.Context(), t.ID, false)
-		if err != nil {
-			fail(w, "read transcript paragraphs", err)
-			return
-		}
-		v.Items = make([]paragraphView, len(list))
-		for i, p := range list {
-			v.Items[i] = viewParagraph(p)
-		}
-	}
-	writeJSON(w, status, v)
 }
 
 type remarkView struct {

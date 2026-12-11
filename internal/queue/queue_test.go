@@ -310,11 +310,7 @@ func TestOneUserCannotSeeOrTouchAnothersJobs(t *testing.T) {
 }
 
 func TestHandlerOutcomesBecomeReadableFailures(t *testing.T) {
-	opts := testOptions()
-	opts.JobTimeout = 50 * time.Millisecond
-	q := newQueue(t, openDB(t, filepath.Join(t.TempDir(), "q.db")), opts)
-	u := q.ForUser(1)
-	start(t, q, map[string]Handler{
+	handlers := map[string]Handler{
 		"declared": func(context.Context, Job) (json.RawMessage, error) {
 			return nil, &Failure{Code: "provider_auth", Message: "The provider rejected the API key."}
 		},
@@ -326,17 +322,28 @@ func TestHandlerOutcomesBecomeReadableFailures(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
-	})
-	for kind, want := range map[string][2]string{
-		"declared":   {"provider_auth", "The provider rejected the API key."},
-		"undeclared": {"internal", "Internal error."}, // the raw error is logged, never stored for the user
-		"panics":     {"internal", "Internal error."},
-		"hangs":      {"timeout", "The job took too long and was stopped."},
-		"no-handler": {"unknown_kind", "This kind of job is not available."},
+	}
+	// Only the job that hangs gets a short time limit. A job still within its
+	// limit when it returns is judged by what it returned; with the short limit
+	// for every job, a slow machine would turn their outcomes into timeouts.
+	short := testOptions()
+	short.JobTimeout = 50 * time.Millisecond
+	for kind, c := range map[string]struct {
+		opts Options
+		want [2]string
+	}{
+		"declared":   {testOptions(), [2]string{"provider_auth", "The provider rejected the API key."}},
+		"undeclared": {testOptions(), [2]string{"internal", "Internal error."}}, // the raw error is logged, never stored for the user
+		"panics":     {testOptions(), [2]string{"internal", "Internal error."}},
+		"hangs":      {short, [2]string{"timeout", "The job took too long and was stopped."}},
+		"no-handler": {testOptions(), [2]string{"unknown_kind", "This kind of job is not available."}},
 	} {
+		q := newQueue(t, openDB(t, filepath.Join(t.TempDir(), "q.db")), c.opts)
+		u := q.ForUser(1)
+		start(t, q, handlers)
 		job := enqueue(t, u, kind)
 		got := await(t, u, job.ID, "finished", finished)
-		if got.Status != Failed || got.ErrorCode != want[0] || got.ErrorMessage != want[1] || got.Result != nil {
+		if got.Status != Failed || got.ErrorCode != c.want[0] || got.ErrorMessage != c.want[1] || got.Result != nil {
 			t.Errorf("%s: %+v", kind, got)
 		}
 	}
@@ -393,8 +400,9 @@ func TestDeleteSubjectRemovesItsJobsAndStopsTheRunningOne(t *testing.T) {
 	q := newQueue(t, openDB(t, filepath.Join(t.TempDir(), "q.db")), testOptions())
 	u := q.ForUser(1)
 	ctx := context.Background()
-	stopped := make(chan struct{})
+	started, stopped := make(chan struct{}), make(chan struct{})
 	start(t, q, map[string]Handler{"work": func(ctx context.Context, _ Job) (json.RawMessage, error) {
+		close(started)
 		<-ctx.Done()
 		close(stopped)
 		return nil, ctx.Err()
@@ -402,7 +410,10 @@ func TestDeleteSubjectRemovesItsJobsAndStopsTheRunningOne(t *testing.T) {
 	running, _ := u.Enqueue(ctx, "work", "course-1", nil)
 	queued, _ := u.Enqueue(ctx, "work", "course-1", nil)
 	other, _ := u.Enqueue(ctx, "none", "course-2", nil)
-	await(t, u, running.ID, "running", func(j Job) bool { return j.Status == Running })
+	// Wait for the handler itself, not for the row: a job is marked running
+	// when it is claimed, a moment before its handler starts. Deleted in that
+	// moment, its handler is never started at all (see execute).
+	<-started
 	if err := u.DeleteSubject(ctx, "course-1"); err != nil {
 		t.Fatal(err)
 	}

@@ -213,6 +213,15 @@ func (s *Store) ForUser(userID int64) *UserStore {
 
 func (u *UserStore) UserID() int64 { return u.db.UserID() }
 
+// Tx runs fn in a transaction of the user. With In (here and in the job
+// queue) a caller reads or changes the user's rows and jobs as one step.
+func (u *UserStore) Tx(ctx context.Context, fn func(tx tenant.DB) error) error {
+	return u.db.Tx(ctx, fn)
+}
+
+// In returns the store inside tx, a transaction of the same user.
+func (u *UserStore) In(tx tenant.DB) *UserStore { return &UserStore{db: tx} }
+
 type Course struct {
 	ID        int64
 	Name      string
