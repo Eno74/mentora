@@ -261,6 +261,31 @@ exit "$failed"
 INSIDE
 failed=$?
 
+echo "--- a second start: what the owner wrote stays, the rules are the image's again"
+# shellcheck disable=SC2016  # $ACH_HOME is the container's
+podman exec "$name" sh -c 'printf "%s\n" "- 이름: 가나다시험" > /data/owner/submission.md && printf made-up > /data/owner/signature.png &&
+	echo changed >> "$ACH_HOME/data/local-rules.md"'
+owned() { podman exec "$name" sh -c 'cd /data/owner && sha256sum submission.md signature.png && stat -c "%a %Y %n" submission.md signature.png' 2> /dev/null; }
+before=$(owned)
+podman restart -t 2 "$name" > /dev/null
+for _ in $(seq 90); do
+	[ "$(podman logs "$name" 2>&1 | grep -c 'contest-harness: ready')" -ge 2 ] && break
+	sleep 1
+done
+if [ -n "$before" ] && [ "$before" = "$(owned)" ]; then
+	echo "ok    /data/owner: both files as they were, to the modification time"
+else
+	echo "FAIL  /data/owner changed over a restart"
+	failed=1
+fi
+# shellcheck disable=SC2016
+if podman exec "$name" sh -c 'cmp -s /opt/contest-harness/local-rules.md "$ACH_HOME/data/local-rules.md"'; then
+	echo "ok    data/local-rules.md is the image's again"
+else
+	echo "FAIL  data/local-rules.md is not the image's after a restart"
+	failed=1
+fi
+
 if [ -n "${KEEP:-}" ]; then
 	mkdir -p "$KEEP"
 	podman exec "$name" tar -c -C /data/contests/Doc-Test form.hwpx form.pdf pages .private/approved 2> /dev/null | tar -x -C "$KEEP"
