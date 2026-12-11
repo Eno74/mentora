@@ -32,10 +32,15 @@ The container is treated as hostile and the request as the owner's word:
   - A request_id is carried out once. Its result is kept (the last
     KEPT_RESULTS); a repeated id gets that result back with the code
     "duplicate", also when the first run was cut off before it ended.
+  - One action hands a file out, fetch_final: one PDF of those the contest's
+    current readiness record lists, named by its SHA-256, of at most MAX_FILE
+    bytes. The bytes are hashed again here, outside the container, before
+    they leave; they are not kept, and a repeated id does not get them again.
 
 The environment and arguments this program is started with are not used.
 """
 
+import base64
 import fcntl
 import hashlib
 import json
@@ -65,6 +70,8 @@ MAX_REQUEST = 16 * 1024
 MAX_TEXT = 4000  # characters
 MAX_LISTING = 16 * 1024 * 1024  # `ach list --json`, as in contest-export
 MAX_REPLY = 64 * 1024  # any other command
+MAX_FILE = 15 * 1024 * 1024  # fetch_final: the one PDF it hands out
+MAX_FILE_REPLY = MAX_FILE * 4 // 3 + MAX_REPLY  # that file in base64, inside an answer
 KEPT_RESULTS = 1000
 USAGE_LIMIT = 0.70  # of the 5-hour window: gate and launch refuse from here
 GATE_BATCH = 4
@@ -84,7 +91,7 @@ STATES = (
 )
 ACTIONS = (
     "answer", "choose_concept", "approve_plan", "approve_submit", "skip", "launch",
-    "gate", "stop", "stop_all", "resume_all",
+    "gate", "stop", "stop_all", "resume_all", "fetch_final",
 )
 NEEDS_TEXT = ("answer", "approve_plan", "approve_submit", "skip")
 FOR_ALL = ("gate", "stop_all", "resume_all")  # their id is "all"
@@ -94,11 +101,12 @@ CODES = (
     "ok", "duplicate", "bad_request", "unknown_id", "wrong_state", "stale_request", "busy",
     "capacity", "harness_error", "timeout",
 )
-FIELDS = {"version", "request_id", "id", "action", "text", "concept", "expected_request", "by"}
+FIELDS = {"version", "request_id", "id", "action", "text", "concept", "expected_request", "sha256", "by"}
 
 UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z")
 ID = re.compile(r"[a-z0-9-]{1,100}\Z")
 TOKEN = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
+SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 BY = re.compile(
     r"(?:discord:[0-9]{1,32}|dashboard:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8})\Z"
 )
@@ -138,6 +146,11 @@ MESSAGES = {
     "already_running": "공모전 세션이 이미 돌고 있습니다.",
     "stale_request": "승인하려던 내용이 그사이 바뀌었습니다. 새로 고친 뒤 다시 승인합니다.",
     "stale_after": "승인하는 사이에 제출 내용이 바뀌었습니다. 기록된 승인이 지금 내용의 것인지 확인해야 합니다.",
+    "fetched": "최종 파일을 보냅니다.",
+    "not_awaiting": "제출 승인을 기다리는 상태(awaiting_approval)의 공모전만 최종 파일을 보냅니다.",
+    "stale_file": "그 파일은 지금 제출 준비 기록에 없습니다. 새로 고친 뒤 다시 받습니다.",
+    "file_changed": "파일이 제출 준비 기록과 다르거나 PDF가 아닙니다. 세션이 기록을 새로 남긴 뒤 다시 받습니다.",
+    "file_too_large": "파일이 15MB를 넘어 이 채널로 보낼 수 없습니다.",
     "busy": "다른 요청을 처리하는 중입니다. 잠시 뒤 다시 시도합니다.",
     "usage": "5시간 사용량이 70% 이상이라 시작하지 않습니다.",
     "no_slot": "동시에 돌릴 수 있는 세션 수가 찼습니다.",
@@ -149,12 +162,18 @@ MESSAGES = {
     "duplicate": "이미 처리한 요청입니다. 처음 결과: ",
     "duplicate_cut": "같은 요청이 처리 도중 끊겼습니다. 결과를 알 수 없으니 상태를 확인한 뒤 새 요청으로 보냅니다.",
     "duplicate_other": "이 request_id는 다른 요청에 이미 쓰였습니다.",
+    "duplicate_file": "이 request_id로는 파일을 이미 보냈습니다. 새 request_id로 다시 받습니다.",
 }
 
 # What a session reads in .private/user-replies.jsonl when the action is not "answer".
 CONCEPT_TEXT = "사용자가 콘셉트 {n}번을 골랐다"
 PLAN_TEXT = "사용자가 계획을 승인했다. 승인은 ach에 기록됐고 상태는 running이다. 사용자가 승인하며 적은 말은 note에 있다"
-SUBMIT_TEXT = "사용자가 제출을 승인했다. 승인은 ach에 기록됐다(ach approval-status로 확인한다). 사용자가 승인하며 적은 말은 note에 있다"
+SUBMIT_TEXT = (
+    "사용자가 제출을 승인했다. 승인은 ach에 기록됐다(ach approval-status로 확인한다). 사용자가 승인하며 적은 말은 note에 있다. "
+    "최종 파일은 제출 준비 기록에 올린 것 그대로다: 바꾸지 않는다. 개인 항목과 서명은 승인 전에 넣는 것이 이 배포의 규칙이다"
+    "(data/local-rules.md). 기록된 파일에 그것이 빠져 있으면 승인 뒤에 넣지 말고, 빠졌다는 것을 체크포인트에 남기고 멈춘다. "
+    "접수는 사용자가 직접 한다"
+)
 
 # The first message of a run this program starts in a contest folder. A headless
 # session cannot be reopened with its conversation (`omp --restore` wants a
@@ -197,7 +216,7 @@ GATE_MESSAGE = "첨부한 게이트 회차 지시를 읽고 그대로 수행해.
 # one answer (JSON) on stdout; or `round <settings>`, the gate round itself.
 # Its answer is read like everything else the container prints.
 HELPER = r'''
-import fcntl, json, os, signal, subprocess, sys, tempfile, time
+import base64, fcntl, json, os, signal, subprocess, sys, tempfile, time
 from datetime import datetime
 
 SESSION_ENV = "ACH_SESSION"  # ach sets it for every contest session it starts
@@ -304,6 +323,36 @@ def private(folder):
     if os.path.islink(path) or not os.path.isdir(path):
         raise Refused("folder")
     return path
+
+
+def fetch(req):
+    """One regular file inside a contest folder, whole, when it has at most req["most"] bytes; and its pages, as pdfinfo counts them."""
+    folder = contest_folder(req["folder"], req["root"])
+    full = os.path.realpath(os.path.join(folder, req["path"]))
+    if not full.startswith(folder + os.sep):
+        raise Refused("file")
+    try:
+        fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        raise Refused("file")
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(fd)
+        if info.st_mode & 0o170000 != 0o100000:
+            raise Refused("file")
+        if info.st_size > req["most"]:
+            raise Refused("too_large")
+        data = f.read(req["most"] + 1)
+    if len(data) > req["most"]:
+        raise Refused("too_large")
+    pages = None
+    try:
+        out = subprocess.run(["pdfinfo", "-"], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20).stdout
+        for line in out.splitlines():
+            if line.startswith(b"Pages:"):
+                pages = int(line.split()[1])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        pass
+    return {"pages": pages, "data": base64.b64encode(data).decode("ascii")}
 
 
 def write_all(fd, data):
@@ -552,7 +601,7 @@ def round_main(settings):
     say("gate round: end")
 
 
-OPS = {"deliver": deliver, "stop": stop, "stop_all": stop_all, "gate": gate}
+OPS = {"deliver": deliver, "stop": stop, "stop_all": stop_all, "gate": gate, "fetch": fetch}
 
 
 def main():
@@ -674,6 +723,10 @@ def parse(raw):
         raise Bad("expected_request", seen)
     if action == "approve_submit":
         field("expected_request", lambda v: isinstance(v, str) and TOKEN.match(v))
+    if (action == "fetch_final") != ("sha256" in data):
+        raise Bad("sha256", seen)
+    if action == "fetch_final":
+        field("sha256", lambda v: isinstance(v, str) and SHA256.match(v))
     return seen
 
 
@@ -773,10 +826,10 @@ def asked(work, step, argv, limit=MAX_REPLY):
         raise Reply("harness_error", detail=step + "_invalid") from None
 
 
-def helper(work, op, **fields):
+def helper(work, op, limit=MAX_REPLY, **fields):
     """The helper's answer to one instruction: a dict with "ok"."""
     fields["op"] = op
-    status, out = run(work, ["python3", "-I", "-c", HELPER], stdin=encode(fields))
+    status, out = run(work, ["python3", "-I", "-c", HELPER], stdin=encode(fields), limit=limit)
     try:
         got = json.loads(out.decode("utf-8"))
     except (ValueError, RecursionError):
@@ -1055,6 +1108,61 @@ def stop(work, request, entry):
     return "stopped" if got.get("stopped") is True else "not_running", entry["state"]
 
 
+def final_name(path):
+    """The name a file of the readiness record leaves under: the last part of PATH, when that is a PDF's name; else None."""
+    if not isinstance(path, str) or len(path) > 1024:
+        return None
+    name = "".join(
+        ch for ch in path.rsplit("/", 1)[-1] if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and ch != "\\"
+    ).strip()
+    return name if 4 < len(name) <= 200 and name.lower().endswith(".pdf") else None
+
+
+def fetch_final(work, request, entry):
+    """One PDF of those the contest's current readiness record lists, the one with the SHA-256 asked for.
+
+    Before the owner's approval too: the owner reads the final files first.
+    The record is the container's word, so the bytes are hashed here again.
+    """
+    ident, state = entry["id"], entry["state"]
+    if state != "awaiting_approval":
+        raise Reply("wrong_state", "not_awaiting", state)
+    status = asked(work, "approval_status", ["ach", "approval-status", ident, "--json"])
+    record = status.get("readiness") if isinstance(status, dict) else None
+    listed = record.get("artifacts") if isinstance(record, dict) else None
+    path = next((
+        item["path"] for item in (listed if isinstance(listed, list) else [])
+        if isinstance(item, dict) and item.get("sha256") == request["sha256"] and final_name(item.get("path"))
+    ), None)
+    if path is None:
+        raise Reply("stale_request", "stale_file", state)
+    folder = folder_of(entry)
+    if folder is None:
+        raise Reply("harness_error", state=state, detail="folder")
+    got = helper(work, "fetch", limit=MAX_FILE_REPLY, root=CONTESTS_ROOT, folder=folder, path=path, most=MAX_FILE)
+    if got["ok"] is False and got.get("error") == "too_large":
+        raise Reply("wrong_state", "file_too_large", state)
+    if got["ok"] is False and got.get("error") == "file":
+        raise Reply("stale_request", "file_changed", state)
+    done(got)
+    try:
+        data = base64.b64decode(got["data"], validate=True)
+    except (KeyError, TypeError, ValueError):
+        raise Reply("harness_error", state=state, detail="helper_invalid") from None
+    if len(data) > MAX_FILE:
+        raise Reply("wrong_state", "file_too_large", state)
+    if hashlib.sha256(data).hexdigest() != request["sha256"] or not data.startswith(b"%PDF-"):
+        raise Reply("stale_request", "file_changed", state)
+    pages = got.get("pages")
+    return "fetched", state, {
+        "name": final_name(path),
+        "sha256": request["sha256"],
+        "size": len(data),
+        "pages": pages if type(pages) is int and 0 < pages <= 100000 else None,
+        "content_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
 def gate(work, request):
     config = settings(work)
     if config["new_work_frozen"]:
@@ -1095,7 +1203,7 @@ def resume_all(work, request):
 ON_ALL = {"gate": gate, "stop_all": stop_all, "resume_all": resume_all}
 ON_ONE = {
     "answer": answer, "choose_concept": answer, "approve_plan": approve_plan, "approve_submit": approve_submit,
-    "skip": skip, "launch": launch, "stop": stop,
+    "skip": skip, "launch": launch, "stop": stop, "fetch_final": fetch_final,
 }
 
 
@@ -1160,19 +1268,25 @@ def once_only(work, request):
             return respond(request_id, "duplicate", "duplicate_other", ok=False)
         if not isinstance(first, dict):
             return respond(request_id, "duplicate", "duplicate_cut", ok=False)
+        if request["action"] == "fetch_final":  # the file is not kept; what was said about it is
+            return respond(request_id, "duplicate", "duplicate_file", state=first.get("state"), ok=False, detail="first_" + str(first.get("code")))
         return respond(
             request_id, "duplicate", state=first.get("state"), ok=first.get("ok") is True,
             detail="first_" + str(first.get("code")), message=MESSAGES["duplicate"] + str(first.get("message")),
         )
     results.put(request_id, digest, None)
+    file = None
     try:
-        key, state = act(work, request)
+        key, state, *more = act(work, request)
         response = respond(request_id, "ok", key, state)
+        file = more[0] if more else None
     except Reply as reply:
         response = respond(request_id, reply.code, reply.key, reply.state, reply.detail)
     except Exception:  # the contract promises a response, not a traceback
         response = respond(request_id, "harness_error", detail="internal")
     results.put(request_id, digest, {k: response[k] for k in ("ok", "code", "message", "state")})
+    if file is not None:
+        response["file"] = file  # after the result was kept: the file itself is not
     return response
 
 
@@ -1236,9 +1350,10 @@ def relay(request):
             child.communicate()
         raise Reply("timeout", detail="relay") from None
     try:
-        response = json.loads(out.decode("utf-8")) if len(out) <= MAX_REPLY else None
+        response = json.loads(out.decode("utf-8")) if len(out) <= MAX_FILE_REPLY + MAX_REPLY else None
     except ValueError:
         response = None
+    file = response.pop("file", None) if isinstance(response, dict) else None
     if (
         not isinstance(response, dict)
         or set(response) != {"version", "request_id", "ok", "code", "message", "state", "detail"}
@@ -1250,6 +1365,20 @@ def relay(request):
         or not (response["state"] is None or response["state"] in STATES)
     ):
         raise Reply("harness_error", detail="sudo")
+    if file is not None:  # only with the file an "ok" to fetch_final hands out
+        if (
+            request["action"] != "fetch_final"
+            or response["code"] != "ok"
+            or not isinstance(file, dict)
+            or set(file) != {"name", "sha256", "size", "pages", "content_base64"}
+            or file["sha256"] != request["sha256"]
+            or not isinstance(file["name"], str)
+            or type(file["size"]) is not int
+            or not (file["pages"] is None or type(file["pages"]) is int)
+            or not isinstance(file["content_base64"], str)
+        ):
+            raise Reply("harness_error", detail="sudo")
+        response["file"] = file
     return response
 
 
@@ -1279,6 +1408,7 @@ def front(raw):
             "id": seen.get("id"),
             "action": seen.get("action"),
             "by": seen.get("by"),
+            "file": seen.get("sha256"),
             "ok": response["ok"],
             "code": response["code"],
             "detail": detail if isinstance(detail, str) and DETAIL.match(detail) else None,

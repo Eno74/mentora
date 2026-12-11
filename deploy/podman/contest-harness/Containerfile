@@ -11,11 +11,12 @@
 #
 # Everything that comes from outside is pinned: the base images by digest, the
 # fork by commit (the build fails when the fetched commit is another one), omp
-# by version and SHA-256. To move a pin, change it here and rebuild.
+# and rhwp by version and SHA-256. To move a pin, change it here and rebuild.
 #
 # It builds for arm64 (the VM) and for amd64 (CI, ser8), natively on each: the
 # base image digests name every architecture, cargo builds for the machine it
-# runs on, and omp is the release binary of the architecture built for.
+# runs on, and omp and rhwp are the release binaries of the architecture built
+# for.
 
 # rust 1.89.0 is the fork's rust-version; bookworm's glibc is older than the
 # runtime's, so the binary built here runs there.
@@ -40,6 +41,26 @@ RUN case "${TARGETARCH}" in \
  && curl -fsSL --retry 3 -o /omp "https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/${asset}" \
  && echo "${sha256}  /omp" | sha256sum -c - \
  && chmod 755 /omp
+
+FROM omp AS rhwp
+# https://github.com/edwardkim/rhwp/releases: the HWP and HWPX engine (reads,
+# edits, saves, renders to PDF), the project's own release binary of each
+# architecture with its digest (SHA256SUMS.txt of the release). Not built
+# here: compiling the crate needs more memory than the VM has (rustc was
+# killed at 4.5 GB; docs/contest-harness.md, "documents").
+ARG TARGETARCH
+ARG RHWP_VERSION=0.9.1
+ARG RHWP_SHA256_AMD64=9283dd9ecd3182ddb50eeba9a2f26d2d23b5386e39defb081e52a3706916e65d
+ARG RHWP_SHA256_ARM64=85d17b51b96badadafd4a1f890c0d182a44d3100ff1a9f41c9235bf901f4cdd8
+RUN case "${TARGETARCH}" in \
+      amd64) asset=linux-x86_64 sha256=${RHWP_SHA256_AMD64} ;; \
+      arm64) asset=linux-aarch64 sha256=${RHWP_SHA256_ARM64} ;; \
+      *) echo "no rhwp binary is pinned for the architecture '${TARGETARCH}'" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL --retry 3 -o /rhwp.tar.gz "https://github.com/edwardkim/rhwp/releases/download/v${RHWP_VERSION}/rhwp-v${RHWP_VERSION}-${asset}.tar.gz" \
+ && echo "${sha256}  /rhwp.tar.gz" | sha256sum -c - \
+ && tar -xzf /rhwp.tar.gz -C / rhwp/rhwp rhwp/LICENSE rhwp/notices \
+ && chmod 755 /rhwp/rhwp
 
 FROM ${RUST_IMAGE} AS ach
 # The fork, unmodified. v0.9.0 is e5dc79d.
@@ -73,12 +94,36 @@ RUN apt-get update \
  && groupadd -g 65532 contest \
  && useradd -u 65532 -g 65532 -d /data -M -s /bin/bash contest \
  && install -d -o contest -g contest -m 700 /data
+# What a session needs to turn a form into the PDF that is sent, and to look
+# at it first (docs/contest-harness.md, "documents"): rhwp for HWP and HWPX,
+# LibreOffice without a display (Writer, Calc, Impress) for DOCX and the
+# other formats rhwp does not read, Korean fonts (Noto Sans and Serif CJK,
+# Nanum), and pypdf and reportlab for formfill. pdftoppm, which renders the
+# pages, is in poppler-utils above. libfontconfig1 is what rhwp links.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libreoffice-writer-nogui libreoffice-calc-nogui libreoffice-impress-nogui \
+      fontconfig libfontconfig1 fonts-noto-cjk fonts-nanum \
+      python3-pypdf python3-reportlab python3-pil \
+ && rm -rf /var/lib/apt/lists/* \
+ && fc-cache -f
+COPY --from=rhwp /rhwp/rhwp /usr/local/bin/rhwp
+COPY --from=rhwp /rhwp/LICENSE /rhwp/notices /usr/share/doc/rhwp/
+# The fonts Korean forms name (Hancom's, Windows's) are not here. In what
+# LibreOffice lays out (DOCX, ODT, PPTX) each is replaced by the Noto face of
+# its kind; rhwp finds its own substitutes among the installed fonts.
+COPY --chmod=644 deploy/podman/contest-harness/fonts-korean.conf /etc/fonts/conf.d/35-contest-harness-korean.conf
+COPY --chmod=755 deploy/podman/contest-harness/doc-to-pdf deploy/podman/contest-harness/formfill /usr/local/bin/
 COPY --from=omp /omp /usr/local/bin/omp
 COPY --from=ach /out/ach /usr/local/bin/ach
 # The pristine checkout. The entry script copies it into the data volume,
 # where ach needs it writable (data/, BOARD.md).
 COPY --from=ach /src /opt/autocontest-harness
 COPY deploy/podman/contest-harness/config.json /opt/contest-harness/config.json
+# This deployment's rules for the sessions (the entry script lays them over
+# data/local-rules.md on every start) and the empty form of the owner's
+# submission details (/data/owner/submission.md, first start only).
+COPY --chmod=644 deploy/podman/contest-harness/local-rules.md deploy/podman/contest-harness/owner-submission.md /opt/contest-harness/
 # The unit runs with --no-hosts (podman would copy the host's name and address
 # into /etc/hosts), so the image brings the file: localhost and its own name.
 COPY --chmod=644 deploy/podman/contest-harness/hosts /etc/hosts
@@ -86,12 +131,16 @@ COPY --chmod=755 deploy/podman/contest-harness/entrypoint.sh /usr/local/bin/cont
 # /data is the one volume and the home directory: the omp login, the gh and git
 # settings, the harness checkout with its registry, and the contest folders all
 # live there and nowhere else. ACH_HOME tells ach which checkout is its own.
+# RHWP_WEBFONT_OFFLINE: rhwp draws with the fonts installed here. Without it
+# rhwp fetches every font a document names and the image lacks from a public
+# CDN while it converts (docs/contest-harness.md, "documents").
 ENV HOME=/data \
     ACH_HOME=/data/contests/Contest-Harness \
     LANG=C.UTF-8 \
     GIT_TERMINAL_PROMPT=0 \
     GH_PROMPT_DISABLED=1 \
-    GH_NO_UPDATE_NOTIFIER=1
+    GH_NO_UPDATE_NOTIFIER=1 \
+    RHWP_WEBFONT_OFFLINE=1
 USER 65532:65532
 WORKDIR /data
 # tini reaps what sessions leave behind; the entry script prepares the volume

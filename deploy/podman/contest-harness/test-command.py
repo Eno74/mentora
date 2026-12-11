@@ -11,7 +11,9 @@ container runs unchanged but for the names of its two environment markers:
 it looks at every process of the user, and must find only this test's.
 """
 
+import base64
 import fcntl
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -144,6 +146,12 @@ with open(os.path.join(home, "omp-sleep")) as f:
     time.sleep(float(f.read()))
 """
 
+# pdfinfo, for the helper's page count: the lines of what it is given.
+PDFINFO = """#!/bin/sh
+[ "$1" = - ] || exit 1
+printf 'Title:          x\\nPages:          %d\\n' "$(wc -l)"
+"""
+
 RELAY = """#!/usr/bin/env python3
 import json, os, sys
 home = os.path.dirname(os.path.abspath(__file__))
@@ -192,10 +200,10 @@ class Fixture(unittest.TestCase):
         self.home = os.path.realpath(self.tmp.name)
         self.saved = {name: getattr(cc, name) for name in (
             "PODMAN", "STATE_DIR", "AUDIT_LOG", "RUNTIME", "CONTESTS_ROOT", "HARNESS_HOME", "ROUND_LOCK", "HELPER",
-            "RELAY", "WORK_SECONDS", "KEPT_RESULTS",
+            "RELAY", "WORK_SECONDS", "KEPT_RESULTS", "MAX_FILE",
         )}
         os.makedirs(self.path("bin"))
-        for name, text in (("podman", PODMAN), ("ach", ACH), ("omp", OMP)):
+        for name, text in (("podman", PODMAN), ("ach", ACH), ("omp", OMP), ("pdfinfo", PDFINFO)):
             with open(self.path("bin", name), "w") as f:
                 f.write(text)
             os.chmod(self.path("bin", name), 0o755)
@@ -326,6 +334,7 @@ class Request(unittest.TestCase):
             body("approve_plan", text="승인"), body("approve_submit", text="승인", expected_request=TOKEN),
             body("skip", text="안 함"), body("launch"), body("stop"), body("gate", "all"), body("stop_all", "all"),
             body("resume_all", "all"), body("answer", text="x", by="dashboard:owner.name+tag@example.co.kr"),
+            body("fetch_final", sha256="0123456789abcdef" * 4),
         ):
             self.assertEqual(self.good(request), request)
 
@@ -369,6 +378,10 @@ class Request(unittest.TestCase):
             self.bad(body("approve_submit", text="x", expected_request=value), "expected_request")
         self.bad(body("approve_submit", text="x"), "expected_request")
         self.bad(body("approve_plan", text="x", expected_request=TOKEN), "expected_request")
+        for value in ("", "a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n", 5, None):
+            self.bad(body("fetch_final", sha256=value), "sha256")
+        self.bad(body("fetch_final"), "sha256")
+        self.bad(body("launch", sha256="a" * 64), "sha256")
 
     def test_usage_is_the_fullest_five_hour_window(self):
         self.assertEqual(cc.usage_fraction(usage(0.69, 0.99)), 0.69)
@@ -433,6 +446,27 @@ class Front(Fixture):
         self.assertEqual(cc.front(json.dumps(request).encode())["code"], "harness_error")
         cc.RELAY = ["/nonexistent/sudo"]
         self.assertEqual(cc.front(json.dumps(request).encode())["code"], "harness_error")
+
+    def test_a_file_passes_only_with_the_answer_to_its_request(self):
+        digest = "a" * 64
+        file = {"name": "신청서.pdf", "sha256": digest, "size": 3, "pages": None, "content_base64": "JVBE"}
+        fetched = {"ok": True, "code": "ok", "message": "m", "state": "awaiting_approval", "detail": "fetched"}
+        self.answer(dict(fetched, file=file))
+        request = body("fetch_final", sha256=digest)
+        response = cc.front(json.dumps(request).encode())
+        self.assertEqual((response["code"], response["file"]), ("ok", file))
+        (line,) = lines(self.path("audit.log"))
+        self.assertEqual((line["action"], line["file"], line["code"]), ("fetch_final", digest, "ok"))
+        self.assertNotIn("JVBE", json.dumps(line))
+        for wrong in (dict(file, sha256="b" * 64), dict(file, extra=1), dict(file, size="3"), dict(file, content_base64=None),
+                      {k: v for k, v in file.items() if k != "pages"}, "JVBE"):
+            self.answer(dict(fetched, file=wrong))
+            self.assertEqual(cc.front(json.dumps(request).encode())["code"], "harness_error")
+        self.answer(dict(fetched, file=file, ok=False, code="stale_request"))
+        self.assertEqual(cc.front(json.dumps(request).encode())["code"], "harness_error")
+        self.answer(dict(fetched, file=file))
+        self.assertEqual(cc.front(json.dumps(body("stop")).encode())["code"], "harness_error")  # no file was asked for
+        self.assertIsNone(lines(self.path("audit.log"))[-1]["file"])
 
     def test_without_the_audit_log_nothing_is_carried_out(self):
         os.remove(self.path("audit.log"))
@@ -603,6 +637,86 @@ class Actions(Fixture):
         self.save()
         self.expect(self.send(body("approve_plan", text="x")), "harness_error", "running", "folder")
         self.assertEqual(self.load()["entries"][0]["state"], "running")
+
+    def final(self, name, data, folder="Some-Contest"):
+        """DATA as a file of the contest folder, and its line for a readiness record."""
+        path = self.path("contests", folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return {"path": name, "sha256": hashlib.sha256(data).hexdigest()}
+
+    def test_a_final_file_leaves_by_its_hash_before_and_after_the_approval(self):
+        self.submission()
+        signed = b"%PDF-1.7\nsigned\n%%EOF\n"
+        one = self.final(".private/approved/신청서.pdf", signed)
+        two = self.final("submission/proposal.pdf", b"%PDF-1.7\nthe proposal\n")
+        self.harness["approval"]["c-1"]["readiness"] = {"artifacts": [dict(one, source="forms/신청서.hwpx"), two]}
+        self.save()
+        request = body("fetch_final", sha256=one["sha256"])
+        response = self.send(request)
+        self.expect(response, "ok", "awaiting_approval", "fetched")
+        self.assertEqual(response["file"], {"name": "신청서.pdf", "sha256": one["sha256"], "size": len(signed), "pages": 3,
+                                            "content_base64": base64.b64encode(signed).decode()})
+        # The file is not kept, and the same request does not get it again.
+        with open(self.path("state", "results.json"), encoding="utf-8") as f:
+            kept = f.read()
+        self.assertNotIn(response["file"]["content_base64"], kept)
+        again = self.send(request)
+        self.assertEqual((again["ok"], again["code"], again["detail"], "file" in again), (False, "duplicate", "first_ok", False))
+        # Approved: the same files, still.
+        self.expect(self.send(body("approve_submit", text="승인", expected_request=TOKEN)), "ok", "awaiting_approval")
+        response = self.send(body("fetch_final", sha256=two["sha256"]))
+        self.expect(response, "ok", "awaiting_approval", "fetched")
+        self.assertEqual((response["file"]["name"], base64.b64decode(response["file"]["content_base64"])), ("proposal.pdf", b"%PDF-1.7\nthe proposal\n"))
+        # Fetching recorded nothing: the one approval is the owner's.
+        self.assertEqual(len(self.calls("approve")), 1)
+
+    def test_a_file_that_is_not_a_final_file_of_the_record_stays(self):
+        self.submission()
+        outside = self.path("elsewhere.pdf")
+        with open(outside, "wb") as f:
+            f.write(b"%PDF-1.7\nnot the contest's\n")
+        with open(outside, "rb") as f:
+            elsewhere = hashlib.sha256(f.read()).hexdigest()
+        os.makedirs(self.path("contests", "Some-Contest", "submission"))
+        os.symlink(outside, self.path("contests", "Some-Contest", "submission", "linked.pdf"))
+        good = self.final("submission/a.pdf", b"%PDF-1.7\na\n")
+        unlisted = self.final("submission/unlisted.pdf", b"%PDF-1.7\nunlisted\n")
+        changed = self.final("submission/changed.pdf", b"%PDF-1.7\nas recorded\n")
+        self.final("submission/changed.pdf", b"%PDF-1.7\nchanged since\n")
+        text = self.final("submission/text.pdf", b"no PDF at all\n")
+        video = self.final("submission/video.mp4", b"%PDF-1.7\nnamed as a video\n")
+        large = self.final("submission/large.pdf", b"%PDF-1.7\n" + b"x" * 200)
+        self.harness["approval"]["c-1"]["readiness"] = {"artifacts": [
+            good, changed, text, video, large, {"path": "submission/missing.pdf", "sha256": "d" * 64},
+            {"path": "submission/linked.pdf", "sha256": elsewhere}, {"path": "../../elsewhere.pdf", "sha256": "e" * 64},
+        ]}
+        self.entry("c-2", "running", folder="Other")
+        self.harness["approval"]["c-2"] = {"request_token": TOKEN, "reasons": [], "readiness": {"artifacts": [self.final("a.pdf", b"%PDF-1.7\n", "Other")]}}
+        self.save()
+        cc.MAX_FILE = 100
+
+        def fetch(digest, ident="c-1"):
+            response = self.send(body("fetch_final", ident, sha256=digest))
+            self.assertNotIn("file", response)
+            return response
+
+        self.expect(fetch(unlisted["sha256"]), "stale_request", "awaiting_approval", "stale_file")
+        self.expect(fetch(video["sha256"]), "stale_request", "awaiting_approval", "stale_file")
+        self.expect(fetch(changed["sha256"]), "stale_request", "awaiting_approval", "file_changed")
+        self.expect(fetch(text["sha256"]), "stale_request", "awaiting_approval", "file_changed")
+        self.expect(fetch("d" * 64), "stale_request", "awaiting_approval", "file_changed")
+        self.expect(fetch(elsewhere), "stale_request", "awaiting_approval", "file_changed")
+        self.expect(fetch("e" * 64), "stale_request", "awaiting_approval", "file_changed")
+        self.expect(fetch(large["sha256"]), "wrong_state", "awaiting_approval", "file_too_large")
+        self.expect(fetch(self.harness["approval"]["c-2"]["readiness"]["artifacts"][0]["sha256"], "c-2"), "wrong_state", "running", "not_awaiting")
+        self.expect(fetch(good["sha256"], "c-9"), "unknown_id", None)
+        self.assertEqual(self.send(body("fetch_final", sha256=good["sha256"]))["file"]["size"], 11)
+        self.harness["approval"]["c-1"] = {"request_token": TOKEN, "reasons": ["readiness_missing"], "readiness": None}
+        self.save()
+        self.expect(fetch(good["sha256"]), "stale_request", "awaiting_approval", "stale_file")
+        self.assertEqual(self.runs() + self.calls("approve") + self.replies(), [])
 
     def test_skip_before_work_started_only(self):
         for n, state in enumerate(("discovered", "gate_pass", "hold", "routed"), 1):

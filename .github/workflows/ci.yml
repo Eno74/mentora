@@ -79,6 +79,9 @@ jobs:
           bash -n deploy/podman/contest-harness/setup.sh
           bash -n deploy/podman/contest-harness/test-isolation.sh
           sh -n deploy/podman/contest-harness/entrypoint.sh
+          bash -n deploy/podman/contest-harness/test-documents.sh
+          bash -n deploy/podman/contest-harness/owner-details.sh
+          sh -n deploy/podman/contest-harness/doc-to-pdf
       - name: The dashboard export's document
         run: python3 deploy/podman/contest-harness/test-export.py
       - name: The dashboard command channel, against stand-ins for podman, ach and omp
@@ -220,3 +223,7 @@ jobs:
         run: podman build -f deploy/podman/contest-harness/Containerfile -t localhost/harness-contest-harness:ci .
       - name: The container is isolated as documented
         run: deploy/podman/contest-harness/test-isolation.sh localhost/harness-contest-harness:ci
+      - name: The image makes a final, signed PDF from an HWPX form
+        # A made-up form and made-up details: convert (H2Orestart), render,
+        # fill a copy, put a signature on the PDF, one conversion at a time.
+        run: deploy/podman/contest-harness/test-documents.sh localhost/harness-contest-harness:ci

@@ -1,0 +1,452 @@
+#!/usr/bin/python3 -I
+"""formfill: put the owner's submission details and signature into a copy of a form.
+
+In the contest-harness image as /usr/local/bin/formfill; local-rules.md tells
+the sessions when and how. The values come from the owner's two files and go
+straight into the copy: they are never an argument and are never printed.
+
+    <owner>/submission.md    "- label: value" lines (the labels of the profile's
+                             "제출용 개인정보"; the owner may add more)
+    <owner>/signature.png    the signature (seal.png: a seal, when there is one)
+
+<owner> is /data/owner, or --owner DIR (tests use made-up values).
+
+    formfill fields
+        The labels and whether each has a value, and the image sizes.
+
+    formfill fill FORM OUT SPEC.json
+        Values into a copy of an HWP or HWPX form, with rhwp (`rhwp run`; all
+        steps or none, and the saved copy is read back and compared). SPEC.json:
+          {"steps": [
+            {"action": "set_cell", "table": 1, "row": 3, "col": 2, "field": "이름"},
+            {"action": "set_cell", "table": 1, "row": 9, "col": 2, "text": "2026. 12. 11."},
+            {"action": "fill_fields", "data": {"성명": {"field": "이름"}, "날짜": "2026. 12. 11."}},
+            {"action": "replace_text", "find": "{{이메일}}", "field": "이메일"},
+            {"action": "set_checkbox", "occurrence": 0}]}
+        The steps are rhwp's own (`rhwp export-plan-schema`), but for "field":
+        it stands where the text would ("text" of set_cell, "replace" of
+        replace_text, a value of fill_fields' "data") and names a label of
+        submission.md. Table, row and column are those of
+        `rhwp export-tables FORM`; the names of fill_fields those of
+        `rhwp fields FORM`. What each cell held before is printed: a label that
+        was overwritten shows there.
+
+    formfill unpack FORM DIR
+        FORM (.docx, .odt, .hwpx: a zip of XML parts) into the new directory DIR.
+    formfill pack DIR OUT
+        DIR back into a form: the parts in their old order and compression
+        (mimetype first and stored), new files after them. In every .xml part
+        {{label}} becomes that label's value, XML-escaped. A label that is not
+        in submission.md, or has no value, stops it. For the formats rhwp does
+        not edit.
+
+    formfill stamp IN.pdf OUT.pdf SPEC.json
+        Text and images onto pages of a PDF. SPEC.json:
+          {"dpi": 100,
+           "stamps": [
+             {"page": 1, "box": [x, y, w, h], "field": "이름"},
+             {"page": 1, "box": [x, y, w, h], "text": "2026. 12. 11.", "size": 10, "align": "center"},
+             {"page": 2, "box": [x, y, w, h], "image": "signature"}]}
+        A box is measured from the top left corner of the page as it shows: in
+        pixels of the page rendered at "dpi" (pdftoppm -r), or in points when
+        there is no "dpi". "field" writes a label's value, "text" the text
+        itself, "image" the signature ("signature"), the seal ("seal") or a PNG
+        by path, fitted into the box with its proportions kept. Text is
+        NanumGothic ("font": "myeongjo" for NanumMyeongjo), "size" points
+        (10 by default), made smaller until it fits the box's width.
+"""
+
+import argparse
+import html
+import io
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+OWNER = "/data/owner"
+LINE = re.compile(r"\s*[-*]\s*([^:：]{1,80}?)\s*[:：]\s*(.*?)\s*\Z")
+PLACE = re.compile(r"\{\{\s*([^{}<>&|]{1,80}?)\s*\}\}")
+ORDER = ".formfill-order.json"
+MAX_UNPACKED = 500 * 1024 * 1024
+FONTS = {
+    "gothic": "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+    "myeongjo": "/usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf",
+}
+IMAGES = {"signature": "signature.png", "seal": "seal.png"}
+WHITE = 235  # of 255: a scan without transparency loses what is lighter than this
+
+
+class Stop(Exception):
+    """Ends the run with its message on stderr."""
+
+
+def short(label):
+    """LABEL without what stands in brackets after it: "생년월일(YYYY-MM-DD)" is "생년월일"."""
+    return re.sub(r"\s*[(（][^)）]*[)）]\s*\Z", "", label).strip()
+
+
+def details(owner):
+    """{label: value} of OWNER/submission.md, each label also without its brackets."""
+    path = os.path.join(owner, "submission.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as err:
+        raise Stop(f"{path}: {err.strerror}") from None
+    found = {}
+    for line in text.splitlines():
+        m = LINE.match(line)
+        if m:
+            found.setdefault(m.group(1), m.group(2))
+            found.setdefault(short(m.group(1)), m.group(2))
+    return found
+
+
+def value(found, label):
+    if label not in found:
+        raise Stop(f"submission.md has no line '- {label}: ...'. `formfill fields` lists the labels")
+    if not found[label]:
+        raise Stop(f"submission.md has no value for '{label}': the owner has to fill it in")
+    return found[label]
+
+
+def fields(args):
+    found = details(args.owner)
+    print(os.path.join(args.owner, "submission.md"))
+    for label in found:
+        if label == short(label):
+            print(f"  {label}: {'filled' if found[label] else 'EMPTY'}")
+    from PIL import Image
+
+    for name in IMAGES.values():
+        path = os.path.join(args.owner, name)
+        try:
+            with Image.open(path) as image:
+                print(f"{path}: {image.width}x{image.height} {image.mode}")
+        except FileNotFoundError:
+            print(f"{path}: not there")
+        except OSError:
+            print(f"{path}: not an image PIL reads")
+
+
+def fill(args):
+    try:
+        with open(args.spec, encoding="utf-8") as f:
+            spec = json.load(f)
+    except (OSError, ValueError) as err:
+        raise Stop(f"{args.spec}: {err}") from None
+    steps = spec.get("steps") if isinstance(spec, dict) else None
+    if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
+        raise Stop('the spec needs "steps": [{...}, ...]')
+    if os.path.realpath(args.form) == os.path.realpath(args.out):
+        raise Stop("the copy is another file than the form: the form stays as it is")
+    found, values, plan, said = None, [], [], []
+
+    def of(label, n):
+        nonlocal found
+        if not isinstance(label, str):
+            raise Stop(f'step {n}: "field" names a label of submission.md')
+        if found is None:
+            found = details(args.owner)
+        values.append(value(found, label))
+        return values[-1]
+
+    for n, given in enumerate(steps, 1):
+        step = dict(given)
+        action, source = step.get("action"), "(given)"
+        if "field" in step:
+            key = {"set_cell": "text", "replace_text": "replace"}.get(action)
+            if key is None or key in step:
+                raise Stop(f'step {n}: "field" stands for "text" of set_cell or "replace" of replace_text, and not beside it')
+            source = f"field {step['field']}"
+            step[key] = of(step.pop("field"), n)
+        elif action == "fill_fields" and isinstance(step.get("data"), dict):
+            labels = [v["field"] for v in step["data"].values() if isinstance(v, dict) and set(v) == {"field"}]
+            step["data"] = {k: of(v["field"], n) if isinstance(v, dict) and set(v) == {"field"} else v for k, v in step["data"].items()}
+            source = "fields " + ", ".join(map(str, labels)) if labels else source
+        plan.append(step)
+        said.append(source)
+    # The plan holds the values, so it is a file of this user alone in memory (/tmp), gone when rhwp has read it.
+    fd, path = tempfile.mkstemp(prefix="formfill-", suffix=".json", dir="/tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"planVersion": "1.0", "input": os.path.abspath(args.form), "output": os.path.abspath(args.out),
+                       "steps": plan, "assertions": {"verify": True}}, f, ensure_ascii=False)
+        done = subprocess.run(["rhwp", "run", path, "--json"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise Stop("rhwp did not finish in 300 s") from None
+    finally:
+        os.unlink(path)
+
+    def clean(text):  # what rhwp says, without a value it may repeat
+        for v in sorted(set(values), key=len, reverse=True):
+            text = text.replace(v, "<value>")
+        return " ".join(text.split())[:300]
+
+    try:
+        journal = json.loads(done.stdout.decode("utf-8"))
+    except ValueError:
+        journal = {}
+    if not isinstance(journal, dict):
+        journal = {}
+    if done.returncode != 0 or not isinstance(journal.get("steps"), list):
+        for bad in journal.get("invalid") or []:
+            if isinstance(bad, dict) and type(bad.get("step")) is int:
+                print(f"formfill: step {bad['step'] + 1} ({bad.get('action')}): {clean(str(bad.get('reason')))}", file=sys.stderr)
+        if isinstance(journal.get("error"), str):
+            print(f"formfill: rhwp: {clean(journal['error'])}", file=sys.stderr)
+        raise Stop(f"rhwp run ended with status {done.returncode}; nothing was written" + ("" if journal else ": " + clean(done.stderr.decode("utf-8", "replace"))))
+    print(f"{args.out}: {len(journal['steps'])} step(s), read back {'the same' if (journal.get('verify') or {}).get('identical') else 'NOT the same'}")
+    for row in journal["steps"]:
+        n = row.get("step") if isinstance(row, dict) else None
+        if type(n) is not int or not 0 <= n < len(said):
+            continue
+        where = " ".join(f"{k} {row[k]}" for k in ("table", "row", "col", "occurrence") if k in row)
+        was = f', was "{clean(str(row["oldText"]))[:60]}"' if row.get("oldText") else ""
+        count = f", {row['replacedCount']} place(s)" if "replacedCount" in row else ""
+        skipped = ", SKIPPED" if row.get("skipped") else ""
+        print(f"  step {n + 1}: {row.get('action')} {where} <- {said[n]}{was}{count}{skipped}".replace("  <-", " <-"))
+
+
+def unpack(args):
+    try:
+        os.mkdir(args.dir, 0o700)
+    except OSError as err:
+        raise Stop(f"{args.dir}: {err.strerror} (unpack wants a directory that is not there yet)") from None
+    with zipfile.ZipFile(args.form) as z:
+        infos = z.infolist()
+        if sum(i.file_size for i in infos) > MAX_UNPACKED:
+            raise Stop(f"{args.form}: more than {MAX_UNPACKED >> 20} MB unpacked")
+        order = []
+        for info in infos:
+            parts = info.filename.split("/")
+            if info.filename.startswith("/") or ".." in parts or info.filename == ORDER:
+                raise Stop(f"{args.form}: a part with a name that is not taken: {info.filename!r}")
+            z.extract(info, args.dir)
+            if not info.is_dir():
+                order.append({"name": info.filename, "stored": info.compress_type == zipfile.ZIP_STORED, "time": list(info.date_time)})
+    with open(os.path.join(args.dir, ORDER), "w", encoding="utf-8") as f:
+        json.dump(order, f, ensure_ascii=False, indent=1)
+    print(f"{args.dir}: {len(order)} part(s)")
+
+
+def pack(args):
+    try:
+        with open(os.path.join(args.dir, ORDER), encoding="utf-8") as f:
+            order = json.load(f)
+    except OSError:
+        raise Stop(f"{args.dir}: not a directory `formfill unpack` made (no {ORDER})") from None
+    known = {row["name"]: row for row in order}
+    names = [row["name"] for row in order if os.path.isfile(os.path.join(args.dir, row["name"]))]
+    for top, _, files in sorted(os.walk(args.dir)):
+        for name in sorted(files):
+            rel = os.path.relpath(os.path.join(top, name), args.dir).replace(os.sep, "/")
+            if rel != ORDER and rel not in known:
+                names.append(rel)
+    if "mimetype" in names:  # the first part, and not compressed: how a reader tells the format
+        names.remove("mimetype")
+        names.insert(0, "mimetype")
+    found, used = None, {}
+
+    def put(m):
+        nonlocal found
+        if found is None:
+            found = details(args.owner)
+        used[m.group(1)] = used.get(m.group(1), 0) + 1
+        return html.escape(value(found, m.group(1)), quote=True)
+
+    tmp = args.out + ".formfill-tmp"
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+            for name in names:
+                with open(os.path.join(args.dir, name), "rb") as f:
+                    data = f.read()
+                if name.lower().endswith(".xml"):
+                    try:
+                        text = data.decode("utf-8")
+                    except UnicodeDecodeError:
+                        text = None
+                    if text is not None and "{{" in text:
+                        data = PLACE.sub(put, text).encode("utf-8")
+                row = known.get(name, {})
+                info = zipfile.ZipInfo(name, tuple(row.get("time") or (1980, 1, 1, 0, 0, 0)))
+                info.compress_type = zipfile.ZIP_STORED if name == "mimetype" or row.get("stored") else zipfile.ZIP_DEFLATED
+                info.external_attr = 0o600 << 16
+                z.writestr(info, data)
+        os.replace(tmp, args.out)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    print(f"{args.out}: {len(names)} part(s)")
+    for label, count in used.items():
+        print(f"  {{{{{label}}}}}: filled in {count} place(s)")
+    if not used:
+        print("  no {{label}} in any .xml part")
+
+
+def box_of(stamp, scale, height):
+    """The stamp's box in points, from the page's bottom left corner: (x, y, w, h)."""
+    box = stamp.get("box")
+    if not (isinstance(box, list) and len(box) == 4 and all(type(v) in (int, float) for v in box) and box[2] > 0 and box[3] > 0):
+        raise Stop('a stamp needs "box": [x, y, width, height]')
+    x, y, w, h = (v * scale for v in box)
+    return x, height - y - h, w, h
+
+
+def picture(path):
+    """The image at PATH with transparency; a scan without any loses its white."""
+    from PIL import Image
+
+    try:
+        image = Image.open(path)
+        image.load()
+    except OSError:
+        raise Stop(f"{path}: not there, or not an image") from None
+    if image.mode in ("RGBA", "LA") or "transparency" in image.info:
+        return image.convert("RGBA")
+    out = image.convert("RGBA")
+    out.putalpha(image.convert("L").point(lambda v: 0 if v >= WHITE else 255))
+    return out
+
+
+def stamp(args):
+    from pypdf import PdfReader, PdfWriter, Transformation
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    try:
+        with open(args.spec, encoding="utf-8") as f:
+            spec = json.load(f)
+    except (OSError, ValueError) as err:
+        raise Stop(f"{args.spec}: {err}") from None
+    stamps = spec.get("stamps") if isinstance(spec, dict) else None
+    if not isinstance(stamps, list) or not stamps or not all(isinstance(s, dict) for s in stamps):
+        raise Stop('the spec needs "stamps": [{...}, ...]')
+    dpi = spec.get("dpi")
+    if dpi is not None and not (type(dpi) in (int, float) and 20 <= dpi <= 1200):
+        raise Stop('"dpi" is the resolution the page was rendered at (pdftoppm -r), 20 to 1200')
+    scale = 72.0 / dpi if dpi else 1.0
+    writer = PdfWriter(clone_from=args.input)
+    found, done = None, []
+    for number in sorted({s.get("page") for s in stamps}, key=str):
+        if type(number) is not int or not 1 <= number <= len(writer.pages):
+            raise Stop(f'"page" is 1 to {len(writer.pages)}, not {number!r}')
+        page = writer.pages[number - 1]
+        page.transfer_rotation_to_content()  # so that "top left" is the corner the viewer shows
+        frame = page.cropbox
+        width, height = float(frame.width), float(frame.height)
+        layer = io.BytesIO()
+        sheet = canvas.Canvas(layer, pagesize=(width, height))
+        for s in (s for s in stamps if s.get("page") == number):
+            kinds = [k for k in ("field", "text", "image") if k in s]
+            if len(kinds) != 1 or not isinstance(s[kinds[0]], str) or not s[kinds[0]]:
+                raise Stop('a stamp has one of "field", "text" and "image", a string')
+            x, y, w, h = box_of(s, scale, height)
+            kind, what = kinds[0], s[kinds[0]]
+            if kind == "image":
+                image = picture(os.path.join(args.owner, IMAGES[what]) if what in IMAGES else what)
+                fit = min(w / image.width, h / image.height)
+                iw, ih = image.width * fit, image.height * fit
+                sheet.drawImage(ImageReader(image), x + (w - iw) / 2, y + (h - ih) / 2, iw, ih, mask="auto")
+            else:
+                if kind == "field":
+                    if found is None:
+                        found = details(args.owner)
+                    words = value(found, what)
+                else:
+                    words = what
+                font = s.get("font", "gothic")
+                if font not in FONTS:
+                    raise Stop(f'"font" is one of {", ".join(FONTS)}')
+                if font not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont(font, FONTS[font]))
+                size = s.get("size", 10)
+                if type(size) not in (int, float) or not 4 <= size <= 72:
+                    raise Stop('"size" is 4 to 72 points')
+                while size > 4 and pdfmetrics.stringWidth(words, font, size) > w:
+                    size -= 0.5
+                if pdfmetrics.stringWidth(words, font, size) > w:
+                    raise Stop(f"page {number}: the {kind} does not fit its box even at 4 points; make the box wider")
+                sheet.setFont(font, size)
+                base = y + (h - size) / 2 + size * 0.2
+                align = s.get("align", "left")
+                if align == "center":
+                    sheet.drawCentredString(x + w / 2, base, words)
+                elif align == "right":
+                    sheet.drawRightString(x + w, base, words)
+                elif align == "left":
+                    sheet.drawString(x, base, words)
+                else:
+                    raise Stop('"align" is left, center or right')
+            # The label or the image's name, never a value.
+            done.append(f"  page {number}: {kind} {what if kind != 'text' else '(given text)'} at {x:.0f},{height - y - h:.0f} {w:.0f}x{h:.0f} pt")
+        sheet.save()
+        layer.seek(0)
+        over = PdfReader(layer).pages[0]
+        page.merge_transformed_page(over, Transformation().translate(float(frame.left), float(frame.bottom)))
+    tmp = args.output + ".formfill-tmp"
+    try:
+        with open(tmp, "wb") as f:
+            writer.write(f)
+        os.replace(tmp, args.output)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    print(f"{args.output}: {len(writer.pages)} page(s), {len(done)} stamp(s)")
+    print("\n".join(done))
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="formfill", description="The owner's submission details and signature into a copy of a form.")
+    parser.add_argument("--owner", default=OWNER, metavar="DIR", help=f"where submission.md and signature.png are ({OWNER})")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("fields", help="the labels of submission.md and whether each has a value").set_defaults(run=fields)
+    p = sub.add_parser("fill", help="values into a copy of an HWP or HWPX form (rhwp)")
+    p.add_argument("form")
+    p.add_argument("out")
+    p.add_argument("spec")
+    p.set_defaults(run=fill)
+    p = sub.add_parser("unpack", help="a zipped form (.hwpx, .docx, .odt) into a new directory")
+    p.add_argument("form")
+    p.add_argument("dir")
+    p.set_defaults(run=unpack)
+    p = sub.add_parser("pack", help="the directory back into a form, {{label}} filled in")
+    p.add_argument("dir")
+    p.add_argument("out")
+    p.set_defaults(run=pack)
+    p = sub.add_parser("stamp", help="text and images onto pages of a PDF")
+    p.add_argument("input")
+    p.add_argument("output")
+    p.add_argument("spec")
+    p.set_defaults(run=stamp)
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        if os.path.isdir(args.owner) and stat.S_IMODE(os.stat(args.owner).st_mode) & 0o077:
+            print(f"formfill: warning: {args.owner} is open to others (chmod 700)", file=sys.stderr)
+        args.run(args)
+    except Stop as stop:
+        print(f"formfill: {stop}", file=sys.stderr)
+        return 1
+    except (OSError, zipfile.BadZipFile) as err:
+        print(f"formfill: {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -140,39 +140,84 @@ class Document(unittest.TestCase):
             ce.build({"contests": {}}, "", NOW)
         self.assertEqual(caught.exception.code, "list_invalid")
 
-    def test_an_entry_that_waits_for_approval_carries_its_token(self):
+    def test_an_entry_that_waits_for_approval_carries_its_token_and_its_final_files(self):
         listing = [raw("ok-1", "awaiting_approval"), raw("ok-2", "awaiting_approval"), raw("ok-3", "running")]
-        d = json.loads(ce.build(listing, "", NOW, {"ok-1": (TOKEN, True), "ok-3": (TOKEN, True)}))
-        one, two, three = d["entries"]
-        self.assertEqual(set(one), KEYS | {"request_token", "approval_eligible"})
-        self.assertEqual((one["request_token"], one["approval_eligible"]), (TOKEN, True))
-        self.assertEqual((two["request_token"], two["approval_eligible"]), ("", False))
-        self.assertEqual(set(three), KEYS)
+        files = [{"name": "신청서.pdf", "sha256": "a" * 64, "size": 1234, "pages": 2}]
+        one = {"request_token": TOKEN, "approval_eligible": True, "approved": False, "final_files": files}
+        d = json.loads(ce.build(listing, "", NOW, {"ok-1": one, "ok-3": one}))
+        first, second, third = d["entries"]
+        self.assertEqual(set(first), KEYS | {"request_token", "approval_eligible", "approved", "final_files"})
+        self.assertEqual({k: first[k] for k in one}, one)
+        self.assertEqual({k: second[k] for k in one}, {"request_token": "", "approval_eligible": False, "approved": False, "final_files": []})
+        self.assertEqual(set(third), KEYS)
 
     def test_what_approval_status_says(self):
+        def said(status):
+            fields, files = ce.approval(status)
+            self.assertEqual((fields["final_files"], files), ([], []))
+            return fields["request_token"], fields["approval_eligible"], fields["approved"]
+
         # "eligible" there is about a delegated approval; the owner's own is not held up by a missing delegation.
-        self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": False, "reasons": ["delegation_not_granted"]}), (TOKEN, True))
-        self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": True, "reasons": []}), (TOKEN, True))
-        self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": True, "reasons": ["delegation_not_granted", "readiness_missing"]}), (TOKEN, False))
+        self.assertEqual(said({"request_token": TOKEN, "eligible": False, "reasons": ["delegation_not_granted"]}), (TOKEN, True, False))
+        self.assertEqual(said({"request_token": TOKEN, "eligible": True, "reasons": [], "submit_approval_valid": True}), (TOKEN, True, True))
+        self.assertEqual(said({"request_token": TOKEN, "eligible": True, "reasons": [], "submit_approval_valid": "yes"}), (TOKEN, True, False))
+        self.assertEqual(said({"request_token": TOKEN, "eligible": True, "reasons": ["delegation_not_granted", "readiness_missing"]}), (TOKEN, False, False))
         for reasons in ("none", None, [1], [["x"]]):
-            self.assertEqual(ce.approval({"request_token": TOKEN, "eligible": True, "reasons": reasons}), (TOKEN, False))
+            self.assertEqual(said({"request_token": TOKEN, "eligible": True, "reasons": reasons}), (TOKEN, False, False))
         for status in (None, [], {"reasons": []}, {"request_token": None, "reasons": []}, {"request_token": "a b", "reasons": []},
-                       {"request_token": "<script>", "reasons": []}, {"request_token": "x" * 129, "reasons": []}):
-            self.assertEqual(ce.approval(status), ("", False))
+                       {"request_token": "<script>", "reasons": []}, {"request_token": "x" * 129, "reasons": []},
+                       {"request_token": None, "reasons": [], "readiness": {"artifacts": [{"path": "a.pdf", "sha256": "a" * 64}]}}):
+            self.assertEqual(said(status), ("", False, False))
+
+    def test_the_final_files_are_the_pdfs_of_the_readiness_record(self):
+        def listed(artifacts):
+            return ce.approval({"request_token": TOKEN, "reasons": [], "readiness": {"artifacts": artifacts}})[1]
+
+        a, b = "a" * 64, "b" * 64
+        self.assertEqual(
+            listed([{"path": ".private/approved/신청서.pdf", "sha256": a, "source": "forms/신청서.hwpx"},
+                    {"path": "submission/Proposal.PDF", "sha256": b}, {"path": "submission/video.mp4", "sha256": a},
+                    {"path": "submission/form.hwpx", "sha256": a}, {"path": "x.pdf", "sha256": "A" * 64}, {"path": "x.pdf", "sha256": "abc"},
+                    {"path": "x.pdf"}, {"path": 5, "sha256": a}, {"path": ".pdf", "sha256": a}, {"path": "a/" + "가" * 300 + ".pdf", "sha256": a},
+                    "text", None, {"path": "dir/\u202eevil\x07.pdf", "sha256": a}]),
+            [(".private/approved/신청서.pdf", "신청서.pdf", a), ("submission/Proposal.PDF", "Proposal.PDF", b), ("dir/\u202eevil\x07.pdf", "evil.pdf", a)],
+        )
+        for nothing in (None, "x", {"path": "a.pdf", "sha256": a}, []):
+            self.assertEqual(listed(nothing), [])
+        self.assertEqual(len(listed([{"path": f"{n}.pdf", "sha256": a} for n in range(50)])), ce.MAX_FINALS)
+        # What the container measured: read by name, and the pages only of a file that can be fetched.
+        files = [("p/a.pdf", "a.pdf", a), ("p/b.pdf", "b.pdf", b), ("p/c.pdf", "c.pdf", a)]
+        self.assertEqual(ce.finals(files, [{"size": 1000, "pages": 3, "extra": "x"}, {"size": ce.MAX_FILE + 1, "pages": 9}, {"size": None, "pages": 2}]), [
+            {"name": "a.pdf", "sha256": a, "size": 1000, "pages": 3}, {"name": "b.pdf", "sha256": b, "size": ce.MAX_FILE + 1, "pages": None},
+            {"name": "c.pdf", "sha256": a, "size": None, "pages": None},
+        ])
+        unknown = [{"name": n, "sha256": d, "size": None, "pages": None} for _, n, d in files]
+        for measured in (None, "x", [], [{"size": 1, "pages": 1}], [{"size": "1", "pages": True}, {"size": -1, "pages": 0}, "text"]):
+            self.assertEqual(ce.finals(files, measured), unknown)
 
     def test_only_waiting_entries_are_asked_and_a_timeout_ends_the_asking(self):
-        asked = []
+        asked, a = [], "a" * 64
 
-        def harness(argv, deadline, env, step, limit):
-            asked.append(argv)
+        def harness(argv, deadline, env, step, limit, stdin=None):
+            asked.append(argv[:3] if argv[0] == "python3" else argv)
+            if argv[0] == "python3":
+                request = json.loads(stdin)
+                self.assertEqual((argv[1:3], argv[3]), (["-I", "-c"], ce.MEASURE))
+                self.assertEqual(request, {"root": "/data/contests", "folder": "/data/contests/X", "most": ce.MAX_FILE,
+                                           "files": [{"path": ".private/approved/a.pdf", "sha256": a}]})
+                return json.dumps([{"size": 2048, "pages": 2}]).encode()
             if argv[2] == "slow-1":
                 raise ce.Failure("timeout")
             if argv[2] == "odd-1":
                 raise ce.Failure("approval_failed")
-            return b"not json" if argv[2] == "odd-2" else json.dumps({"request_token": TOKEN, "reasons": []}).encode()
+            status = {"request_token": TOKEN, "reasons": []}
+            if argv[2] in ("ok-2", "out-1"):
+                status["readiness"] = {"artifacts": [{"path": ".private/approved/a.pdf", "sha256": a}, {"path": "notes.txt", "sha256": a}]}
+            return b"not json" if argv[2] == "odd-2" else json.dumps(status).encode()
 
         listing = [raw("run-1", "running"), raw("ok-1", "awaiting_approval"), raw("odd-1", "awaiting_approval"),
                    raw("odd-2", "awaiting_approval"), raw("Bad_ID", "awaiting_approval"), "text", raw("ok-2", "awaiting_approval"),
+                   raw("out-1", "awaiting_approval", folder="/data/contests/../owner"),
                    raw("slow-1", "awaiting_approval"), raw("ok-3", "awaiting_approval")]
         saved, ce.harness = ce.harness, harness
         try:
@@ -180,8 +225,53 @@ class Document(unittest.TestCase):
             self.assertEqual(ce.approvals({"contests": {}}, 0, {}), {})
         finally:
             ce.harness = saved
-        self.assertEqual(found, {"ok-1": (TOKEN, True), "ok-2": (TOKEN, True)})
-        self.assertEqual(asked, [["ach", "approval-status", i, "--json"] for i in ("ok-1", "odd-1", "odd-2", "ok-2", "slow-1")])
+        plain = {"request_token": TOKEN, "approval_eligible": True, "approved": False, "final_files": []}
+        self.assertEqual(found, {
+            "ok-1": plain,
+            "ok-2": dict(plain, final_files=[{"name": "a.pdf", "sha256": a, "size": 2048, "pages": 2}]),
+            # A folder that is no contest folder is not looked into: the record's word alone.
+            "out-1": dict(plain, final_files=[{"name": "a.pdf", "sha256": a, "size": None, "pages": None}]),
+        })
+        self.assertEqual(asked, [["ach", "approval-status", "ok-1", "--json"], ["ach", "approval-status", "odd-1", "--json"],
+                                 ["ach", "approval-status", "odd-2", "--json"], ["ach", "approval-status", "ok-2", "--json"],
+                                 ["python3", "-I", "-c"], ["ach", "approval-status", "out-1", "--json"],
+                                 ["ach", "approval-status", "slow-1", "--json"]])
+
+    def test_the_container_measures_only_the_files_of_the_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(os.path.realpath(tmp), "contests")
+            folder = os.path.join(root, "X")
+            os.makedirs(os.path.join(folder, ".private", "approved"))
+            os.makedirs(os.path.join(tmp, "bin"))
+            with open(os.path.join(tmp, "bin", "pdfinfo"), "w") as f:  # counts the lines of what it is given
+                f.write("#!/bin/sh\n[ \"$1\" = - ] || exit 1\nprintf 'Title: x\\nPages:          %d\\n' \"$(wc -l)\"\n")
+            os.chmod(os.path.join(tmp, "bin", "pdfinfo"), 0o755)
+
+            def put(rel, data, where=folder):
+                with open(os.path.join(where, rel), "wb") as f:
+                    f.write(data)
+                return {"path": rel, "sha256": hashlib.sha256(data).hexdigest()}
+
+            good = put(".private/approved/a.pdf", b"%PDF-1.7\none\ntwo\n")
+            changed = dict(put("changed.pdf", b"%PDF-1.7\nnow\n"), sha256="c" * 64)
+            other = put("text.pdf", b"not a pdf\n")
+            large = put("large.pdf", b"%PDF-1.7\n" + b"x" * 5000)
+            outside = put("secret.pdf", b"%PDF-1.7\noutside\n", tmp)
+            os.symlink(os.path.join(tmp, "secret.pdf"), os.path.join(folder, "linked.pdf"))
+            files = [good, changed, other, large, {"path": "missing.pdf", "sha256": "a" * 64}, dict(outside, path="../../secret.pdf"),
+                     dict(outside, path="linked.pdf"), {"path": ".private", "sha256": "a" * 64}, {"path": 5}]
+
+            def measure(**request):
+                request = dict({"root": root, "folder": folder, "most": 4096, "files": files}, **request)
+                done = subprocess.run([sys.executable, "-I", "-c", ce.MEASURE], input=json.dumps(request).encode(), stdout=subprocess.PIPE,
+                                      env={"PATH": os.path.join(tmp, "bin") + ":/usr/bin:/bin"}, check=True)
+                return json.loads(done.stdout)
+
+            nothing = {"size": None, "pages": None}
+            self.assertEqual(measure(), [{"size": 17, "pages": 3}, nothing, nothing, {"size": 5009, "pages": None}] + [nothing] * 5)
+            # A folder that is not right under the root, or is the root itself, is not read.
+            self.assertEqual(measure(folder=os.path.join(folder, ".private")), [nothing] * 9)
+            self.assertEqual(measure(root=tmp, folder=tmp, files=[outside]), [nothing])
 
 
 class Host(unittest.TestCase):

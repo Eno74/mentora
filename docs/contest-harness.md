@@ -14,7 +14,7 @@
 |---|---|---|
 | VM | ssh 이름 `contest-vm` | 주소, 로그인, 키는 배포하는 사람의 `~/.ssh/config`에만 있다(아래). 들어오는 연결은 클라우드의 보안 목록이 ser8의 공개 주소에서 오는 TCP 22만 받는다. Tailscale은 깔지 않는다 |
 | 계정 | VM의 `contest` (uid 1006) | 로그인 셸, 암호, ssh 키가 없다. 관리자 로그인에서 `sudo -u contest`로만 쓴다. linger가 켜져 있어 부팅하면 컨테이너가 뜬다 |
-| 이미지 | `deploy/podman/contest-harness/Containerfile` | VM에서 빌드한다(arm64). 베이스 이미지는 digest, 포크는 커밋, omp는 버전과 SHA-256으로 고정. `ach`, omp, git, gh, tmux. 사용자 `contest`(65532) |
+| 이미지 | `deploy/podman/contest-harness/Containerfile` | VM에서 빌드한다(arm64). 베이스 이미지는 digest, 포크는 커밋, omp와 rhwp는 버전과 SHA-256으로 고정. `ach`, omp, git, gh, tmux, 그리고 문서 도구(rhwp, LibreOffice, 한글 글꼴, poppler, pypdf·reportlab. 아래 [문서와 최종 제출본](#문서와-최종-제출본-documents)). 사용자 `contest`(65532) |
 | 컨테이너 | `contest-harness.container` → 사용자 유닛 `contest-harness.service` | 준비만 하고 잠들어 있는 상주 컨테이너. 일은 밖에서 `podman exec`로 시킨다 |
 | 정기 실행 | `contest-harness-autorun.timer` → `contest-harness-autorun.service` | 6시간마다(00·06·12·18시) `podman exec contest-harness ach autorun`. 2026-12-05 현재 꺼져 있다: 게이트는 소유자가 [대시보드 명령](#대시보드-명령-dashboard-command)의 `gate`로 시킬 때만 돈다 |
 | 데이터 | VM의 `/home/contest/contest-harness/data` → 컨테이너의 `/data`(= `$HOME`) | 유일한 마운트. omp 로그인, git·gh 설정, 하네스 체크아웃(`/data/contests/Contest-Harness`, 그 안의 `data/`에 설정·레지스트리·프로필), 공모전 폴더(`/data/contests/<이름>`) |
@@ -23,6 +23,8 @@
 | VM 준비 | `setup.sh` (VM에서 root로) | 패키지, 자동 보안 업데이트, 계정, egress 규칙, linger, 데이터 디렉터리, 대시보드 내보내기와 명령. 아래 [1](#1-vm-준비-eno74-한-번) |
 | 대시보드 내보내기 | VM의 계정 `contest-export`, `/usr/local/bin/contest-export` | ser8의 대시보드가 ssh로 하네스 상태를 JSON으로 읽어 간다. 그 키로는 이 명령 하나만 실행된다. 아래 [대시보드 내보내기](#대시보드-내보내기-dashboard-export) |
 | 대시보드 명령 | VM의 계정 `contest-command`, `/usr/local/bin/contest-command` | ser8의 대시보드가 ssh로 소유자의 명령(답, 승인, 하지 않기, 실행, 게이트, 멈춤)을 JSON으로 보낸다. 그 키로는 이 명령 하나만 실행된다. 아래 [대시보드 명령](#대시보드-명령-dashboard-command) |
+| 세션의 규칙 | `local-rules.md` → 컨테이너의 `data/local-rules.md` | 포크의 에이전트가 제 규칙보다 먼저 읽는 이 배포의 규칙: 문서를 변환·검수하는 법, 승인 전에 개인 항목과 서명을 넣는 순서. 컨테이너가 시작할 때마다 이미지의 것으로 덮인다 |
+| 소유자의 제출 정보 | VM의 `/home/contest/contest-harness/data/owner/` → 컨테이너의 `/data/owner/` | `submission.md`(이름, 연락처 등)와 `signature.png`. 소유자가 쓴다(`owner-details.sh`). **컨테이너의 에이전트가 읽을 수 있다.** 아래 [소유자의 제출 정보](#소유자의-제출-정보-the-owners-details) |
 
 ### VM에 닿는 길
 
@@ -101,7 +103,7 @@ VM 자신의 주소(VCN의 사설 주소)는 막는 대역 안에 있다. 컨테
 
 ### 막지 못하는 것
 
-- **공개 인터넷으로 내보내기.** 공개 인터넷은 열려 있으므로, 조종된 에이전트는 컨테이너 안에서 읽을 수 있는 것을 밖으로 보낼 수 있다. 읽을 수 있는 것: GitHub 토큰(`GH_TOKEN`), omp의 모델 로그인 정보, `data/profile.md`, 공모전 폴더. 그래서 토큰은 전용 조직으로 좁히고, 그 조직에는 공모전 저장소만 둔다. `data/profile.md`의 `## 제출용 개인정보` 절은 제출 단계 전까지 비워 둔다(`ach profile show`의 승인 검사는 파일을 직접 읽는 것을 막지 못한다). 모델 로그인은 유출을 의심하면 제공자 쪽에서 세션을 끊는다.
+- **공개 인터넷으로 내보내기.** 공개 인터넷은 열려 있으므로, 조종된 에이전트는 컨테이너 안에서 읽을 수 있는 것을 밖으로 보낼 수 있다. 읽을 수 있는 것: GitHub 토큰(`GH_TOKEN`), omp의 모델 로그인 정보, `data/profile.md`, 공모전 폴더, 그리고 **소유자의 제출용 개인정보와 서명 이미지**(`/data/owner/submission.md`, `/data/owner/signature.png`). 마지막 둘은 소유자가 위험을 알고 받아들인 것이다(2026-12-11): 에이전트가 승인 전에 서명본을 만들려면 읽어야 하고, 읽을 수 있는 것은 새어 나갈 수 있다. 서명 이미지는 한 번 새면 되돌릴 수 없다. 그래서 토큰은 전용 조직으로 좁히고, 그 조직에는 공모전 저장소만 두며, 개인정보는 git에 들어가지 않는 곳(`/data/owner/`, 공모전 폴더의 `.private/`)에만 둔다. `data/profile.md`의 `## 제출용 개인정보` 절은 쓰지 않고 비워 둔다. 모델 로그인은 유출을 의심하면 제공자 쪽에서 세션을 끊는다.
 - **VM의 공개 주소로 하는 일.** 조종된 에이전트가 내보내는 요청은 이 VM의 주소에서 나간다. 남용되면 그 주소가 차단되거나 클라우드 계정에 통지가 온다. VM을 지우고 새로 만들면 주소가 바뀐다.
 - **디스크.** 데이터 볼륨에는 용량 한도가 없고 VM의 루트 파일 시스템(100GB)을 같이 쓴다. 가득 차면 이 VM의 하네스가 멈추고 업데이트가 설치되지 않는다. 다른 서비스는 이 VM에 없다. `ssh contest-vm df -h /`로 본다.
 - **소유자의 공개 주소.** 공개 이름으로 열린 서비스(터널 뒤의 대시보드·study)는 인터넷의 누구에게나 보이는 만큼 컨테이너에서도 보인다. 그 서비스들의 로그인이 막는다.
@@ -160,7 +162,7 @@ command  /usr/local/bin/contest-command bad_request expected: bad_request (an em
 deploy/podman/deploy.sh contest-harness
 ```
 
-커밋된 파일을 VM에 보내 거기서 이미지를 빌드하고(관리자 로그인의 rootless Podman. 처음에는 6분쯤 걸리고, 그 뒤에는 포크의 커밋이 그대로면 캐시를 써서 1분쯤이다), contest로 옮기고, 유닛·egress 규칙·타이머 파일을 설치하고, 컨테이너를 띄워 `ach config get workspace`가 답하는지 본다. 첫 시작 때 컨테이너가 데이터 볼륨에 하네스 체크아웃을 놓고, 설정 템플릿을 `data/config.json`으로 넣고, `ach init`과 `ach install`(omp 확장 연결)을 한다.
+커밋된 파일을 VM에 보내 거기서 이미지를 빌드하고(관리자 로그인의 rootless Podman. 처음에는 11분쯤 걸리고, 그 뒤에는 포크의 커밋이 그대로면 캐시를 써서 배포 전체가 3분쯤이다), contest로 옮기고, 유닛·egress 규칙·타이머 파일을 설치하고, 컨테이너를 띄워 `ach config get workspace`가 답하는지 본다. 첫 시작 때 컨테이너가 데이터 볼륨에 하네스 체크아웃을 놓고, 설정 템플릿을 `data/config.json`으로 넣고, `ach init`과 `ach install`(omp 확장 연결)을 한다.
 
 타이머는 배포가 설치만 한다. 한 번 켜 두면 다음 배포 뒤에도 켜져 있다:
 
@@ -210,7 +212,7 @@ c git config --global user.name '<커밋에 남을 이름>'
 c git config --global user.email '<커밋에 남을 메일>'
 ```
 
-참가 자격(게이트가 읽는다). VM에서 파일을 직접 고친다. `## 참가 자격` 절만 채우고 `## 제출용 개인정보` 절은 비워 둔다([막지 못하는 것](#막지-못하는-것)):
+참가 자격(게이트가 읽는다). VM에서 파일을 직접 고친다. `## 참가 자격` 절만 채우고 `## 제출용 개인정보` 절은 비워 둔다. 제출 서식에 들어갈 이름·연락처·서명은 이 파일이 아니라 `/data/owner/`에 둔다([소유자의 제출 정보](#소유자의-제출-정보-the-owners-details)):
 
 ```sh
 ssh -t contest-vm sudoedit -u contest /home/contest/contest-harness/data/contests/Contest-Harness/data/profile.md
@@ -262,6 +264,98 @@ c ach capacity
 - `setup.sh`나 `contest-egress.nft`를 고쳤을 때: 0단계의 두 줄로 VM에 다시 보내고 1단계를 다시 돌린다. 달라진 것만 바꾼다.
 - 타이머 멈추기: `vm systemctl --user disable --now contest-harness-autorun.timer`.
 
+## 문서와 최종 제출본 (documents)
+
+소유자는 서명까지 들어간 최종 PDF만 보고, 승인하고, 직접 접수한다. 그러려면 컨테이너가 한글 서식을 스스로 PDF로 바꾸고, 쪽을 그려 보고, 개인 항목과 서명을 넣을 수 있어야 한다. 포크는 고치지 않는다. 이미지에 도구를 넣고, 세션이 따를 순서를 `local-rules.md`로 준다.
+
+### 이미지에 든 것
+
+| 무엇 | 어떻게 |
+|---|---|
+| HWP·HWPX | [rhwp](https://github.com/edwardkim/rhwp) 0.9.1(MIT, Rust). 읽기, 표·누름틀 조사, 칸 채우기, 저장, PDF로 그리기를 한다. 프로젝트의 릴리스 바이너리를 아키텍처마다 SHA-256으로 고정해 받는다(`Containerfile`의 `RHWP_VERSION`, `RHWP_SHA256_ARM64`, `RHWP_SHA256_AMD64`. 값은 릴리스의 `SHA256SUMS.txt`). omp를 넣는 방식과 같다. 소스에서 빌드하지 않는 이유는 아래 비교에 있다. 이미지의 `RHWP_WEBFONT_OFFLINE=1`로 깔린 글꼴만 쓴다(아래 "웹폰트") |
+| 그 밖의 형식 | LibreOffice를 화면 없이: Debian의 `libreoffice-writer-nogui`·`-calc-nogui`·`-impress-nogui`. DOCX, ODT, PPTX, XLSX를 PDF로 바꾼다. rhwp가 읽지 않는 형식 때문에 남겼다. Java와 H2Orestart는 넣지 않았다 |
+| 글꼴 | `fonts-noto-cjk`(Noto Sans·Serif CJK KR), `fonts-nanum`. 한컴·윈도우 글꼴(함초롬바탕, 맑은 고딕, 바탕, 굴림, 한양신명조 등)은 넣지 않았다(Debian에 없고, 따로 받아 넣으려면 글꼴마다 사용 조건을 확인해야 한다). rhwp는 깔린 글꼴에서 대신할 것을 스스로 고르고(명조 계열은 Noto Serif CJK KR), LibreOffice에는 `fonts-korean.conf`가 그 이름들을 같은 계열의 Noto 글꼴로 바꿔 준다. 글자 모양은 한글에서 연 것과 다르다 |
+| `doc-to-pdf` | HWP·HWPX·HML은 `rhwp export-pdf`, 나머지는 `soffice --headless --convert-to pdf`. 잠금(`/tmp/doc-to-pdf.lock`)으로 한 번에 하나만 돌고, 파일마다 300초(`DOC_TO_PDF_SECONDS`)가 지나면 끝낸다(종료 코드 124). 변환기가 0으로 끝나도 제 임시 디렉터리에 PDF가 생겼을 때만 성공으로 친다. LibreOffice의 프로필은 `/tmp`에 두어 컨테이너가 다시 뜨면 사라진다 |
+| 쪽 그리기 | `pdftoppm -r 100 -png`(poppler-utils). 에이전트가 그림을 읽어 쪽마다 검수한다 |
+| `formfill` | `fill`: HWP·HWPX 사본에 값을 넣는다. 에이전트가 쓴 단계(표의 칸 `set_cell`, 누름틀 `fill_fields`, 글 바꾸기 `replace_text`, 체크박스 `set_checkbox`)에서 `"field": "<항목>"`을 소유자 파일의 값으로 바꿔 rhwp의 계획서(`rhwp run`)로 넘긴다. 모든 단계가 되거나 아무것도 쓰이지 않고, 저장한 파일을 다시 읽어 대조한다. 계획서는 값이 들어 있으므로 `/tmp`(메모리)의 600 파일이고 rhwp가 읽은 뒤 지운다. `unpack`·`pack`: DOCX·ODT처럼 rhwp가 고치지 않는 zip 형식을 풀고 다시 묶으며 XML 안의 `{{항목}}`을 값으로 바꾼다. `stamp`: PDF의 쪽 위 상자에 글자와 그림(서명, 도장)을 얹는다(pypdf, reportlab). `fields`: 항목 이름과 채워졌는지만 보인다. 값은 파일에서 사본으로 바로 가고, 에이전트가 치는 명령의 인자나 도구의 출력에 나오지 않는다 |
+
+메모리: 컨테이너 전체의 4500MB 안에서 돈다. 변환은 한 번에 하나다. 시험 컨테이너의 최고 사용량은 [확인한 것](#확인한-것)에 있다.
+
+### rhwp와 LibreOffice + H2Orestart
+
+처음에는 LibreOffice에 HWP 가져오기 확장 H2Orestart(0.8.1, Java)를 넣었다. 소유자의 제안으로 rhwp와 견주었고(2026-12-11, VM에서), HWP·HWPX는 rhwp로 바꿨다. 견준 문서는 rhwp 저장소의 표본 가운데 한글이 만든 PDF가 함께 있는 정부 문서 셋과, 하네스가 받아 둔 실제 공모전 신청서 하나다. rhwp의 수치는 배포한 설정(웹폰트 끔)의 것이다.
+
+| 무엇 | rhwp 0.9.1 | LibreOffice 26.8 + H2Orestart 0.8.1 |
+|---|---|---|
+| 지자체 보고서 양식(HWPX, 한글 PDF 30쪽) | 30쪽, 4.0초 | 29쪽, 19.0초 |
+| 별표: 보건소 분장사무(HWP, 한글 PDF 4쪽) | 4쪽, 1.4초. 첫 쪽에 34항까지(한글과 같다) | 4쪽, 2.6초. 줄 간격이 좁아 첫 쪽에 44항까지 들어가고 표가 다르게 나뉜다 |
+| 국립국어원 업무계획(HWP, 한글 PDF 35쪽) | 35쪽, 30.9초 | 35쪽, 10.9초 |
+| 글꼴 | 명조 계열은 Noto Serif CJK KR, 고딕 계열은 Noto Sans CJK KR | 없는 글꼴은 모두 나눔고딕 |
+| 실제 공모전 신청서(HWPX, 2쪽) | 2쪽. 표와 글이 제자리. 문서에 든 사설 영역 문자(U+F001) 하나가 빈 네모로 그려진다 | 2쪽. 제목 두 줄이 조금 겹친다. 그 문자는 그리지 않는다 |
+| 값 넣기 | 표의 칸을 행·열로(`set_cell`), 누름틀, 체크박스, 글 바꾸기. 계획서 하나로 원자 실행하고 다시 읽어 대조한다. HWP도 HWPX도 제 형식으로 저장한다 | 없다. HWPX의 XML을 손으로 고쳐야 하고 옛 HWP는 고칠 수 없다 |
+| 서명 그림을 파일 안에 | `edit insert-image`가 떠 있는 그림으로 넣는다. 그 파일을 다시 그리면 2쪽 서식이 3쪽이 된다(표가 다음 쪽으로 밀린다). 쓰지 않는다 | 없다 |
+| DOCX·PPTX·XLSX | 읽지 않는다 | 읽는다 |
+| VM에서 빌드 | 되지 않는다. `cargo install rhwp --version 0.9.1 --locked --bin rhwp --features native-skia`(rust 1.93.1, 메모리 한도 4500MB)는 20분 52초 만에 마지막 크레이트를 컴파일하던 rustc가 메모리 한도에서 죽었다(커널의 OOM 기록). `codegen-units=16`으로 그 크레이트만 다시 해도 3분 10초 만에 같았다. Skia는 미리 빌드된 것을 받는다 | Debian 패키지 |
+| 크기 | 릴리스 바이너리 69MB(압축 31MB) | LibreOffice 셋과 Java, 확장 |
+| 이미지(arm64) | 1.27GB(rhwp + LibreOffice) | 1.41GB(LibreOffice + H2Orestart + Java). 문서 도구를 넣기 전에는 621MB였다 |
+| 메모리(시험 컨테이너의 최고) | 486MB(다섯 문서를 rhwp로) | 599MB(여섯 문서를 LibreOffice로) |
+
+그래서: HWP·HWPX는 rhwp가 그리고 채운다. 쪽 나눔이 한글과 같았고, 값을 XML을 건드리지 않고 넣을 수 있다. 소스 빌드는 이 VM에서 되지 않으므로 릴리스 바이너리를 SHA-256으로 고정한다(빌드를 믿는 것은 omp와 같다). LibreOffice는 DOCX 등 때문에 남기고 H2Orestart와 Java는 뺐다. 서명은 어느 쪽으로도 파일 안에 제대로 넣지 못하므로 PDF에 얹는다(`formfill stamp`).
+
+웹폰트: rhwp는 문서가 이름 붙인 글꼴이 깔려 있지 않으면 제 목록의 웹폰트를 변환 도중에 `cdn.jsdelivr.net`에서 받아 PDF에 넣는다(함초롬바탕·함초롬돋움, Noto Sans KR 등. 시험에서 `/data/.cache/rhwp`에 75MB가 쌓였다). 받은 글꼴 가운데 해시가 고정된 것은 KoPub뿐이다. 이 배포는 그것을 끈다(이미지의 환경변수 `RHWP_WEBFONT_OFFLINE=1`): 변환이 네트워크에 기대지 않고, 소유자가 낼 PDF에 그때그때 받은 제삼자의 파일이 들어가지 않는다. 치르는 값은 글자 모양이다(함초롬바탕 대신 Noto Serif CJK KR). 쪽수는 끈 채로도 한글과 같았다. 켜려면 `Containerfile`의 그 줄을 지우고 배포한다.
+
+알고 쓰는 것: rhwp는 0.9대의 빠르게 바뀌는 프로젝트다. 한글의 기호 글꼴 문자(사설 영역)는 그리지 못한다(`local-rules.md`가 사본에서 지우거나 바꾸라고 한다). 한글 자체가 여기에 없으므로 "한글과 같다"는 것은 표본의 한글 PDF와 쪽수·배치를 견준 것이다. 저장한 HWP·HWPX를 한글에서 열어 본 적은 없다. 견준 문서는 넷이다.
+
+### 세션이 하는 순서 (`local-rules.md`)
+
+포크의 문서는 승인 **뒤**에 개인 항목을 넣는다(`ach profile show --for`, `ach readiness --personalized`). 이 배포는 승인 **전**에 넣는다(소유자의 결정, 2026-12-11). 소유자가 승인하는 것이 곧 접수할 파일이 된다.
+
+1. 결과물이 그 밖의 점에서 최종일 때, 개인 항목이나 서명이 들어가는 서식을 공모전 폴더의 `.private/approved/`에 사본으로 만든다. 원본은 덮어쓰지 않는다. `.private/`는 `ach route`가 쓰는 `.gitignore`에 있어 커밋되지 않는다.
+2. HWP·HWPX는 `rhwp export-tables`로 칸의 자리를 찾고 `formfill fill`로 넣는다(값은 `"field"`로 가리킨다) → `doc-to-pdf`. DOCX·ODT는 `formfill unpack` → XML의 칸에 `{{이름}}` 같은 자리표시 → `formfill pack`. PDF뿐인 서식은 `formfill stamp`로 칸 위에 글자를 얹는다.
+3. 서명은 PDF의 서명 칸에 그림으로 얹는다(`formfill stamp`, 쪽 그림에서 잰 상자). HWP·HWPX 파일 안에는 넣지 않는다(위 비교). 그 파일 자체를 내야 하는 공모전이면 서명이 파일 안에 없다는 것을 승인 요청에 적는다.
+4. 최종 PDF의 모든 쪽을 다시 그려 본다.
+5. 레벨 2 이상은 서명본을 만든 뒤에 마지막 `final` 채점을 받는다. `ach`가 제출 준비 기록의 파일이 최근 `final` 점수의 `artifacts`에 있기를 요구하기 때문이다. Judge가 실제로 낼 파일을 본다. 독립 평가 패킷에는 `.private/`의 파일이 들어가지 않는다(`ach`가 거절한다).
+6. 서명본(`.private/approved/<이름>.pdf`)과 손대지 않은 나머지 파일을 일반 `ach readiness`의 `artifacts`로 기록하고 승인을 요청한다. `--personalized`는 쓰지 않는다.
+7. 소유자는 대시보드에서 그 PDF들을 본다(내보내기의 `final_files`, 명령의 `fetch_final`). 승인한 뒤 직접 접수한다. 세션은 접수하지 않고, 승인 뒤에는 파일을 바꾸지 않는다.
+
+`delegation.enabled`와 `delegation.allow_personalization`은 `false` 그대로다. 승인은 건마다 소유자가 한다.
+
+개인정보가 가는 곳과 가지 않는 곳:
+
+- 간다: `/data/owner/`(원본), 공모전 폴더의 `.private/approved/`(사본, 쪽 그림, 최종 PDF). 그리고 모델 제공자: 에이전트가 쪽 그림을 읽어 검수하므로 값과 서명이 모델에 보인다. `ach clean`은 제출이 끝난 공모전의 `.private/`를 하네스의 `data/archive/<id>/`로 옮기므로 사본은 거기에 남는다.
+- 가지 않게 한 것: git(추적 파일, 커밋 메시지), `SUBMISSION.md`, 체크포인트, 제출 준비 기록(경로와 해시만 남는다), 승인 요청 요약, 내보내기(파일 이름·크기·쪽수·해시만), 명령의 감사 로그(해시만). `formfill`은 값을 인자로 받지도 출력하지도 않는다. 이것은 규칙과 도구의 모양이 정한 것이지 강제가 아니다: 에이전트는 파일을 읽을 수 있으므로, 조종되면 어디에든 쓸 수 있다([막지 못하는 것](#막지-못하는-것)).
+
+### 소유자의 제출 정보 (the owner's details)
+
+| 파일 (VM) | 컨테이너 안 | 내용 |
+|---|---|---|
+| `/home/contest/contest-harness/data/owner/submission.md` | `/data/owner/submission.md` | `- 항목: 값` 줄. 프로필의 `## 제출용 개인정보`와 같은 항목(이름, 영문 이름, 한자 이름, 생년월일, 휴대전화, 이메일, 학교·학과)에 주소 등 서식이 묻는 것을 같은 꼴로 더한다 |
+| `/home/contest/contest-harness/data/owner/signature.png` | `/data/owner/signature.png` | 서명. 투명 배경의 PNG가 좋다(투명이 없는 스캔은 `formfill`이 흰 바탕을 지운다). 도장이 있으면 `seal.png` |
+
+디렉터리는 700, 파일은 600, 모두 contest의 것이다. 컨테이너가 시작할 때 디렉터리와(없으면) 빈 서식 `submission.md`만 만들고, 있는 파일은 읽지도 바꾸지도 않는다. 포크의 승인 관문(`ach profile show --for`) 밖에 있다: 승인 전에 읽어야 하기 때문이다.
+
+소유자가 쓰는 법. 값이 명령의 인자, 셸 기록, 대화를 지나지 않는다: 글은 VM의 편집기에서 치고, 그림은 표준 입력으로 간다. ser8의 저장소 루트에서:
+
+```sh
+deploy/podman/contest-harness/owner-details.sh edit                  # submission.md를 VM의 편집기로 연다
+deploy/podman/contest-harness/owner-details.sh signature <서명.png>  # signature.png로 올린다(도장은 seal <파일>)
+deploy/podman/contest-harness/owner-details.sh status                # 권한, 크기, 채워진 항목 이름. 값은 나오지 않는다
+```
+
+스크립트 없이 같은 일:
+
+```sh
+ssh -t contest-vm sudoedit -u contest /home/contest/contest-harness/data/owner/submission.md
+ssh contest-vm "sudo -u contest sh -c 'umask 077 && cat > /home/contest/contest-harness/data/owner/signature.png'" < <서명.png>
+ssh contest-vm "sudo -u contest sh -c 'chmod 700 /home/contest/contest-harness/data/owner && chmod 600 /home/contest/contest-harness/data/owner/*'"
+```
+
+`sudoedit`은 관리자 로그인(VM의 root와 같다)의 임시 사본을 고친 뒤 contest로 써 넣는다. 서명 파일 이름은 인자에 보이지만 내용은 아니다. 지우려면 `ssh contest-vm sudo -u contest rm /home/contest/contest-harness/data/owner/signature.png`. 그러면 세션은 서명을 넣지 못하고 `needs_user_input`으로 멈춘다. 이미 만들어진 사본(`.private/approved/`, `data/archive/`)은 따로 지운다.
+
+### 규칙을 고칠 때
+
+`deploy/podman/contest-harness/local-rules.md`를 고치고 배포한다. 컨테이너가 시작할 때마다 이미지의 것이 `data/local-rules.md`를 덮는다. 볼륨에서 고친 것은 다음 시작 때 사라진다. rhwp를 올릴 때는 `RHWP_VERSION`과 두 아키텍처의 `RHWP_SHA256_*`을 릴리스의 `SHA256SUMS.txt`에서 함께 바꾸고, `test-documents.sh`의 판 번호도 바꾼다. 문서 도구는 `test-documents.sh <이미지>`로 시험한다([확인한 것](#확인한-것)).
+
 ## 대시보드 내보내기 (dashboard export)
 
 ser8의 대시보드(다른 저장소, ser8의 계정 `dashboard`)가 몇 분마다 VM에 ssh로 들어와 하네스 상태를 읽어 간다. VM에서 ser8으로 가는 길은 여전히 없다. 방향은 ser8 → VM의 ssh 하나이고, 대시보드는 표준 출력의 JSON만 읽는다.
@@ -278,7 +372,7 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 | 키 | `authorized_keys`에 한 줄: `restrict,command="/usr/local/bin/contest-export" <키>`. `restrict`가 포트 포워딩, 에이전트·X11 포워딩, 터미널, `~/.ssh/rc`를 막고, `command=`가 클라이언트가 보낸 명령 대신 내보내기 프로그램을 실행한다 |
 | 프로그램 | `/usr/local/bin/contest-export`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. contest가 아니면 `sudo -n -u contest /usr/local/bin/contest-export`로 자기 자신을 다시 실행한다 |
 | sudoers | `/etc/sudoers.d/contest-export`: `contest-export`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령, 다른 계정으로는 안 된다 |
-| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), `routed`·`running`·`plan_review`·`awaiting_approval`·`hold`인 항목(많아야 40건)의 공모전 폴더를 한 번에 읽는 `python3 -I -c <프로그램에 든 읽기 코드> /data/contests <[[id, 폴더 이름], …]>`(15초까지. 세션의 마지막 답), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰과 승인할 수 있는지). 그 전에 VM 자체를 읽는다(`host`): `/proc/uptime`·`/proc/stat`·`/proc/meminfo`·`/`의 statvfs와 `podman ps --all --filter name=^contest-harness$ --format json`(10초까지) |
+| contest로 하는 일 | `podman exec contest-harness`로: `ach list --json`(레지스트리), `ach board --json`(`BOARD.md`를 레지스트리에서 다시 쓰고 경로를 알려 준다. 정기 실행이 매번 하는 일이다), `head -c 1048576 <그 경로>`(보드의 "사용자 확인 필요" 표), `routed`·`running`·`plan_review`·`awaiting_approval`·`hold`인 항목(많아야 40건)의 공모전 폴더를 한 번에 읽는 `python3 -I -c <프로그램에 든 읽기 코드> /data/contests <[[id, 폴더 이름], …]>`(15초까지. 세션의 마지막 답), 그리고 `awaiting_approval`인 항목마다 `ach approval-status <id> --json`(승인이 묶이는 토큰, 승인할 수 있는지와 승인됐는지, 제출 준비 기록의 파일)과, 그 기록에 PDF가 있으면 `python3 -I -c <프로그램에 든 도우미>`(그 PDF들의 크기와 쪽수. 경로와 해시는 표준 입력의 JSON으로 간다). 그 전에 VM 자체를 읽는다(`host`): `/proc/uptime`·`/proc/stat`·`/proc/meminfo`·`/`의 statvfs와 `podman ps --all --filter name=^contest-harness$ --format json`(10초까지) |
 
 컨테이너가 내놓는 것은 모두 조종된 에이전트가 썼을 수 있다고 본다(레지스트리와 보드는 `/data`의 파일이다).
 
@@ -300,7 +394,8 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
    "questions":[str],"reasons":[str],
    "latest_score":{"stage":str,"total":number,"target":number,"verdict":str}|null,
    "updated_at":RFC 3339|null,
-   "request_token":str,"approval_eligible":bool,           ← 이 줄의 둘은 state가 awaiting_approval인 항목에만 있다
+   "request_token":str,"approval_eligible":bool,"approved":bool,         ← 이 줄과 다음 줄은 state가 awaiting_approval인 항목에만 있다
+   "final_files":[{"name":str,"sha256":"<16진수 64자>","size":바이트|null,"pages":n|null}],
    "last_reply":{"run_id":"[0-9a-f]{64}","at":RFC 3339,"text":str,"answered_request_id":uuid}}],   ← routed·running·plan_review·awaiting_approval·hold이고 답이 있을 때만. answered_request_id는 있을 때만
  "attention":[{"id":str,"code":str,"next":str}],
  "host":{"uptime":초|null,
@@ -322,6 +417,8 @@ ssh -i <대시보드의 키> contest-export@<VM의 주소>     # 명령을 붙�
 - `latest_score`: 점수 이력의 마지막 기록. `total`·`target`이 수가 아니거나 `stage`가 없으면 `null`.
 - `attention`: 보드의 "사용자 확인 필요" 표에서, `entries`의 `id`와 맞는 줄만(최대 500줄). `code`는 막힘 코드를 `, `로 이은 것(예: `readiness_missing, needs_user_input`. 없으면 `none`), `next`는 다음 조치 코드(예: `user_submit_approval`, `user_plan_review`, `user_input`, `inspect_runtime`). 코드는 `[a-z0-9_:]`만 받는다.
 - `request_token`, `approval_eligible`: `awaiting_approval`인 항목에만 있다(다른 항목에는 키가 없다). `request_token`은 `ach approval-status`의 값으로, 작업 판·제출 준비 기록·점수·규칙 기준 가운데 하나라도 바뀌면 달라진다(`[A-Za-z0-9._:-]{1,128}`, 읽지 못하면 `""`). 대시보드는 승인 요청에 이 값을 `expected_request`로 돌려보낸다. `approval_eligible`은 소유자가 지금 승인할 수 있는지다: 토큰이 있고 `ach approval-status`의 `reasons`에 `delegation_not_granted` 말고는 아무것도 없을 때 `true`. 그 명령의 `eligible`은 위임 승인의 자격이라 위임을 꺼 둔 이 배포에서는 늘 `false`이고, 그래서 쓰지 않는다.
+- `approved`: `awaiting_approval`인 항목에만 있다. 지금 요청(`request_token`)에 대한 유효한 제출 승인이 기록돼 있으면 `true`(`ach approval-status`의 `submit_approval_valid`). 승인 뒤에도 접수가 기록되기 전까지 상태는 `awaiting_approval`이다.
+- `final_files`: `awaiting_approval`인 항목에만 있다. 소유자가 승인 전에 보고 승인 뒤에 접수할 최종 파일, 곧 지금 제출 준비 기록의 `artifacts` 가운데 이름이 `.pdf`로 끝나는 것(최대 20개. 없으면 `[]`). 이름과 수치뿐이고 내용은 없다. `name`은 경로의 마지막 부분을 문자열 규칙대로 정리한 것(200자 이하. 넘으면 그 파일은 빠진다)이고 두 파일의 이름이 같을 수 있다. 파일을 가리키는 것은 `sha256`(기록된 해시)이고, [명령](#대시보드-명령-dashboard-command)의 `fetch_final`에 이 값을 보낸다. `size`: 컨테이너 안에서 다시 읽어, 공모전 폴더 안의 일반 파일이고 해시가 기록과 같으며 `%PDF-`로 시작할 때의 바이트 수. 없거나 바뀌었거나 PDF가 아니면 `null`. 15MB(15,728,640바이트)를 넘는 파일은 읽지 않고 크기만 낸다. `pages`: `pdfinfo`가 센 쪽수, 모르거나 받을 수 없는 파일이면 `null`. `size`가 15,728,640 이하의 수인 파일만 `fetch_final`로 받을 수 있다. PDF가 아닌 제출 파일(HWPX, 영상 등)은 여기 나오지 않는다. 이 값들은 컨테이너가 낸 것이라 믿을 수 없는 글로 다룬다. `fetch_final`은 VM이 해시를 다시 계산한 파일만 내준다.
 - `last_reply`: 공모전 세션의 마지막 답. 세션(`ach launch`와 [대시보드 명령](#대시보드-명령-dashboard-command)이 띄운 `omp -p`)은 `<폴더>/.harness/session.log`에 이어 쓴다. 실행마다 처음에 `Working...` 한 줄을 쓰고, 끝날 때 마지막 메시지를 한꺼번에 쓴다. 그래서 파일 끝 1MB에서 마지막 `Working...` 줄 뒤의 글(32KB까지)이 가장 최근 실행의 마지막 답이다. 그 실행이 아직 돌고 있으면 비어 있고, 그러면 키가 없다. 그 줄이 없으면 읽은 부분 전체다. 실행이 끝난 뒤 같은 파일에 붙은 오류(`Error: …`, `[Stopped by SIGTERM]`)도 그 실행의 글에 들어간다.
   - `text`: 터미널 이스케이프, 제어·서식·사설 영역 문자를 지우고(줄바꿈과 탭은 남긴다) 앞뒤 빈 줄을 뺀 것. 3,500자(코드 포인트)를 넘으면 그 안의 마지막 줄 끝에서 자르고 다음 줄에 `…(대시보드에서 전체 보기)`를 붙인다(합해서 3,500자 이하). 깨진 UTF-8은 U+FFFD가 된다. 조종된 에이전트가 쓴 글이므로 대시보드는 믿을 수 없는 글로 다룬다(멘션, 링크, 마크다운).
   - `run_id`: `sha256("<id>\n<그 실행이 session.log에서 시작하는 바이트 위치>\n<읽은 글>")`의 16진수. 같은 실행은 내보낼 때마다 같은 값이고, 새 실행이 끝나면 바뀐다. 끝난 실행 뒤에 오류가 붙어도 바뀐다.
@@ -383,15 +480,17 @@ Request:
 {"version":1,
  "request_id":"<uuid v4>",            // idempotency key; a repeated id returns the stored result, never re-executes
  "id":"[a-z0-9-]+",                   // contest id
- "action":"answer|choose_concept|approve_plan|approve_submit|skip|launch|gate|stop|stop_all|resume_all",
+ "action":"answer|choose_concept|approve_plan|approve_submit|skip|launch|gate|stop|stop_all|resume_all|fetch_final",
  "text":"<owner's literal words, ≤4000 chars>",   // required for answer, approve_plan, approve_submit, skip; optional otherwise
  "concept":1|2|3,                      // choose_concept only
  "expected_request":"<request_token>", // approve_submit only; must equal current ach approval-status request_token
+ "sha256":"<64 lowercase hex>",        // fetch_final only; the final file's sha256 from the export's final_files
  "by":"discord:<user id>|dashboard:<email>"}
 ```
 Response (stdout, also on failure; exit 0 when ok, 1 otherwise):
 ```
-{"version":1,"request_id":"...","ok":true|false,"code":"<stable code>","message":"<fixed Korean sentence chosen by the VM script, never model/page text>","state":"<contest state after>"|null}
+{"version":1,"request_id":"...","ok":true|false,"code":"<stable code>","message":"<fixed Korean sentence chosen by the VM script, never model/page text>","state":"<contest state after>"|null,
+ "file":{"name":"<file name>.pdf","sha256":"<64 hex>","size":bytes,"pages":n|null,"content_base64":"<the PDF>"}}   // only in an ok response to fetch_final
 ```
 Codes: ok, duplicate, bad_request, unknown_id, wrong_state, stale_request (token mismatch), busy, capacity, harness_error, timeout.
 
@@ -409,6 +508,12 @@ The export (contract v1) gains, for awaiting_approval entries only, "request_tok
 - stop (added 12-05, owner): stop the contest's running session (kill its process group via the recorded handle; state stays as is, a later answer/launch starts a new run). `id` = contest id.
 - stop_all (added 12-05, owner's emergency stop): `id` = "all". Set new_work_frozen true, stop every contest session and any running gate round. Always allowed (no capacity check).
 - resume_all: `id` = "all". Set new_work_frozen false (does not start anything by itself).
+- Final files (added 12-11, item 66: the owner reads the final, signed PDFs, approves, and sends them himself). The contest session fills the personal fields and places the signature BEFORE it asks for the submit approval (from the owner's files on the VM, `/data/owner/submission.md` and `/data/owner/signature.png`, outside the fork's profile gate), and records those signed PDFs as the artifacts of the normal readiness record (not `--personalized`). So what the owner approves is what is sent.
+  - The export (contract v1) gains, for awaiting_approval entries only: "approved" (bool: a valid submit approval is recorded for the current request) and "final_files": `[{"name","sha256","size","pages"}]`, the PDFs among the current readiness record's artifacts (at most 20; names only, no content). `name` is the file's name (cleaned text ending in `.pdf`, ≤ 200 chars; two files may share a name, the sha256 tells them apart), `sha256` the recorded hash, `size` the bytes of the file when it is still the recorded file (null when it is missing, changed, or no PDF; for a file over 15 MB its size, unverified), `pages` the page count (null when unknown or the file cannot be fetched). A file can be fetched when `size` is a number ≤ 15,728,640. Additive, version stays 1.
+  - fetch_final: `id` = contest id, `sha256` = one `final_files[].sha256`. Only in awaiting_approval (before the owner's approval and after it), only a file the current readiness record lists whose name ends in `.pdf`, at most 15 MB (15 × 1024 × 1024 bytes). The VM reads the file, hashes it again outside the container and answers `ok` with `file` only when the bytes have that sha256 and start with `%PDF-`. `content_base64` is standard base64 (≤ 20,971,520 chars; the whole response ≤ ~21 MB, so read stdout without the usual small cap for this action). Refusals: `wrong_state` (not awaiting_approval; or the file is larger than 15 MB), `stale_request` (the hash is not in the current record, or the file no longer matches it: refresh the export and ask again), `unknown_id`. Read-only: nothing is recorded in the harness, no session is started, no approval is implied. `text` is not needed.
+  - A repeated `request_id` of a fetch_final never returns the file again: `duplicate` with `ok: false`. Fetch again with a new `request_id`. (`file` is present exactly when `code` is `ok`.)
+  - The PDF is produced inside the container by an agent that may be steered: treat `name` as untrusted text and the bytes as an untrusted PDF (post it as an attachment; do not render it server-side with anything that executes content).
+  - approve_submit is unchanged. After it, the session is started with a fixed text as before; that text now also says the final files are the ones already recorded, are not to be changed or personalised again, and that the owner sends them.
 
 ### 무엇이 실행되는가
 
@@ -421,15 +526,16 @@ The export (contract v1) gains, for awaiting_approval entries only, "request_tok
 | 프로그램 | `/usr/local/bin/contest-command`(root의 파일, Python). 인자와 환경(`SSH_ORIGINAL_COMMAND` 포함)을 쓰지 않는다. 두 번 돈다. `contest-command`로는 표준 입력에서 16 KiB까지(10초 안에) 읽고, 모든 필드를 검사하고, 통과한 요청만 `sudo -n -u contest /usr/local/bin/contest-command`의 표준 입력으로 넘기고, 감사 로그에 한 줄을 쓴다. `contest`로는 잠금을 잡고, `request_id`를 찾아보고, 행동 하나를 `podman exec contest-harness`로 수행한다 |
 | sudoers | `/etc/sudoers.d/contest-command`: `contest-command`는 contest로 이 프로그램을 인자 없이 실행할 수 있다. 그 밖의 명령(내보내기 프로그램 포함), 다른 계정으로는 안 된다 |
 | 잠금 | 내보내기와 같은 파일(`/run/user/1006/contest-export.lock`). 명령끼리도, 명령과 내보내기도 겹치지 않는다. 기다리지 않고 `busy`로 답한다. `busy`는 결과로 남기지 않으므로 같은 `request_id`로 다시 보내면 된다 |
-| 결과 | `/var/lib/contest-command/state/results.json`(contest의 것, 컨테이너의 볼륨 밖). 마지막 1000건의 `request_id`와 요청의 해시와 응답. 수행하기 전에 "받았다"를 먼저 적고, 끝나면 응답을 적는다 |
-| 감사 로그 | `/var/log/contest-command/audit.log`. 디렉터리는 root의 것이고 파일은 `contest-command:adm` 640이다: contest가 되기 전의 계정이 쓰므로, 컨테이너를 돌리는 contest는 이 파일을 고치지 못한다. 요청마다 JSON 한 줄: `at`, `request_id`, `id`, `action`, `by`, `ok`, `code`, `detail`(걸린 단계의 코드. 예: `bad_text`, `frozen`, `approve_failed`, `first_ok`), `state`, `ms`. 소유자의 글은 적지 않고, 검사에서 떨어진 필드는 `null`이다. 이 파일을 열 수 없으면 아무것도 수행하지 않는다(`harness_error`). `logrotate`가 달마다 돌리고 12개를 남긴다 |
+| 결과 | `/var/lib/contest-command/state/results.json`(contest의 것, 컨테이너의 볼륨 밖). 마지막 1000건의 `request_id`와 요청의 해시와 응답. 수행하기 전에 "받았다"를 먼저 적고, 끝나면 응답을 적는다. `fetch_final`이 내준 파일은 적지 않는다(코드와 메시지만) |
+| 감사 로그 | `/var/log/contest-command/audit.log`. 디렉터리는 root의 것이고 파일은 `contest-command:adm` 640이다: contest가 되기 전의 계정이 쓰므로, 컨테이너를 돌리는 contest는 이 파일을 고치지 못한다. 요청마다 JSON 한 줄: `at`, `request_id`, `id`, `action`, `by`, `file`(`fetch_final`이 청한 파일의 SHA-256, 다른 행동에서는 `null`), `ok`, `code`, `detail`(걸린 단계의 코드. 예: `bad_text`, `frozen`, `approve_failed`, `first_ok`), `state`, `ms`. 소유자의 글과 파일의 내용은 적지 않고, 검사에서 떨어진 필드는 `null`이다. 이 파일을 열 수 없으면 아무것도 수행하지 않는다(`harness_error`). `logrotate`가 달마다 돌리고 12개를 남긴다 |
 | 컨테이너 안에서 | `ach`와 `omp usage`는 고정된 인자 목록으로 부른다. 파일과 프로세스를 다루는 일(답 붙이기, 세션 띄우기·찾기·끝내기, 게이트 회차)은 프로그램에 들어 있는 도우미를 `python3 -I -c <소스>`로 돌리고 지시를 JSON으로 표준 입력에 준다. VM 쪽 프로그램은 볼륨 아래의 경로를 스스로 열지 않으므로, 거기 심어 둔 링크는 컨테이너 밖으로 이어지지 않는다 |
 
 컨테이너는 조종됐다고 보고, 요청은 소유자의 권한이라고 본다.
 
 - **인자가 되는 것은 정규식을 통과한 값뿐이다.** 공모전 id(`[a-z0-9-]{1,100}`), `request_id`(소문자 UUID v4), `by`(`discord:<숫자>` 또는 `dashboard:<메일 주소>`). 소유자의 글은 어떤 셸도 인자도 거치지 않는다: `ach`에는 표준 입력으로 가고(`--note-file /dev/stdin`. 볼륨의 파일을 거치지 않으니 `ach`가 읽기 전에 바꿔치기할 틈이 없다), 세션에는 공모전 폴더의 `.private/user-replies.jsonl`로 간다.
-- **검사.** UTF-8 JSON 객체 하나, 16 KiB 이하, 같은 키 두 번 금지, 계약에 없는 키 금지. `version`은 정수 1, `action`은 열 가지 가운데 하나, `id`는 위의 꼴(`gate`·`stop_all`·`resume_all`은 `"all"`만). `text`는 4000자 이하이고 탭·줄바꿈 말고는 제어 문자가, 그리고 짝 없는 서로게이트가 없어야 하며, 필요한 행동에서는 공백뿐이면 안 된다. `concept`은 `choose_concept`에만, 정수 1~3. `expected_request`는 `approve_submit`에만, `[A-Za-z0-9._:-]{1,128}`. 하나라도 어긋나면 `bad_request`이고 메시지 끝에 걸린 곳이 붙는다(`size`, `json`, `fields`, `version`, `request_id`, `action`, `id`, `by`, `text`, `concept`, `expected_request`).
-- **컨테이너가 내놓는 것**은 크기를 재고(목록 16MB, 그 밖 64KB) JSON으로 읽어 이름으로 꺼낸다. 표준 오류는 버린다. 응답의 `message`는 프로그램에 적힌 문장 가운데 하나이고 `state`는 13개 상태 가운데 하나이거나 `null`이다.
+- **검사.** UTF-8 JSON 객체 하나, 16 KiB 이하, 같은 키 두 번 금지, 계약에 없는 키 금지. `version`은 정수 1, `action`은 열한 가지 가운데 하나, `id`는 위의 꼴(`gate`·`stop_all`·`resume_all`은 `"all"`만). `text`는 4000자 이하이고 탭·줄바꿈 말고는 제어 문자가, 그리고 짝 없는 서로게이트가 없어야 하며, 필요한 행동에서는 공백뿐이면 안 된다. `concept`은 `choose_concept`에만, 정수 1~3. `expected_request`는 `approve_submit`에만, `[A-Za-z0-9._:-]{1,128}`. `sha256`은 `fetch_final`에만, 소문자 16진수 64자. 하나라도 어긋나면 `bad_request`이고 메시지 끝에 걸린 곳이 붙는다(`size`, `json`, `fields`, `version`, `request_id`, `action`, `id`, `by`, `text`, `concept`, `expected_request`, `sha256`).
+- **컨테이너가 내놓는 것**은 크기를 재고(목록 16MB, `fetch_final`의 파일 15MB와 그것을 base64로 실은 답, 그 밖 64KB) JSON으로 읽어 이름으로 꺼낸다. 표준 오류는 버린다. 응답의 `message`는 프로그램에 적힌 문장 가운데 하나이고 `state`는 13개 상태 가운데 하나이거나 `null`이다.
+- **밖으로 나가는 파일은 한 가지다.** `fetch_final`이 내주는 PDF 하나. 어느 파일인지는 컨테이너의 제출 준비 기록이 정하지만(경로는 인자가 아니라 도우미의 표준 입력으로 간다), 도우미가 공모전 폴더 안의 일반 파일인지 보고, VM 쪽 프로그램이 받은 바이트의 SHA-256을 컨테이너 밖에서 다시 계산해 요청의 값과 같고 `%PDF-`로 시작할 때만 내보낸다. 조종된 에이전트는 기록을 고쳐 다른 PDF를 올릴 수는 있다: 그 파일은 소유자가 보는 목록에 그 해시로 나타난다. 내용이 무엇인지는 이 채널이 보증하지 않는다. 대시보드는 받은 것을 믿을 수 없는 PDF로 다룬다.
 - **넘지 않는 선.** 승인에 `--delegated`를, 실행에 `--force`를 붙이지 않는다. 설정을 바꾸는 행동은 `stop_all`과 `resume_all`뿐이고 바꾸는 키는 `new_work_frozen` 하나다. `delegation`과 그 밖의 설정은 어떤 행동도 건드리지 않는다.
 - **시간.** 요청 하나의 모든 명령이 80초(ssh 쪽에서 86초, 호출자는 90초) 안에 끝나지 않으면 `timeout`이다. 컨테이너 안의 명령도 `timeout`으로 감싸 같이 끝낸다. 중간에 끊긴 요청의 `request_id`는 다시 수행되지 않으므로(아래), 상태를 본 뒤 새 `request_id`로 보낸다.
 - 여기서 띄운 세션과 게이트 회차는 정기 실행처럼 `oom_score_adj` 500으로 돈다.
@@ -448,6 +554,7 @@ The export (contract v1) gains, for awaiting_approval entries only, "request_tok
 | `stop` | 어느 상태든 | 그 공모전의 세션을 끝낸다. 도는 것이 없어도 `ok`다(메시지가 다르다). 상태는 그대로다 |
 | `stop_all` | (`"all"`) | `ach config set new_work_frozen true`를 먼저 하고, 모든 공모전 세션과 게이트 회차를 끝낸다 |
 | `resume_all` | (`"all"`) | `ach config set new_work_frozen false`. 아무것도 띄우지 않는다 |
+| `fetch_final` | `awaiting_approval`(승인 전에도, 뒤에도) | `ach approval-status`의 제출 준비 기록에서 `sha256`이 같고 이름이 `.pdf`로 끝나는 파일을 찾는다. 없으면 `stale_request`. 도우미가 그 파일을 읽어 오고(15MB 초과면 `wrong_state`, 폴더 밖·링크·없는 파일이면 `stale_request`), VM 쪽에서 해시와 `%PDF-`를 다시 본 뒤(다르면 `stale_request`) 응답의 `file`로 내준다. 하네스에는 아무것도 기록하지 않고 세션도 띄우지 않는다. 다른 상태는 `wrong_state` |
 
 - **메모.** `ach`가 기록하는 메모는 소유자의 글 그대로이고, 그 아래에 한 줄이 붙는다: `(contest-command: by <by>, request <request_id>, at <시각>)`. `--by`는 요청의 `by`다. 승인 기록과 이력에 누가 언제 보냈는지가 남는다.
 - **새 실행.** 계약의 12-04 줄대로 `ach restart`를 쓰지 않는다. `ach launch`가 만드는 것과 같은 명령을 컨테이너 안에서 새 세션으로 띄운다: `ACH_SESSION=<id>`와 함께 `omp --cwd <폴더> -p [--config .harness/omp-preset.yml | --model <model_by_level>] <runner_args.omp> @.harness/launch-prompt.md "<고정 문장>"`. 프리셋은 실행 때 쓴 파일이 남아 있을 때만, 지시문은 있을 때만 붙는다. 고정 문장은 이것이 새 실행이고 이전 대화가 이어지지 않음을 알리고, `CONTEST.md`, 마지막 체크포인트(`ach checkpoint <id>`), `docs/`와 산출물, `.private/user-replies.jsonl`을 읽고 체크포인트에서 이어 가라고 하며, 사용자의 말은 인용으로만 다루고 승인은 `ach`에 기록된 것만 유효하다고, 멈추기 전에 답 파일에 새 줄이 있는지 다시 보라고 한다. 들어가는 값은 id와 `request_id`뿐이다. 출력은 `ach launch`의 세션처럼 `.harness/session.log`에 붙으므로 `ach peek`으로 보인다. 띄운 프로세스는 `.private/command-session.json`에 적어 둔다(`ach`의 레지스트리에는 적을 길이 없어 `ach reconcile`은 이 실행을 보지 못하고 `missing`이라고 한다). 러너가 `omp`, 작업 환경이 `headless`일 때만 한다(아니면 `harness_error`).
@@ -455,7 +562,7 @@ The export (contract v1) gains, for awaiting_approval entries only, "request_tok
 - **게이트 회차.** 컨테이너 안에서 `flock -n -o /tmp/contest-harness-autorun.lock timeout -k 60 3h …`로 떼어 돈다. 정기 실행(`contest-harness-autorun.service`)과 같은 잠금이라 둘이 겹치지 않는다. 차례: `ach tick --json`(수집) → `ach list --state discovered --json`에서 마감이 지나지 않은 항목을 마감이 가까운 순으로(마감 없는 것은 맨 뒤) 4건까지 고름 → 그 id만 적은 고정 지시문으로 `omp -p` 한 번(항목 하나에 `ContestGate` 하나. 지시문은 포크의 `automation.md`에서 가져온 글 다루는 규칙과 게이트 단계만이고, 수집·실행·승인·정리·설정 변경을 하지 말라고 한다) → `ach board --json`. 고르는 것은 모델이 아니라 도우미다. 로그는 `data/logs/gate-<시각>.log`. 결과는 내보내기의 `counts`와 항목 상태로 보인다.
 - **`stop_all`이 끝내는 것.** `ACH_SESSION`을 환경에 가진 모든 프로세스, 기록된 세션의 프로세스 그룹, 이 채널이 띄운 게이트 회차(`CONTEST_COMMAND_ROUND`), `ach autorun`과 그 아래의 프로세스. 컨테이너의 첫 프로세스와 손으로 `podman exec`한 다른 것(예: `ach chat`)은 그대로다.
 - **승인할 수 있는지.** `approve_submit`과 내보내기의 `approval_eligible`은 같은 기준이다: `ach approval-status`의 `reasons`에 `delegation_not_granted` 말고는 없을 것. 그 명령의 `eligible`은 위임 승인의 자격이라 위임을 꺼 둔 이 배포에서는 늘 `false`다. `ach approve`가 쓰기 직전에 제 조건을 다시 검사한다.
-- **같은 `request_id`.** 수행은 한 번이다. 다시 오면 `code`는 `duplicate`, `ok`와 `state`는 처음 결과의 것, `message`는 "이미 처리한 요청입니다. 처음 결과: <처음 메시지>"다. 같은 `request_id`인데 요청 내용이 다르면 `duplicate`에 `ok: false`다. 처음 요청이 끝나기 전에 끊겼어도(결과를 적지 못함) 다시 수행하지 않고 `duplicate`에 `ok: false`로 답한다. `bad_request`와 `busy`는 남기지 않는다.
+- **같은 `request_id`.** 수행은 한 번이다. 다시 오면 `code`는 `duplicate`, `ok`와 `state`는 처음 결과의 것, `message`는 "이미 처리한 요청입니다. 처음 결과: <처음 메시지>"다. 같은 `request_id`인데 요청 내용이 다르면 `duplicate`에 `ok: false`다. 처음 요청이 끝나기 전에 끊겼어도(결과를 적지 못함) 다시 수행하지 않고 `duplicate`에 `ok: false`로 답한다. `bad_request`와 `busy`는 남기지 않는다. `fetch_final`은 다르다: 파일을 남겨 두지 않으므로 같은 `request_id`가 다시 오면 처음이 성공했어도 `duplicate`에 `ok: false`이고 `file`이 없다. 다시 받으려면 새 `request_id`로 보낸다. `file`은 `code`가 `ok`일 때만 있다.
 - **`state`.** 행동 뒤의 상태다. `"all"` 행동, `bad_request`, `busy`, `unknown_id`, 그리고 어디까지 갔는지 모르는 실패(`timeout`, 대부분의 `harness_error`)에서는 `null`이다.
 - **표준 오류의 한 줄.** 명령 없이 ssh를 부르면 클라이언트가 터미널을 청하고 `Pseudo-terminal will not be allocated…`를 찍는다. `-T`를 주면 찍지 않는다.
 
@@ -465,7 +572,7 @@ The export (contract v1) gains, for awaiting_approval entries only, "request_tok
 - **`approve_submit`의 틈.** `ach approve`는 사용자 승인에 기대 토큰을 받지 않는다(위임 승인에만 받는다). 그래서 앞뒤로 토큰을 본다. 사이에 바뀌었으면 `stale_request`로 답하고 기록된 승인을 확인하라고 알린다. 이 확인이 잡는 것은 승인하려는 사이 세션이 새 점수나 준비 기록을 남긴 경우다. 조종된 에이전트는 레지스트리를 직접 고칠 수 있고([막지 못하는 것](#막지-못하는-것)), 그것은 이 채널이 막지 못한다.
 - **`stop`, `stop_all`.** 프로세스 그룹과 환경의 표지로 찾는다. 표지를 지우고 세션을 떠난 프로세스는 찾지 못한다. 컨테이너 안을 남김없이 끝내려면 `vm systemctl --user restart contest-harness`다.
 - **`--score-ok`로 들어온 승인 대기.** `ach approval-status`가 점수 이유를 내므로 `approval_eligible`이 `false`이고 이 채널로 승인되지 않는다. 터미널에서 `ach approve`로 한다.
-- **이 키가 새면.** 할 수 있는 일은 계약의 열 가지이고, 거기에는 승인(사용자 승인으로 기록된다)과 실행이 들어 있다. 내보내기 키보다 무거운 키다. ser8의 `dashboard` 계정에만 두고, 의심되면 바로 `--no-command-key`로 지운다. VM의 보안 목록이 ser8의 주소에서 오는 22번만 받으므로 ser8 밖에서는 쓰지 못한다.
+- **이 키가 새면.** 할 수 있는 일은 계약의 열한 가지이고, 거기에는 승인(사용자 승인으로 기록된다)과 실행, 그리고 승인 대기 중인 공모전의 최종 PDF 받기(소유자의 이름·연락처·서명이 들어 있다)가 들어 있다. 내보내기 키보다 무거운 키다. ser8의 `dashboard` 계정에만 두고, 의심되면 바로 `--no-command-key`로 지운다. VM의 보안 목록이 ser8의 주소에서 오는 22번만 받으므로 ser8 밖에서는 쓰지 못한다.
 
 ### 키 넣기, 바꾸기, 없애기 (명령)
 
@@ -537,6 +644,8 @@ VM에서 본 것이다(2026-12-04, Ubuntu 24.04 arm64, podman 4.9.3). ser8에서
 | 하네스 | `ach doctor`: 체크아웃·버전·설정·runner·workspace ok, 저장소는 `eno74-contests`에 만든다(남는 실패는 git 작성자 정보, 4단계. `gh` 줄은 토큰이 있는지만 본다). `ach capacity`: 세션 1개, 워커 1명, 메모리 5.1GB에서 1.5GB를 뺀 예산 3.6GB |
 | 대시보드 내보내기 | `setup.sh --export-key`로 시험용 키를 넣고 ser8에서: 명령 없이 0.11MB의 JSON(285건, 모두 `discovered`, `attention` 0건), 1.3초. `id; cat /etc/passwd`나 `$(id >&2); sh -i`를 붙여도 같은 문서. `-tt`: `PTY allocation request failed`. `-L`: `open failed: administratively prohibited`. `-R`: `remote port forwarding failed`. sftp·scp: 문서만 돌아와 실패. 관리자 키로 `contest-export` 로그인: `Permission denied`. 셋을 동시에: 하나는 문서, 둘은 `busy`. `contest-export`로 `sudo -n -u contest id`, 인자를 붙인 실행, `sudo -n id`: 거절. 다시 실행: `done: 0 change(s)`. 그 뒤 `--no-export-key`로 시험용 키를 지웠고 그 키는 `Permission denied`. 지금 VM에는 키가 없다(소유자의 키를 넣기 전) |
 | 대시보드 명령 (2026-12-05) | `setup.sh`: `--dry-run`이 바꿀 것 10건, 실행 10건, 다시 실행 `done: 0 change(s)`, 끝의 시험은 [1](#1-vm-준비-eno74-한-번)의 `command` 두 줄. `--command-key`로 시험용 키를 넣고 ser8에서: `id; cat /etc/passwd`나 `$(id >&2); sh -i`를 붙여도 `bad_request` 응답이고, 요청과 함께 `ach config set …`을 붙여도 요청만 처리된다. `-tt`: `PTY allocation request failed`. `-L`: `open failed: administratively prohibited`. `-R`: `remote port forwarding failed`. sftp·scp: 응답만 돌아와 실패. 관리자 키로 `contest-command`, 시험용 키로 `contest-export`·`ubuntu`·`contest`: `Permission denied`. 깨진 JSON, 17 KiB, 없는 행동, 계약에 없는 키(`dry_run`): `bad_request`(0.7초). 없는 id: `unknown_id`. 그리고 시험용 레지스트리 항목 하나(`ach add`, 저장소 없이 라우팅)로 행동마다: **skip** `routed`→`skipped`, 메모에 넣은 `$(touch …)`·백틱·따옴표가 글자 그대로 기록되고 실행되지 않음. 같은 `request_id`를 다시: `duplicate`이고 한 번만 수행됨. 같은 `request_id`로 다른 요청: `duplicate`, `ok: false`. **launch** `routed`→`running`(실제 `ach launch`, 3.9초), 다시 launch는 `wrong_state`. **stop**: omp가 SIGTERM으로 끝남, 다시 stop은 `ok`("돌고 있는 세션이 없습니다"). `running`에서 launch: 새 실행(`ACH_SESSION`, `oom_score_adj` 500). 도는 동안 **answer**: 파일에 붙기만 함. 멈춘 뒤 answer: 새 실행이 10초 안에 `.private/user-replies.jsonl`을 읽고 답이 시킨 파일을 씀(먼저 온 답 안의 `$(id)`는 실행하지 않았고 승인으로 보지 않았다고 스스로 적음). **choose_concept**: 고정 문장과 `concept`, `note`. `plan_review`에서 **approve_plan**: `running`, 승인 기록에 `by`와 원문. `awaiting_approval`에서 내보내기에 `request_token`과 `approval_eligible: true`(그 항목에만. `ach approval-status`의 `eligible`은 `false`, `reasons`는 `delegation_not_granted`). 옛 토큰으로 **approve_submit**: `stale_request`, 승인 기록 없음. 맞는 토큰: `ok`, `submit_approval_valid: true`, 위임 표시 없음. 그 뒤의 answer는 승인을 더하지 않음. 상태가 맞지 않는 행동(`discovered`에서 approve_plan·answer·launch·approve_submit, 건너뛴 뒤의 skip, `plan_review`에서 skip, `running`에서 approve_plan): `wrong_state`. 셋을 동시에: 하나는 `ok`, 둘은 `busy`. 잠금을 쥐고 있는 동안: 내보내기도 명령도 `busy`. 동결 중 **gate**: `wrong_state`. **resume_all** 뒤 gate: 회차가 뜸(`flock … timeout … ach tick --json`), 다시 gate는 `wrong_state`. **stop_all**: 동결되고 회차와 세션이 끝남, 레지스트리는 그대로(수집이 끝나기 전에 멈췄다). 요청 하나에 0.7~2초. 끝난 뒤: 시험 항목(`manual-example-invalid-contest-command-test`)은 `skipped`로 남겼고 그 폴더는 지웠다. 시험용 키는 `--no-command-key`로 지웠고 그 키는 `Permission denied`. 동결은 시험 전처럼 켜져 있다. 지금 VM에는 명령 키가 없다(소유자의 키를 넣기 전) |
+| 문서 도구 (2026-12-11) | 빌드: 캐시 없이(`podman build --no-cache`) 643초(그중 `cargo build --release` 3분 23초), arm64 이미지 1.27GB(문서 도구 전 621MB). 그동안 VM의 사용 메모리는 5초마다 재어 가장 높을 때 1,744MB였다(컨테이너가 떠 있는 채로). 캐시가 있는 배포는 전체 161초. 그 이미지로 `test-documents.sh`: `all checks passed`, 일회용 컨테이너의 메모리는 가장 높을 때 471MB(한도 4,500MB). rhwp와 LibreOffice + H2Orestart의 비교는 [문서와 최종 제출본](#문서와-최종-제출본-documents)의 표(같은 날, 같은 VM). rhwp를 소스에서 빌드하는 것(`cargo install rhwp --version 0.9.1 --locked --features native-skia`, 메모리 한도 4,500MB)은 두 번 다 rustc가 메모리 부족으로 죽어 끝나지 않았다(20분 52초, `codegen-units=16`으로 3분 10초). 배포 뒤: `/data/owner`의 두 파일은 수정 시각이 배포 전과 같고(내용은 읽지 않았다), `data/local-rules.md`는 이미지의 것과 같고, `new_work_frozen`은 `false` 그대로, 컨테이너 안에서 `curl`로 `169.254.169.254`·`10.0.0.1`·`127.0.0.1:22`는 `000`, `example.com`은 `200`. `setup.sh`: 바꿀 것 2건(두 프로그램), 다시 실행 0건, 두 `authorized_keys`는 그대로 |
+| 최종 파일 (2026-12-11) | 포크(`ach` 0.9.0, 일회용 컨테이너): `.private/approved/x.pdf`를 보통 `ach readiness`로 등록하면 level 1과 2 모두 `awaiting_approval`로 가고 `ach approval-status`의 `reasons`는 `delegation_not_granted`뿐이다. level 2는 그 파일이 가장 최근 `final` 채점의 `artifacts`에 없으면 거절된다. `ach route`가 `.private/`를 `.gitignore`에 넣는다. VM에서 시험용 레지스트리 항목 하나(`ach add`, level 1, 저장소 없이 라우팅)와 지어낸 인적 사항·서명으로: 시험용 HWPX → `formfill fill` 4단계(`read back the same`) → `doc-to-pdf` 1쪽 → `formfill stamp` → `.private/approved/신청서.pdf`(`git check-ignore`가 무시한다고 답함) → `ach readiness` → `awaiting_approval`. 내보내기(0.9초): 그 항목에 `approval_eligible: true`, `approved: false`, `final_files`에 이름·해시·26,303바이트·1쪽. **fetch_final**(0.6초): 응답 35,382바이트, 풀어낸 내용의 SHA-256이 요청한 값과 같고 `%PDF-`로 시작. 같은 `request_id`를 다시: `duplicate`, 파일 없음. 기록에 없는 해시: `stale_request`. `discovered`인 항목: `wrong_state`. 없는 id: `unknown_id`. 대문자 해시, `stop`에 붙인 `sha256`: `bad_request`. 감사 로그의 줄마다 `file`. 세션을 띄우지 않고 `ach approve`로 승인을 기록한 뒤: 내보내기에 `approved: true`, fetch_final은 그대로 `ok`. 끝난 뒤: 시험 항목(`manual-example-invalid-item66-fetch-final-test`)은 `skipped`로 남겼고 그 폴더는 지웠다. 시험은 `/data/owner`를 읽지 않았다(`formfill --owner <시험용 폴더>`) |
 
 일회용 컨테이너 시험을 다시 하려면(VM의 관리자 로그인으로 한다. root도 contest도 쓰지 않고, 유닛 파일에서 플래그를 읽어 일회용 컨테이너를 띄우고 지운다. 이미지 뒤에 주소를 더 적으면 그 주소도 답하지 않는지 본다):
 
@@ -549,4 +658,8 @@ git archive HEAD | ssh contest-vm 'rm -rf harness-src && mkdir harness-src && ta
 
 CI(`container` 작업, x86-64 러너)는 버리는 러너에서 `setup.sh`를 실제로 돌린다: `--dry-run`이 아무것도 바꾸지 않는지, 실행 뒤 uid 1006이 `127.0.0.1:22`와 `169.254.169.254:80`에 닿지 못하고 `example.com:443`에는 닿는지, 두 번째 실행이 아무것도 바꾸지 않는지, `contest-export`가 내보내기 말고는 sudo로 실행하지 못하고 컨테이너가 없을 때 `container_unavailable`로 답하는지, `--export-key`가 키 한 줄만 넣고 옵션이 붙은 줄·개인 키·두 줄을 거절하는지. `contest-command`도 같은 식으로: sudo로 제 프로그램만 실행하는지, 컨테이너가 없을 때 검사를 통과한 요청이 `harness_error`로, 같은 `request_id`가 다시 오면 `duplicate`로, 없는 행동이 `bad_request`로 답하고 셋 다 감사 로그에 남는지, `--command-key`가 제 파일만 바꾸는지. 내보내기 문서를 만드는 부분은 `test-export.py`가 시험한다(필드 고르기, 문자열·시각·주소 정리, 보드 표 읽기, 크기 한도, 승인 대기 항목의 토큰). 명령 프로그램은 `test-command.py`가 `podman`·`ach`·`omp`의 대역을 두고 실제로 돌려 시험한다: 요청 검사, 행동마다 `ach`에 가는 인자와 표준 입력, 답 파일과 띄운 실행의 인자·환경, 상태·토큰·사용량·동결에 따른 거절, 세션 끝내기(다시 쓰인 pid는 건드리지 않음), 게이트 회차가 고르는 항목, `request_id`당 한 번, 잠금, 시간 초과, 감사 로그. 그리고 이미지를 빌드해 `test-isolation.sh`를 돌린다. arm64 이미지는 CI가 아니라 VM의 배포가 빌드한다.
 
+문서 도구는 `test-documents.sh`가 같은 CI 작업에서, 빌드한 이미지의 일회용 컨테이너로 시험한다(지어낸 인적 사항과 서명으로): 시작 스크립트가 `/data/owner`와 양식, `local-rules.md`를 놓는지, HWPX·HWP·DOCX·ODT가 PDF가 되고 쪽수가 맞는지, 한글 글꼴 이름이 깔린 글꼴로 바뀌고 rhwp가 글꼴을 받지 않는지, 변환이 한 번에 하나씩 돌고 멈춘 변환이 시간 한도에서 끝나는지, `formfill`이 인적 사항을 사본에 넣고 값을 출력하지 않으며 없는 항목·맞지 않는 계획에서 아무것도 쓰지 않는지, 서명이 PDF의 그 자리에 들어가고 쪽수가 그대로인지, 컨테이너를 다시 시작해도 `/data/owner`에 써 둔 파일이 그대로이고 고친 `local-rules.md`가 이미지의 것으로 돌아오는지. `test-export.py`는 `final_files`와 `approved`를(PDF만, 해시가 다르거나 폴더 밖이거나 너무 큰 파일은 수치 없이), `test-command.py`는 `fetch_final`을(상태, 기록에 없는 해시, 기록된 뒤 바뀐 파일, PDF가 아닌 파일, `request_id`당 한 번) 시험한다.
+
 시험하지 않은 것: 모델 로그인, 실제 토큰으로 하는 `ach route`(명령 채널의 `gate_pass`에서 시작하는 launch도 그래서 대역으로만), 게이트 실행(소유자의 계정이 있어야 한다. 명령 채널의 게이트 회차는 띄운 뒤 수집 중에 멈췄고, 게이트 단계는 소유자가 누를 때 처음 돈다), 5시간 사용량 70%에서의 거절과 `timeout`(대역으로만). 업데이트 뒤의 자동 재시작은 설정이 읽히는 것만 보았다(`apt-config dump`).
+
+문서 쪽에서 시험하지 않은 것: 소유자의 실제 인적 사항과 서명을 실제 양식에 넣는 것(시험은 그 파일들을 읽지 않는다), 세션이 `local-rules.md`의 순서를 실제 공모전에서 따르는지(모델 실행이 있어야 한다), 승인 뒤에 뜨는 세션의 동작, 실제 공모전의 DOCX 양식.
