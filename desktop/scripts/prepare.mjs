@@ -1,7 +1,7 @@
 // Builds what the app bundles besides itself, before `tauri dev` and `tauri build`:
 // the page (web/dist, bundled as a resource) and the backend (cmd/mentora, bundled as the sidecar
 // binaries/mentora-core-<target triple>). Paths are taken from this file, not the working directory.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,8 +10,7 @@ const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = resolve(desktop, '..');
 
 function run(command, args, env = process.env) {
-  // npm is a .cmd file on Windows, which only a shell starts.
-  execFileSync(command, args, { cwd: repo, env, stdio: 'inherit', shell: process.platform === 'win32' && command === 'npm' });
+  execFileSync(command, args, { cwd: repo, env, stdio: 'inherit' });
 }
 
 // Tauri says which target it builds for; without it (run by hand) it is this machine.
@@ -20,7 +19,8 @@ const triple =
 const goos = triple.includes('windows') ? 'windows' : triple.includes('apple') ? 'darwin' : 'linux';
 const goarch = triple.startsWith('aarch64') ? 'arm64' : 'amd64';
 
-run('npm', ['--prefix', 'web', 'run', 'build']);
+// npm is a .cmd file on Windows, which only a shell starts; the command is fixed text.
+execSync('npm --prefix web run build', { cwd: repo, stdio: 'inherit' });
 
 // -H=windowsgui: no console window for the backend. The Google OAuth client (Drive) comes from the
 // environment of the build, never from the repository.
