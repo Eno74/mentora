@@ -1,6 +1,0 @@
-# /etc/sudoers.d/contest-command, installed by deploy/podman/contest-harness/setup.sh.
-# The dashboard's command channel (docs/contest-harness.md, "dashboard
-# command"): the account behind the dashboard's command key may run the command
-# program as contest, without arguments, and nothing else. The request reaches
-# the program on standard input.
-contest-command ALL=(contest) NOPASSWD: /usr/local/bin/contest-command ""
