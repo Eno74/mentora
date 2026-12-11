@@ -1,6 +1,6 @@
 # 배포
 
-study의 환경 파일과 systemd 배포 절차를 설명한다. Oracle VM의 공모전 하니스는 [contest-harness 배포 문서](contest-harness.md)를 참고한다.
+study의 환경 파일과 systemd 배포 절차를 설명한다.
 
 ## 소유자가 준비할 것
 

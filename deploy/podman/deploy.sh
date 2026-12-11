@@ -15,8 +15,8 @@
 #   deploy/podman/<service>/deploy.conf        IMAGE, HEALTH_URL or HEALTH_CMD, and optionally
 #                                              TARGET, RUN_AS, BUILD_ON, REQUIRED,
 #                                              REQUIRED_SECRETS, FILES, USER_UNITS, REPLACES
-#                                              (study/deploy.conf and contest-harness/deploy.conf
-#                                              say what each is)
+#                                              (study/deploy.conf says what study sets; the
+#                                              others are described where they are read)
 #
 # Image tags in the target account: <IMAGE>:current (what the unit runs) and
 # <IMAGE>:previous (what --rollback goes back to). Older images are removed.

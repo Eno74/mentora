@@ -1,11 +1,10 @@
 # harness
 
-이 저장소에는 학습 웹 서비스 study와 공모전 하니스의 배포 설정이 있다.
+이 저장소에는 학습 웹 서비스 study가 있다.
 
 - **study**: 여러 사용자가 쓰는 학습 웹 서비스. 강의 자료를 올리면 하니스가 학습 노트로 정리한다. 사용자는 각자 자기 LLM API 키를 쓴다. (`cmd/study`, `web/`)
-- **contest-harness**: 전용 Oracle VM에서 Autocontest-Harness를 rootless Podman 컨테이너로 실행한다. 배포 설정은 `deploy/podman/contest-harness/`에 있다.
 
-배포 절차는 [study](docs/deploy.md)와 [contest-harness](docs/contest-harness.md) 문서를 참고한다.
+배포 절차는 [docs/deploy.md](docs/deploy.md)를 참고한다. 공모전 하니스(Autocontest-Harness 컨테이너)의 배포 코드는 2026-12-11에 `Eno74/contest-harness` 저장소로 옮겼다.
 
 ## 왜 별도 저장소인가 (보안 모델)
 
@@ -38,9 +37,9 @@
 | `internal/study/web` | HTTP: Google 로그인, 세션, CSRF, JSON API, 위젯 엔드포인트, 화면 파일 제공 |
 | `web/` | Vite + React + TypeScript 화면 |
 | `deploy/`, `scripts/deploy.ps1` | systemd 유닛과 환경변수 예시, 배포 스크립트 |
-| `deploy/podman/` | study와 contest-harness의 Containerfile, Quadlet 유닛, 배포 설정과 스크립트 |
+| `deploy/podman/` | study의 Containerfile, Quadlet 유닛, 배포 설정과 스크립트 |
 | `scripts/test.sh` | 테스트를 메모리·프로세스 수·시간 한도 안에서 돌리는 스크립트. 테스트는 이것으로만 돌린다 |
-| `docs/` | `deploy.md`(배포 절차), `containers.md`(컨테이너 방식), `study-container-cutover.md`(study를 컨테이너로 옮기기), `contest-harness.md`(Autocontest-Harness 컨테이너: 전용 VM, 격리, 배포, 로그인, 운영), `widget-api.md`(위젯 엔드포인트 계약) |
+| `docs/` | `deploy.md`(배포 절차), `containers.md`(컨테이너 방식), `study-container-cutover.md`(study를 컨테이너로 옮기기), `widget-api.md`(위젯 엔드포인트 계약) |
 
 ## 하니스 코어
 
