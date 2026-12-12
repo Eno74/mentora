@@ -1,9 +1,20 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
-import type { Config, Material, Remark, Remarks, StoredKey, Transcript, TranscriptEstimate } from '../lib/model.ts';
+import type {
+  Config,
+  Material,
+  Remark,
+  Remarks,
+  StoredKey,
+  Transcript,
+  TranscriptEstimate,
+  TranscriptGuess,
+  Week,
+} from '../lib/model.ts';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
-import { isPlacing, privacyText } from '../lib/transcript.ts';
+import { guessText, isPlacing, privacyText, weekPdfs } from '../lib/transcript.ts';
+import { fileTime } from '../lib/uploads.ts';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 
 export const TRANSCRIPT_FILES = '.txt,.srt,.vtt,text/plain,text/vtt';
@@ -15,14 +26,122 @@ export function transcriptTooLarge(file: File, config: Config): string {
     : '';
 }
 
+/** A transcript about to be uploaded, with its guessed week and the PDFs it goes with (useTranscriptGuess). */
+export interface TranscriptGuessState {
+  file: File | null;
+  guess: TranscriptGuess | null;
+  /** The PDFs it goes with, in the order the class went through them. */
+  selected: number[];
+  asking: boolean;
+  error: string;
+  /** The PDFs are the guess's, not picked by hand. */
+  auto: boolean;
+  setFile: (file: File | null) => void;
+  pick: (ids: number[]) => void;
+  chooseWeek: (week: number) => void;
+  askModel: (provider: string) => void;
+}
+
 /**
- * The lecture PDFs a transcript is paired with, in the order they were picked; the first PDF until the student picks.
- * PDFs no longer in the course drop out.
+ * A transcript about to be uploaded: its week, guessed from its name, its file time and its start once a file is
+ * chosen, and the lecture PDFs it goes with. Those are the PDFs of the guessed week in the order of the week's row,
+ * unless the guess is only an estimate (then none) or the student picked their own. PDFs no longer in the course drop
+ * out. `auto`: the PDFs are the guess's, not picked by hand.
  */
-export function usePickedPdfs(pdfs: readonly Material[]): [number[], (ids: number[]) => void] {
+export function useTranscriptGuess(
+  courseId: number,
+  weeks: readonly Week[],
+  pdfs: readonly Material[],
+): TranscriptGuessState {
+  const [file, setFileState] = useState<File | null>(null);
+  const [guess, setGuess] = useState<TranscriptGuess | null>(null);
   const [picked, setPicked] = useState<number[] | null>(null);
-  const selected = (picked ?? pdfs.slice(0, 1).map((m) => m.id)).filter((id) => pdfs.some((m) => m.id === id));
-  return [selected, setPicked];
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState('');
+
+  const read = async (chosen: File, provider: string) => {
+    setAsking(true);
+    setError('');
+    try {
+      setGuess(await api.guessTranscript(courseId, chosen, fileTime(chosen.lastModified), provider));
+    } catch (failure) {
+      setError(problemText(failure));
+    } finally {
+      setAsking(false);
+    }
+  };
+  const fromGuess = guess && !guess.estimated ? guess.material_ids : [];
+  const selected = (picked ?? fromGuess).filter((id) => pdfs.some((m) => m.id === id));
+  return {
+    file,
+    guess,
+    selected,
+    asking,
+    error,
+    auto: picked === null && selected.length > 0,
+    setFile: (chosen: File | null) => {
+      setFileState(chosen);
+      setGuess(null);
+      setPicked(null);
+      setError('');
+      if (chosen) void read(chosen, '');
+    },
+    pick: setPicked,
+    chooseWeek: (week: number) => setPicked(weekPdfs(weeks, pdfs, week)),
+    askModel: (provider: string) => {
+      if (file) void read(file, provider);
+    },
+  };
+}
+
+/** The guessed week of a transcript about to be uploaded and why, with what the student can do about it. */
+export function TranscriptGuessLine({
+  state,
+  weeks,
+  provider,
+  providerLabel,
+}: {
+  state: TranscriptGuessState;
+  weeks: readonly Week[];
+  provider: string;
+  providerLabel: (name: string) => string;
+}) {
+  const { guess, asking, error } = state;
+  if (!state.file) return null;
+  if (asking) return <p className="muted guess-line">주차를 살펴보는 중…</p>;
+  if (error) return <p className="error guess-line">{error}</p>;
+  if (!guess) return null;
+  const unsure = guess.week === 0 || guess.estimated;
+  return (
+    <div className="guess-line">
+      <p className={unsure ? 'muted' : undefined}>
+        {guessText(guess)}
+        {guess.by === 'model' && ' (AI)'}
+      </p>
+      {unsure && <p className="muted">확신이 낮아 자료를 고르지 않았습니다. 주차나 자료를 직접 골라 주세요.</p>}
+      <div className="actions">
+        {weeks.length > 0 && (
+          <label className="field">
+            <span>주차로 자료 고르기</span>
+            <select value="" onChange={(e) => e.target.value && state.chooseWeek(Number(e.target.value))}>
+              <option value="">주차 선택</option>
+              {weeks.map((w) => (
+                <option key={w.week} value={w.week}>
+                  {w.week}주차{w.topic ? ` · ${w.topic}` : ''}
+                  {w.week === guess.week ? ' (추측)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {unsure && provider && weeks.some((w) => w.topic) && guess.by !== 'model' && (
+          <button type="button" className="button" onClick={() => state.askModel(provider)}>
+            AI에게 주차 묻기 · {providerLabel(provider)}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 /** Checkboxes for the PDFs a class went through; with more than one picked, each shows its place in the order. */
@@ -32,7 +151,7 @@ export function PdfPicker({
   max,
   onChange,
 }: {
-  pdfs: readonly Material[];
+  pdfs: readonly { id: number; name: string; week?: number }[];
   selected: number[];
   max: number;
   onChange: (ids: number[]) => void;
@@ -54,6 +173,7 @@ export function PdfPicker({
             />
             <span>
               {at >= 0 && selected.length > 1 && `${at + 1}. `}
+              {m.week ? `${m.week}주차 · ` : ''}
               {m.name}
             </span>
           </label>
@@ -63,15 +183,17 @@ export function PdfPicker({
   );
 }
 
-/** A file input and its button; `onUpload` gets the chosen file. */
+/** A file input and its button; `onFile` hears of the file chosen, `onUpload` gets it. */
 function UploadForm({
   label,
   disabled,
+  onFile,
   onUpload,
   children,
 }: {
   label: string;
   disabled?: boolean;
+  onFile?: (file: File | null) => void;
   onUpload: (file: File) => Promise<void>;
   children?: React.ReactNode;
 }) {
@@ -85,6 +207,7 @@ function UploadForm({
     try {
       await onUpload(file);
       if (input.current) input.current.value = '';
+      onFile?.(null);
     } finally {
       setUploading(false);
     }
@@ -94,7 +217,14 @@ function UploadForm({
       {children}
       <label className="field">
         <span>{label}</span>
-        <input ref={input} type="file" name="file" required accept={TRANSCRIPT_FILES} />
+        <input
+          ref={input}
+          type="file"
+          name="file"
+          required
+          accept={TRANSCRIPT_FILES}
+          onChange={(e) => onFile?.(e.target.files?.[0] ?? null)}
+        />
       </label>
       <button type="submit" className="button" disabled={uploading || disabled}>
         {uploading ? '올리는 중…' : '녹취 올리기'}
@@ -247,12 +377,12 @@ function useTranscriptActions(provider: string, config: Config, refresh: () => P
   return {
     error,
     rowProps,
-    upload: async (materialIds: number[], file: File) => {
+    upload: async (materialIds: number[], file: File, auto = false) => {
       const tooLarge = transcriptTooLarge(file, config);
       setError(tooLarge);
       if (tooLarge) return;
       try {
-        await api.uploadTranscript(materialIds, file);
+        await api.uploadTranscript(materialIds, file, fileTime(file.lastModified), auto);
         await refresh();
       } catch (failure) {
         setError(problemText(failure));
@@ -357,6 +487,8 @@ export function MaterialTranscripts({
 
 /** The course's transcripts: upload one for a lecture PDF of the course, and the list of all of them. */
 export function CourseTranscripts({
+  courseId,
+  weeks,
   materials,
   config,
   transcripts,
@@ -364,6 +496,8 @@ export function CourseTranscripts({
   providerLabel,
   refresh,
 }: {
+  courseId: number;
+  weeks: Week[];
   materials: Material[];
   config: Config;
   transcripts: Transcript[];
@@ -372,7 +506,7 @@ export function CourseTranscripts({
   refresh: () => Promise<void>;
 }) {
   const pdfs = materials.filter((m) => m.kind === 'pdf');
-  const [chosen, setChosen] = usePickedPdfs(pdfs);
+  const guess = useTranscriptGuess(courseId, weeks, pdfs);
   const [provider, setProvider] = useState('');
   const actions = useTranscriptActions(provider || keys[0]?.provider || '', config, refresh);
 
@@ -387,10 +521,17 @@ export function CourseTranscripts({
       ) : (
         <UploadForm
           label={`녹취 파일 (txt, srt, vtt · 최대 ${config.transcript_mb}MB)`}
-          disabled={chosen.length === 0}
-          onUpload={(file) => actions.upload(chosen, file)}
+          disabled={guess.selected.length === 0}
+          onFile={guess.setFile}
+          onUpload={(file) => actions.upload(guess.selected, file, guess.auto)}
         >
-          <PdfPicker pdfs={pdfs} selected={chosen} max={config.transcript_materials} onChange={setChosen} />
+          <TranscriptGuessLine
+            state={guess}
+            weeks={weeks}
+            provider={provider || keys[0]?.provider || ''}
+            providerLabel={providerLabel}
+          />
+          <PdfPicker pdfs={pdfs} selected={guess.selected} max={config.transcript_materials} onChange={guess.pick} />
         </UploadForm>
       )}
       {transcripts.some((t) => t.pending > 0) && (
@@ -477,6 +618,8 @@ export function RemarksPage({ id, config }: { id: number; config: Config }) {
     <>
       <CourseHeader id={id} name={course.name} title="녹취 모아보기" current="remarks" />
       <CourseTranscripts
+        courseId={course.id}
+        weeks={course.weeks}
         materials={course.material_list}
         config={config}
         transcripts={course.transcripts}

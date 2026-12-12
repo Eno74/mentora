@@ -124,8 +124,26 @@ export interface Proposal {
   estimated: boolean;
 }
 
+/**
+ * Which PDFs "자동 정리" would have a transcript cover: those of the week its clues point at, in the order of the week's
+ * row. locked: its PDFs were picked by hand. estimated: the clues are weak.
+ */
+export interface TranscriptProposal {
+  transcript_id: number;
+  name: string;
+  course_id: number;
+  from_materials: { id: number; name: string; week: number }[];
+  week: number;
+  material_ids: number[];
+  reason: string;
+  confidence: number;
+  locked: boolean;
+  estimated: boolean;
+}
+
 export interface Organizing {
   proposals: Proposal[];
+  transcripts: TranscriptProposal[];
   courses: InboxCourse[];
   /** When the sorting that can be undone ran; 0: none. */
   undo_at: number;
@@ -797,9 +815,16 @@ export interface InboxItem {
   course_by: InboxBy;
   week: number;
   week_by: InboxBy;
-  /** A transcript's lecture PDF: a material of the course, or a file waiting here (pair_item_id). */
-  material_id: number;
-  pair_item_id: number;
+  /** Why a transcript's week (or suggested_week) was guessed. */
+  week_reason: string;
+  /** The week a transcript's weak clues point at: shown as an estimate, not chosen; 0 when none. */
+  suggested_week: number;
+  /**
+   * A transcript's lecture PDFs in the order the class went through them: materials of the course, then files waiting
+   * here that will be ones (pair_item_ids).
+   */
+  material_ids: number[];
+  pair_item_ids: number[];
   material_by: InboxBy;
   reason: string;
   confidence: number;
@@ -833,12 +858,26 @@ export interface Inbox {
   job: Job | null;
 }
 
-/** The student's correction: '' kind, 0 course or material and week -1 leave that to the guess; week 0 is no week. */
+/** The student's correction: '' kind, 0 course, week -1 and null PDFs leave that to the guess; week 0 is no week. */
 export interface InboxChoice {
   kind: InboxKind | '';
   course_id: number;
   week: number;
-  material_id: number;
+  material_ids: number[] | null;
+}
+
+/**
+ * The week a transcript about to be uploaded seems to be of, and the PDFs of that week in the order of its row.
+ * estimated: the clues are too weak to choose the PDFs for the student.
+ */
+export interface TranscriptGuess {
+  week: number;
+  confidence: number;
+  estimated: boolean;
+  by: 'rule' | 'model';
+  reason: string;
+  material_ids: number[];
+  taken_at: string;
 }
 
 /** What applying one upload did, or why it did not (code). */

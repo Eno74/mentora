@@ -127,7 +127,10 @@ func viewTranscripts(ctx context.Context, jobs *queue.UserQueue, list []store.Tr
 
 // uploadTranscript takes a transcript file for a PDF material. What is stored
 // is its paragraphs after the roll call was taken out; the answer says how
-// much was taken out, never the names.
+// much was taken out, never the names. Before the file, the form may have
+// the fields material (further PDFs, in order), modified (the file's time,
+// "YYYY-MM-DDTHH:MM") and auto ("1": the PDFs are those the guess of the
+// transcript's week chose, not picked by hand).
 func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -151,11 +154,21 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 	// The class went through the material of the path first, then those of
 	// the material fields, in order; the file comes last.
 	ids := []int64{id}
+	meta := study.TranscriptMeta{MaterialsBy: "user"}
 	var part *multipart.Part
 	for {
 		if part, err = reader.NextPart(); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", "The form needs one field named file.")
 			return
+		}
+		if part.FormName() == "modified" || part.FormName() == "auto" {
+			value, _ := io.ReadAll(io.LimitReader(part, 64))
+			if part.FormName() == "modified" {
+				meta.Modified = string(value)
+			} else if string(value) == "1" {
+				meta.MaterialsBy = ""
+			}
+			continue
 		}
 		if part.FormName() != "material" {
 			break
@@ -175,7 +188,7 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 		writeError(w, http.StatusBadRequest, "invalid_request", "The form needs one field named file.")
 		return
 	}
-	t, err := s.svc.AddTranscript(r.Context(), a.us, ids, part.FileName(), part)
+	t, err := s.svc.AddTranscript(r.Context(), a.us, ids, part.FileName(), part, meta)
 	if err != nil {
 		fail(w, "add transcript", err)
 		return
@@ -187,6 +200,65 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 		return
 	}
 	writeJSON(w, http.StatusCreated, v)
+}
+
+// guessTranscript says which week of the course a transcript about to be
+// uploaded seems to be of, and the PDFs of that week. The form has the
+// optional fields modified (the file's time, "YYYY-MM-DDTHH:MM") and
+// provider (ask the model with this key when the rules are unsure), then
+// "file": the start of the transcript.
+func (s *Server) guessTranscript(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, study.GuessBytes+1<<16)
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType != "multipart/form-data" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Send the file as multipart/form-data.")
+		return
+	}
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Send the file as multipart/form-data.")
+		return
+	}
+	modified, provider := "", ""
+	for {
+		part, err := reader.NextPart()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "The form needs a field named file.")
+			return
+		}
+		switch part.FormName() {
+		case "modified", "provider":
+			value, _ := io.ReadAll(io.LimitReader(part, 64))
+			if part.FormName() == "modified" {
+				modified = string(value)
+			} else {
+				provider = string(value)
+			}
+			continue
+		case "file":
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "Unknown form field.")
+			return
+		}
+		if provider != "" {
+			// The model runs with the student's key: bounded like their questions.
+			if ok, wait := s.chatLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
+				tooMany(w, wait)
+				return
+			}
+		}
+		g, err := s.svc.GuessTranscript(r.Context(), a.us, id, part.FileName(), modified, part, provider)
+		if err != nil {
+			fail(w, "guess transcript week", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, g)
+		return
+	}
 }
 
 func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, a account) {

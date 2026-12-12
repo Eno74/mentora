@@ -52,6 +52,7 @@ type Course struct {
 	Professor string
 	Meetings  []Meeting
 	Weeks     []Week
+	Videos    []Video // the online lectures of its weeks in the school's LMS
 }
 
 // Stamp is when a class was recorded, as far as its file tells.
@@ -61,6 +62,7 @@ type Stamp struct {
 	// Exact: read from the file's name or text. Otherwise it is the time the
 	// file was last changed, which is after the class.
 	Exact bool
+	From  string // where it was read: "name", "text", "file" or "" when unknown
 }
 
 // File is an upload as sorting reads it.
@@ -247,7 +249,38 @@ var (
 	// 2026-03-04, 2026.3.4, 2026년 3월 4일, 20260304, then maybe a time.
 	longDate  = regexp.MustCompile(`(20\d{2})\s*(?:[-._/년]\s*)?(\d{1,2})\s*(?:[-._/월]\s*)?(\d{1,2})\s*일?(?:\s*\(?[월화수목금토일](?:요일)?\)?)?(?:[\s_T-]*(?:(오전|오후|AM|PM|am|pm)\s*)?(\d{1,2})\s*[:시._h]\s*(\d{2}))?`)
 	shortDate = regexp.MustCompile(`(?:^|\D)(\d{2})(\d{2})(\d{2})[_ -](\d{2})(\d{2})(?:\d{2})?(?:\D|$)`) // 음성 260304_103015
+	// A day without its year, in a file's name: 260915, then 0915, 9월 15일,
+	// 9.15 or 09-15. Digits after Latin letters are a course number (CSE1010).
+	yymmdd   = regexp.MustCompile(`(?:^|[^A-Za-z\d])(2\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\D|$)`)
+	monthDay = []*regexp.Regexp{
+		regexp.MustCompile(`(?:^|[^A-Za-z\d])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\D|$)`),
+		regexp.MustCompile(`(?:^|\D)(\d{1,2})\s*월\s*(\d{1,2})\s*일`),
+		regexp.MustCompile(`(?:^|[^A-Za-z\d.])(\d{1,2})[.-](\d{2})(?:[^\d.]|$)`),
+	}
 )
+
+// findDay reads a day written without its year (or with two digits of it)
+// in a file's name; year is the year it is taken to be in.
+func findDay(name string, year int) (Stamp, bool) {
+	if m := yymmdd.FindStringSubmatch(name); m != nil {
+		y, _ := strconv.Atoi(m[1])
+		mo, _ := strconv.Atoi(m[2])
+		d, _ := strconv.Atoi(m[3])
+		if date, ok := makeDate(2000+y, mo, d); ok {
+			return Stamp{Date: date, Minute: -1, Exact: true, From: "name"}, true
+		}
+	}
+	for _, re := range monthDay {
+		if m := re.FindStringSubmatch(name); m != nil {
+			mo, _ := strconv.Atoi(m[1])
+			d, _ := strconv.Atoi(m[2])
+			if date, ok := makeDate(year, mo, d); ok {
+				return Stamp{Date: date, Minute: -1, Exact: true, From: "name"}, true
+			}
+		}
+	}
+	return Stamp{Minute: -1}, false
+}
 
 // findStamp reads a date and maybe a time of day from s. The eight digits of
 // 20260304 must stand alone; a run of more digits is a number, not a date.
@@ -300,16 +333,26 @@ func isDigit(b byte) bool { return b >= '0' && b <= '9' }
 // TakenAt tells when a class was recorded: from a date (and time) in the
 // file's name, then in the first lines of its text (a recorder's header),
 // then from modified, the time the file was last changed on the student's
-// computer as "YYYY-MM-DDTHH:MM" in their own time zone, or "".
-func TakenAt(name, text, modified string) Stamp {
+// computer as "YYYY-MM-DDTHH:MM" in their own time zone, or "". A day in the
+// name without its year is taken to be in the year of modified, else in year.
+func TakenAt(name, text, modified string, year int) Stamp {
+	file, err := time.Parse("2006-01-02T15:04", modified)
+	if err == nil {
+		year = file.Year()
+	}
 	if s, ok := findStamp(name); ok {
+		s.From = "name"
+		return s
+	}
+	if s, ok := findDay(stem(name), year); ok {
 		return s
 	}
 	if s, ok := findStamp(head(text, 400)); ok {
+		s.From = "text"
 		return s
 	}
-	if t, err := time.Parse("2006-01-02T15:04", modified); err == nil {
-		return Stamp{Date: t.Format(time.DateOnly), Minute: t.Hour()*60 + t.Minute()}
+	if err == nil {
+		return Stamp{Date: file.Format(time.DateOnly), Minute: file.Hour()*60 + file.Minute(), From: "file"}
 	}
 	return Stamp{Minute: -1}
 }
@@ -583,10 +626,10 @@ func weekNumber(s string) (int, string) {
 	return 0, ""
 }
 
-// MatchWeek guesses the week of the course a file is for: a week number in
-// its name or on its first page, its date against the week table, or the
-// week whose topic its first pages talk about. A course without a week table
-// gets no week.
+// MatchWeek guesses the week of the course a material is for: a week number
+// in its name or on its first page, a date in its name against the week
+// table, or the week whose topic its first pages talk about. A course without
+// a week table gets no week. A transcript's week is MatchTranscriptWeek's.
 func MatchWeek(c Course, f File) Guess {
 	if len(c.Weeks) == 0 {
 		return Guess{Reason: "주차표 없음"}
@@ -601,23 +644,13 @@ func MatchWeek(c Course, f File) Guess {
 	if n, said := weekNumber(head(f.Text, 300)); n > 0 && n <= last {
 		return Guess{Week: n, Score: 0.7, Reason: "첫 쪽의 '" + said + "'"}
 	}
-	taken := f.Taken
-	if f.Kind != Transcript {
-		taken, _ = findStamp(f.Name)
-	}
-	if taken.Date != "" {
+	if taken, ok := findStamp(f.Name); ok {
 		if n := WeekOfDate(c.Weeks, taken.Date); n > 0 {
-			score := 0.8
-			if !taken.Exact {
-				score = 0.6
-			}
-			return Guess{Week: n, Score: score, Reason: takenText(taken) + " → " + strconv.Itoa(n) + "주차"}
+			return Guess{Week: n, Score: 0.8, Reason: takenText(taken) + " → " + strconv.Itoa(n) + "주차"}
 		}
 	}
-	if f.Kind != Transcript {
-		if g := topicWeek(c.Weeks, f); g.Week > 0 {
-			return g
-		}
+	if g := topicWeek(c.Weeks, f); g.Week > 0 {
+		return g
 	}
 	return Guess{Reason: "주차 단서 없음"}
 }
