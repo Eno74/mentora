@@ -46,6 +46,7 @@ import type {
   TimetableCourse,
   Transcript,
   TranscriptEstimate,
+  TranscriptGuess,
   WidgetToken,
 } from './model.ts';
 
@@ -69,6 +70,9 @@ let csrf = '';
 export function setCsrfToken(token: string): void {
   csrf = token;
 }
+
+/** How much of the start of a transcript its week is guessed from; the server reads no more (study.GuessBytes). */
+const GUESS_BYTES = 256 * 1024;
 
 /** Dispatched on window when a request is answered 401: the page should show the sign-in screen. */
 export const SIGNED_OUT_EVENT = 'study:signed-out';
@@ -238,8 +242,11 @@ export const api = {
   materialDependents: (id: number) => send<MaterialDependents>('GET', `/api/materials/${id}/dependents`),
   /** Where the materials of a course (or, without one, every material) belong, without a model. */
   organize: (courseId?: number) => send<Organizing>('GET', `/api/organize${courseId ? `?course=${courseId}` : ''}`),
-  applyOrganize: (moves: { material_id: number; course_id: number; week: number }[]) =>
-    json<void>('POST', '/api/organize/apply', { moves }),
+  /** Moves materials and has transcripts cover other PDFs; a transcript linked anew is placed again by its words. */
+  applyOrganize: (
+    moves: { material_id: number; course_id: number; week: number }[],
+    transcripts: { transcript_id: number; material_ids: number[] }[],
+  ) => json<void>('POST', '/api/organize/apply', { moves, transcripts }),
   undoOrganize: () => send<{ restored: number }>('POST', '/api/organize/undo'),
   material: (id: number) => send<MaterialDetail>('GET', `/api/materials/${id}`),
   /** The original PDF, as bytes for the page's own viewer. */
@@ -265,13 +272,29 @@ export const api = {
   savePlace: (materialId: number, place: Omit<ReadingPlace, 'material_id' | 'updated_at'>, keepalive = false) =>
     send<void>('PUT', `/api/materials/${materialId}/place`, JSON.stringify(place), 'application/json', keepalive),
 
-  /** A transcript of a class that went through `materialIds` (PDFs, at least one) in that order. */
-  uploadTranscript: (materialIds: number[], file: File) => {
+  /**
+   * A transcript of a class that went through `materialIds` (PDFs, at least one) in that order. modified is the file's
+   * own time, "YYYY-MM-DDTHH:MM"; auto says the PDFs are those the guess of its week chose, not picked by hand.
+   */
+  uploadTranscript: (materialIds: number[], file: File, modified = '', auto = false) => {
     const [first, ...rest] = materialIds;
     const form = new FormData();
     for (const id of rest) form.append('material', String(id));
+    if (modified) form.append('modified', modified);
+    if (auto) form.append('auto', '1');
     form.append('file', file);
     return send<Transcript>('POST', `/api/materials/${first}/transcripts`, form);
+  },
+  /**
+   * The week of the course a transcript about to be uploaded seems to be of, read from its name, its time and its
+   * start; with a provider the model is asked when the rules are unsure.
+   */
+  guessTranscript: (courseId: number, file: File, modified: string, provider = '') => {
+    const form = new FormData();
+    if (modified) form.append('modified', modified);
+    if (provider) form.append('provider', provider);
+    form.append('file', file.slice(0, GUESS_BYTES), file.name);
+    return send<TranscriptGuess>('POST', `/api/courses/${courseId}/transcripts/guess`, form);
   },
   transcript: (id: number) => send<Transcript>('GET', `/api/transcripts/${id}`),
   /** What placing the open paragraphs with the provider is expected to take. */

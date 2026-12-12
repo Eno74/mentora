@@ -39,10 +39,12 @@ type InboxItem struct {
 
 // InboxChoice is what the student set by hand; nil or "" where they did not.
 type InboxChoice struct {
-	Kind     string
-	Course   *int64
-	Week     *int // 0: no week
-	Material *int64
+	Kind   string
+	Course *int64
+	Week   *int // 0: no week
+	// Materials are the PDFs a transcript goes with, in the order the class
+	// went through them; nil when not chosen.
+	Materials []int64
 }
 
 // NewInboxItem is an upload stored on disk and read, ready to wait.
@@ -64,17 +66,21 @@ type NewInboxItem struct {
 }
 
 const inboxColumns = `id, name, format, file, size, sha256, pages, text_pages, chars, tokens, excerpt, media_type, modified, created_at,
-	COALESCE(set_kind, ''), set_course_id, set_week, set_material_id, model_course_id, model_week, model_reason, model_confidence`
+	COALESCE(set_kind, ''), set_course_id, set_week, set_material_ids, model_course_id, model_week, model_reason, model_confidence`
 
 func scanInbox(row interface{ Scan(...any) error }) (InboxItem, error) {
 	var it InboxItem
-	var course, material sql.NullInt64
+	var course sql.NullInt64
 	var week sql.NullInt32
+	var materials sql.NullString
 	err := row.Scan(&it.ID, &it.Name, &it.Format, &it.File, &it.Size, &it.SHA256, &it.Pages, &it.TextPages, &it.Chars, &it.Tokens,
 		&it.Excerpt, &it.MediaType, &it.Modified, &it.CreatedAt,
-		&it.Kind, &course, &week, &material, &it.ModelCourse, &it.ModelWeek, &it.ModelReason, &it.ModelConfidence)
+		&it.Kind, &course, &week, &materials, &it.ModelCourse, &it.ModelWeek, &it.ModelReason, &it.ModelConfidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InboxItem{}, ErrNotFound
+	}
+	if err != nil {
+		return InboxItem{}, err
 	}
 	if course.Valid {
 		it.Course = &course.Int64
@@ -83,10 +89,18 @@ func scanInbox(row interface{ Scan(...any) error }) (InboxItem, error) {
 		w := int(week.Int32)
 		it.Week = &w
 	}
-	if material.Valid {
-		it.Material = &material.Int64
+	if materials.Valid {
+		it.Materials = jsonList[int64](materials.String)
 	}
-	return it, err
+	return it, nil
+}
+
+// idList is a choice of materials as stored: NULL when not chosen.
+func idList(ids []int64) any {
+	if ids == nil {
+		return nil
+	}
+	return jsonText(ids)
 }
 
 func nullable[T any](p *T) any {
@@ -122,10 +136,10 @@ func (u *UserStore) AddInboxItem(ctx context.Context, in NewInboxItem) (InboxIte
 		}
 		var err error
 		out, err = scanInbox(tx.QueryRow(ctx, `INSERT INTO inbox_items (user_id, name, format, file, size, sha256, pages, text_pages, chars, tokens, text, excerpt,
-			media_type, modified, set_kind, set_course_id, set_week, set_material_id, created_at)
+			media_type, modified, set_kind, set_course_id, set_week, set_material_ids, created_at)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) RETURNING `+inboxColumns,
 			in.Name, in.Format, in.File, in.Size, in.SHA256, in.Pages, in.TextPages, in.Chars, in.Tokens, in.Text, in.Excerpt,
-			in.MediaType, in.Modified, nullText(in.Choice.Kind), nullable(in.Choice.Course), nullable(in.Choice.Week), nullable(in.Choice.Material), now()))
+			in.MediaType, in.Modified, nullText(in.Choice.Kind), nullable(in.Choice.Course), nullable(in.Choice.Week), idList(in.Choice.Materials), now()))
 		return err
 	})
 	return out, err
@@ -166,8 +180,8 @@ func (u *UserStore) InboxText(ctx context.Context, id int64) (string, error) {
 
 // SetInboxChoice records what the student chose for a waiting upload.
 func (u *UserStore) SetInboxChoice(ctx context.Context, id int64, c InboxChoice) error {
-	res, err := u.db.Exec(ctx, `UPDATE inbox_items SET set_kind = ?3, set_course_id = ?4, set_week = ?5, set_material_id = ?6 WHERE user_id = ?1 AND id = ?2`,
-		id, nullText(c.Kind), nullable(c.Course), nullable(c.Week), nullable(c.Material))
+	res, err := u.db.Exec(ctx, `UPDATE inbox_items SET set_kind = ?3, set_course_id = ?4, set_week = ?5, set_material_ids = ?6 WHERE user_id = ?1 AND id = ?2`,
+		id, nullText(c.Kind), nullable(c.Course), nullable(c.Week), idList(c.Materials))
 	if err != nil {
 		return err
 	}

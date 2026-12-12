@@ -67,12 +67,13 @@ func (s *Server) getOrganize(w http.ResponseWriter, r *http.Request, a account) 
 
 func (s *Server) applyOrganize(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct {
-		Moves []study.OrganizeMove `json:"moves"`
+		Moves       []study.OrganizeMove     `json:"moves"`
+		Transcripts []study.TranscriptRelink `json:"transcripts"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.svc.ApplyOrganizing(r.Context(), a.us, in.Moves); err != nil {
+	if err := s.svc.ApplyOrganizing(r.Context(), a.us, in.Moves, in.Transcripts); err != nil {
 		fail(w, "apply organizing", err)
 		return
 	}

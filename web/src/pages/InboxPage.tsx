@@ -14,6 +14,7 @@ import type {
   StoredKey,
 } from '../lib/model.ts';
 import { UploadZone, uploads } from '../lib/Uploads.tsx';
+import { PdfPicker } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
 
@@ -32,7 +33,7 @@ function currentChoice(item: InboxItem): InboxChoice {
     kind: item.kind_by === 'user' ? item.kind : '',
     course_id: item.course_by === 'user' ? item.course_id : 0,
     week: item.week_by === 'user' ? item.week : -1,
-    material_id: item.material_by === 'user' ? item.material_id : 0,
+    material_ids: item.material_by === 'user' ? item.material_ids : null,
   };
 }
 
@@ -243,6 +244,7 @@ export function InboxPage({ config }: { config: Config }) {
                     key={item.id}
                     item={item}
                     inbox={inbox}
+                    maxPdfs={config.transcript_materials}
                     problem={left[item.id] ?? ''}
                     busy={busy}
                     onChoose={(patch) => choose(item, patch)}
@@ -329,6 +331,7 @@ function weekLabel(course: InboxCourse | undefined, week: number): string {
 function InboxRow({
   item,
   inbox,
+  maxPdfs,
   problem,
   busy,
   onChoose,
@@ -337,6 +340,8 @@ function InboxRow({
 }: {
   item: InboxItem;
   inbox: Inbox;
+  /** How many PDFs one transcript may go with. */
+  maxPdfs: number;
   problem: string;
   busy: boolean;
   onChoose: (patch: Partial<InboxChoice>) => void;
@@ -346,7 +351,7 @@ function InboxRow({
   const course = inbox.courses.find((c) => c.id === item.course_id);
   const weekly = item.kind === 'material' || item.kind === 'transcript';
   const unsure = item.confidence < SURE;
-  const pair = inbox.items.find((i) => i.id === item.pair_item_id);
+  const pairs = inbox.items.filter((i) => item.pair_item_ids.includes(i.id));
   const weekValue = item.week === 0 && item.week_by !== 'user' ? 'unknown' : String(item.week);
 
   return (
@@ -378,7 +383,7 @@ function InboxRow({
           aria-label={`${item.name}의 과목`}
           value={item.course_id}
           // Another course has other weeks and other PDFs: those go back to the guess.
-          onChange={(e) => onChoose({ course_id: Number(e.target.value), week: -1, material_id: 0 })}
+          onChange={(e) => onChoose({ course_id: Number(e.target.value), week: -1, material_ids: null })}
         >
           {item.course_id === 0 && <option value={0}>모름 · 골라 주세요</option>}
           {inbox.courses.map((c) => (
@@ -411,10 +416,28 @@ function InboxRow({
             </select>
             <Tag by={item.week_by} />
             {course?.from_syllabus && <span className="muted">함께 올린 강의계획서 기준</span>}
+            {item.suggested_week > 0 && (
+              <span className="inbox-suggest">
+                <span className="inbox-by inbox-by-model">추정</span> {item.suggested_week}주차{' '}
+                <button
+                  type="button"
+                  className="button button-quiet"
+                  onClick={() => onChoose({ week: item.suggested_week, material_ids: null })}
+                >
+                  이 주차로
+                </button>
+              </span>
+            )}
           </>
         )}
         {item.kind === 'transcript' && item.course_id !== 0 && (
-          <TranscriptPair item={item} course={course} pairName={pair?.name} onChoose={onChoose} />
+          <TranscriptPair
+            item={item}
+            course={course}
+            pairNames={pairs.map((p) => p.name)}
+            max={maxPdfs}
+            onChoose={onChoose}
+          />
         )}
       </td>
       <td className="inbox-reason">{item.reason}</td>
@@ -439,38 +462,46 @@ function InboxRow({
   );
 }
 
-/** The lecture PDF a transcript goes with: one of the course, or a PDF waiting here for the same week. */
+/**
+ * The lecture PDFs a transcript goes with, in the order the class went through them: those of its week, chosen with
+ * the week, or those the student ticks; PDFs waiting here for the same week go along when applied together.
+ */
 function TranscriptPair({
   item,
   course,
-  pairName,
+  pairNames,
+  max,
   onChoose,
 }: {
   item: InboxItem;
   course: InboxCourse | undefined;
-  pairName: string | undefined;
+  pairNames: string[];
+  max: number;
   onChoose: (patch: Partial<InboxChoice>) => void;
 }) {
   const materials = course?.materials ?? [];
-  if (item.material_id === 0 && pairName) {
-    return <span className="muted inbox-pair">같이 볼 PDF: {pairName} (함께 적용)</span>;
-  }
-  if (materials.length === 0) {
+  const names = [
+    ...item.material_ids.map((id) => materials.find((m) => m.id === id)?.name ?? ''),
+    ...pairNames.map((n) => `${n} (함께 적용)`),
+  ].filter(Boolean);
+  if (materials.length === 0 && pairNames.length === 0) {
     return <span className="muted inbox-pair">같이 볼 강의 PDF가 없습니다. PDF를 먼저 올리세요.</span>;
   }
   return (
-    <label className="inbox-pair">
-      <span className="muted">같이 볼 PDF</span>
-      <select value={item.material_id} onChange={(e) => onChoose({ material_id: Number(e.target.value) })}>
-        {item.material_id === 0 && <option value={0}>골라 주세요</option>}
-        {materials.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.week ? `${m.week}주차 · ` : ''}
-            {m.name}
-          </option>
-        ))}
-      </select>
-    </label>
+    <details className="inbox-pair">
+      <summary>
+        <span className="muted">같이 볼 PDF</span> {names.length > 0 ? names.join(' → ') : '골라 주세요'}{' '}
+        <Tag by={item.material_by} />
+      </summary>
+      {materials.length > 0 && (
+        <PdfPicker
+          pdfs={materials}
+          selected={item.material_ids}
+          max={max}
+          onChange={(ids) => onChoose({ material_ids: ids })}
+        />
+      )}
+    </details>
   );
 }
 

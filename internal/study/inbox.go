@@ -94,6 +94,21 @@ func excerpt(text string) string {
 	return text
 }
 
+// transcriptExcerpt is the start of a transcript with names masked, as
+// sorting reads it.
+func transcriptExcerpt(segments []transcript.Segment) string {
+	masked, _ := transcript.HideNames(segments)
+	var b strings.Builder
+	for _, seg := range masked {
+		if b.Len() > inboxExcerpt*3 {
+			break
+		}
+		b.WriteString(seg.Text)
+		b.WriteByte('\n')
+	}
+	return excerpt(b.String())
+}
+
 // AddInboxFile receives one dropped file and keeps it waiting to be sorted.
 // modified is the file's time on the student's computer ("YYYY-MM-DDTHH:MM",
 // their own time zone) or ""; courseID, when not 0, is the course the student
@@ -208,16 +223,7 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 			detectText = excerpt(doc.Text)
 		}
 		if terr == nil {
-			masked, _ := transcript.HideNames(segments)
-			var b strings.Builder
-			for _, seg := range masked {
-				if b.Len() > inboxExcerpt*3 {
-					break
-				}
-				b.WriteString(seg.Text)
-				b.WriteByte('\n')
-			}
-			in.Excerpt = excerpt(b.String())
+			in.Excerpt = transcriptExcerpt(segments)
 		} else {
 			in.Excerpt = detectText
 		}
@@ -254,10 +260,16 @@ type InboxItemView struct {
 	CourseBy string   `json:"course_by"`
 	Week     int      `json:"week"`
 	WeekBy   string   `json:"week_by"`
-	// A transcript's lecture PDF: a material of the course, or an upload
-	// waiting here that will be one (PairItemID).
-	MaterialID  int64   `json:"material_id"`
-	PairItemID  int64   `json:"pair_item_id"`
+	// WeekReason is why a transcript's week (or SuggestedWeek) was guessed.
+	WeekReason string `json:"week_reason"`
+	// SuggestedWeek is the week a transcript's clues point at when they are
+	// too weak or disagree: shown as an estimate, not chosen; 0 when none.
+	SuggestedWeek int `json:"suggested_week"`
+	// A transcript's lecture PDFs, in the order the class went through them:
+	// materials of the course in the order of their week's row, then uploads
+	// waiting here that will be ones (PairItemIDs).
+	MaterialIDs []int64 `json:"material_ids"`
+	PairItemIDs []int64 `json:"pair_item_ids"`
 	MaterialBy  string  `json:"material_by"`
 	Reason      string  `json:"reason"`
 	Confidence  float64 `json:"confidence"`
@@ -301,6 +313,8 @@ type inboxCourse struct {
 	view InboxCourse
 	// weekOf is the week each material is linked to.
 	weekOf map[int64]int
+	// weekPDFs are the PDFs of each week, in the order of the week's row.
+	weekPDFs map[int][]int64
 }
 
 func (c *inboxCourse) hasWeek(n int) bool {
@@ -327,21 +341,36 @@ func inboxCourses(ctx context.Context, us *store.UserStore) ([]*inboxCourse, err
 		if err != nil {
 			return nil, err
 		}
+		videos, err := us.LMSVideos(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
 		ic := &inboxCourse{
-			Course: sorting.Course{ID: c.ID, Name: c.Name, Code: info.Code, Professor: info.Professor},
-			view:   InboxCourse{ID: c.ID, Name: c.Name, Weeks: []InboxWeek{}, Materials: []InboxMaterial{}},
-			weekOf: map[int64]int{},
+			Course:   sorting.Course{ID: c.ID, Name: c.Name, Code: info.Code, Professor: info.Professor},
+			view:     InboxCourse{ID: c.ID, Name: c.Name, Weeks: []InboxWeek{}, Materials: []InboxMaterial{}},
+			weekOf:   map[int64]int{},
+			weekPDFs: map[int][]int64{},
 		}
 		for _, m := range info.Meetings {
 			start, _ := clockMinutes(m.Start)
 			end, _ := clockMinutes(m.End)
 			ic.Meetings = append(ic.Meetings, sorting.Meeting{Weekday: m.Weekday, Start: start, End: end})
 		}
+		for _, v := range videos {
+			ic.Videos = append(ic.Videos, sorting.Video{Week: v.Week, Title: v.Title})
+		}
+		pdf := map[int64]bool{}
+		for _, m := range materials {
+			pdf[m.ID] = m.Kind == "pdf"
+		}
 		for _, w := range weeks {
 			ic.Weeks = append(ic.Weeks, sorting.Week{Week: w.Week, Date: w.Date, Topic: w.Topic})
 			for _, id := range w.MaterialIDs {
 				if _, ok := ic.weekOf[id]; !ok {
 					ic.weekOf[id] = w.Week
+				}
+				if pdf[id] && !slices.Contains(ic.weekPDFs[w.Week], id) {
+					ic.weekPDFs[w.Week] = append(ic.weekPDFs[w.Week], id)
 				}
 			}
 		}
@@ -370,10 +399,12 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 	files := make([]sorting.File, len(items))
 	reasons := make([][]string, len(items))
 	scores := make([]float64, len(items))
+	year := time.Now().Year()
 	// What each file is and its course.
 	for i, it := range items {
 		v := &views[i]
-		*v = InboxItemView{ID: it.ID, Name: it.Name, Format: it.Format, Size: it.Size, Pages: it.Pages, CreatedAt: it.CreatedAt, Kinds: []string{}}
+		*v = InboxItemView{ID: it.ID, Name: it.Name, Format: it.Format, Size: it.Size, Pages: it.Pages, CreatedAt: it.CreatedAt, Kinds: []string{},
+			MaterialIDs: []int64{}, PairItemIDs: []int64{}}
 		for _, k := range sorting.Kinds(it.Format) {
 			v.Kinds = append(v.Kinds, string(k))
 		}
@@ -385,7 +416,7 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 		v.Kind = string(kind)
 		f := sorting.File{Name: it.Name, Kind: kind, Text: it.Excerpt}
 		if kind == sorting.Transcript {
-			f.Taken = sorting.TakenAt(it.Name, it.Excerpt, it.Modified)
+			f.Taken = sorting.TakenAt(it.Name, it.Excerpt, it.Modified, year)
 			v.TakenAt = f.Taken.Date
 			if f.Taken.Date != "" && f.Taken.Minute >= 0 {
 				v.TakenAt += fmt.Sprintf(" %02d:%02d", f.Taken.Minute/60, f.Taken.Minute%60)
@@ -409,7 +440,6 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 		}
 	}
 	// Syllabi first: their week tables, for courses without one.
-	year := time.Now().Year()
 	for i, it := range items {
 		c := byID[views[i].CourseID]
 		if views[i].Kind != string(sorting.Syllabus) || c == nil || len(c.Weeks) > 0 {
@@ -419,7 +449,8 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 			c.Weeks, c.view.FromSyllabus = weeks, true
 		}
 	}
-	for _, c := range courses {
+	for i, c := range courses {
+		plain[i] = c.Course
 		for _, w := range c.Weeks {
 			c.view.Weeks = append(c.view.Weeks, InboxWeek{Week: w.Week, Date: w.Date, Topic: w.Topic})
 		}
@@ -438,6 +469,29 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 		switch {
 		case it.Week != nil:
 			v.Week, v.WeekBy, weekScore = *it.Week, "user", 1
+		case v.Kind == string(sorting.Transcript):
+			if v.NoWeekTable {
+				break
+			}
+			g := sorting.MatchTranscriptWeek(c.Course, files[i], sorting.TermOf(files[i].Taken.Date, plain))
+			v.WeekReason = g.Reason
+			switch {
+			case g.Week != 0 && g.Score >= sorting.Sure:
+				v.Week, v.WeekBy, weekScore = g.Week, "rule", g.Score
+				reasons[i] = append(reasons[i], g.Reason)
+			case it.ModelWeek != 0 && it.ModelCourse == v.CourseID && c.hasWeek(it.ModelWeek):
+				v.Week, v.WeekBy, weekScore = it.ModelWeek, "model", it.ModelConfidence
+				v.WeekReason = "AI: " + it.ModelReason
+				if v.CourseBy != "model" {
+					reasons[i] = append(reasons[i], v.WeekReason)
+				}
+			case g.Week != 0:
+				// Too weak to take: shown as an estimate for the student to choose.
+				v.SuggestedWeek = g.Week
+				reasons[i] = append(reasons[i], g.Reason)
+			default:
+				reasons[i] = append(reasons[i], g.Reason)
+			}
 		default:
 			g := sorting.MatchWeek(c.Course, files[i])
 			switch {
@@ -462,33 +516,38 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 			v.Confidence = min(scores[i], weekScore)
 		}
 	}
-	// A transcript goes with a PDF of its week: one the course has, else one
-	// waiting here for the same course and week.
+	// A transcript goes with the PDFs of its week, in the order of the week's
+	// row: those the course has, then those waiting here for the same course
+	// and week.
 	for i, it := range items {
 		v := &views[i]
 		c := byID[v.CourseID]
 		if v.Kind != string(sorting.Transcript) || c == nil {
 			continue
 		}
-		if it.Material != nil && slices.ContainsFunc(c.view.Materials, func(m InboxMaterial) bool { return m.ID == *it.Material }) {
-			v.MaterialID, v.MaterialBy = *it.Material, "user"
-			continue
-		}
-		if v.Week > 0 {
-			for _, m := range c.view.Materials {
-				if m.Week == v.Week {
-					v.MaterialID, v.MaterialBy = m.ID, "rule"
-					break
+		if it.Materials != nil {
+			for _, id := range it.Materials {
+				if slices.ContainsFunc(c.view.Materials, func(m InboxMaterial) bool { return m.ID == id }) && !slices.Contains(v.MaterialIDs, id) {
+					v.MaterialIDs = append(v.MaterialIDs, id)
 				}
 			}
+			v.MaterialBy = "user"
+		} else if v.Week > 0 {
+			v.MaterialIDs = append(v.MaterialIDs, c.weekPDFs[v.Week]...)
 			for j, other := range views {
-				if v.MaterialID == 0 && other.Kind == string(sorting.Material) && other.Format == "pdf" && other.CourseID == v.CourseID && other.Week == v.Week {
-					v.PairItemID, v.MaterialBy = items[j].ID, "rule"
+				if other.Kind == string(sorting.Material) && other.Format == "pdf" && other.CourseID == v.CourseID && other.Week == v.Week &&
+					len(v.MaterialIDs)+len(v.PairItemIDs) < MaxTranscriptMaterials {
+					v.PairItemIDs = append(v.PairItemIDs, items[j].ID)
 				}
 			}
+			v.MaterialIDs = v.MaterialIDs[:min(len(v.MaterialIDs), MaxTranscriptMaterials)]
+			v.MaterialBy = v.WeekBy
 		}
-		if v.MaterialID == 0 && v.PairItemID == 0 {
-			reasons[i] = append(reasons[i], "같이 볼 강의 PDF 없음")
+		if len(v.MaterialIDs) == 0 && len(v.PairItemIDs) == 0 {
+			v.MaterialBy = ""
+			if it.Materials == nil {
+				reasons[i] = append(reasons[i], "같이 볼 강의 PDF 없음")
+			}
 			v.Confidence = min(v.Confidence, 0.3)
 		}
 	}
@@ -539,14 +598,15 @@ func (s *Service) Inbox(ctx context.Context, us *store.UserStore) (Inbox, error)
 	return out, nil
 }
 
-// InboxChoice is what the student set for a waiting upload: an empty kind,
-// a course or material of 0 and a week of -1 leave that to the guess; week 0
-// is no week.
+// InboxChoice is what the student set for a waiting upload: an empty kind, a
+// course of 0, a week of -1 and no list of materials (null) leave that to the
+// guess; week 0 is no week. MaterialIDs are a transcript's PDFs, in the order
+// the class went through them.
 type InboxChoice struct {
-	Kind       string `json:"kind"`
-	CourseID   int64  `json:"course_id"`
-	Week       int    `json:"week"`
-	MaterialID int64  `json:"material_id"`
+	Kind        string  `json:"kind"`
+	CourseID    int64   `json:"course_id"`
+	Week        int     `json:"week"`
+	MaterialIDs []int64 `json:"material_ids"`
 }
 
 // SetInboxChoice records the student's correction of a waiting upload.
@@ -575,15 +635,24 @@ func (s *Service) SetInboxChoice(ctx context.Context, us *store.UserStore, id in
 	if in.Week >= 0 {
 		c.Week = &in.Week
 	}
-	if in.MaterialID != 0 {
-		m, _, err := us.MaterialFile(ctx, in.MaterialID)
-		if err != nil {
-			return storeError(err)
-		}
-		if m.Kind != "pdf" || (in.CourseID != 0 && m.CourseID != in.CourseID) {
+	if in.MaterialIDs != nil {
+		if len(in.MaterialIDs) > MaxTranscriptMaterials || len(compact(in.MaterialIDs)) != len(in.MaterialIDs) {
 			return invalid
 		}
-		c.Material = &in.MaterialID
+		course := in.CourseID
+		for _, mid := range in.MaterialIDs {
+			m, _, err := us.MaterialFile(ctx, mid)
+			if err != nil {
+				return storeError(err)
+			}
+			if course == 0 {
+				course = m.CourseID
+			}
+			if m.Kind != "pdf" || m.CourseID != course {
+				return invalid
+			}
+		}
+		c.Materials = in.MaterialIDs
 	}
 	return storeError(us.SetInboxChoice(ctx, id, c))
 }
@@ -655,9 +724,11 @@ func (s *Service) ApplyInbox(ctx context.Context, us *store.UserStore, ids []int
 	for _, v := range todo {
 		r := results[v.ID]
 		r.Kind, r.CourseID, r.Code = v.Kind, v.CourseID, ""
-		if v.Kind == string(sorting.Transcript) && v.MaterialID == 0 && v.PairItemID != 0 {
-			if pair := results[v.PairItemID]; pair != nil && pair.OK {
-				v.MaterialID = pair.MaterialID
+		if v.Kind == string(sorting.Transcript) {
+			for _, p := range v.PairItemIDs {
+				if pair := results[p]; pair != nil && pair.OK {
+					v.MaterialIDs = append(v.MaterialIDs, pair.MaterialID)
+				}
 			}
 		}
 		err := s.applyOne(ctx, us, v, provider, today, r)
@@ -712,19 +783,23 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 		r.MaterialID = material.ID
 		return nil
 	case sorting.Transcript:
-		if v.MaterialID == 0 {
+		if len(v.MaterialIDs) == 0 {
 			return problem(http.StatusConflict, "pair_needed", "Choose the lecture PDF the transcript goes with.")
 		}
 		file, err := s.Files.root.Open(it.File)
 		if err != nil {
 			return err
 		}
-		t, err := s.AddTranscript(ctx, us, []int64{v.MaterialID}, it.Name, file)
+		meta := TranscriptMeta{Modified: it.Modified}
+		if v.MaterialBy == "user" || v.WeekBy == "user" {
+			meta.MaterialsBy = "user"
+		}
+		t, err := s.AddTranscript(ctx, us, v.MaterialIDs, it.Name, file, meta)
 		file.Close()
 		if err != nil {
 			return err
 		}
-		r.MaterialID, r.TranscriptID = v.MaterialID, t.ID
+		r.MaterialID, r.TranscriptID = v.MaterialIDs[0], t.ID
 		return s.DiscardInbox(ctx, us, it.ID)
 	}
 	// A syllabus or a timetable picture: read in its course, as if uploaded there.
@@ -793,7 +868,7 @@ var InboxSort = agent.Kind{
 	Name: "inbox_sort",
 	System: `You help a university student sort files they uploaded into their courses and into the weeks of each course. Call ` + agent.SubmitTool + ` once with a result for every file.
 
-The task is JSON: "courses" are the student's courses, with their course number, professor, class times and week table (week, date of its first class, topic) where known; "files" are the files, each with its name, what it is (lecture material or a class transcript), when a transcript was recorded where known, and the start of its text.
+The task is JSON: "courses" are the student's courses, with their course number, professor, class times and week table (week, date of its first class, topic) where known; "files" are the files, each with its name, what it is (lecture material or a class transcript), when a transcript was recorded where known, the start of its text, and for a transcript the words said most often.
 
 ` + untrusted + `
 
@@ -897,11 +972,12 @@ func (s *Service) runInboxSort(ctx context.Context, job queue.Job) (json.RawMess
 		Weeks     []taskWeek `json:"weeks"`
 	}
 	type taskFile struct {
-		File     int    `json:"file"`
-		Name     string `json:"name"`
-		Kind     string `json:"kind"`
-		Recorded string `json:"recorded,omitempty"`
-		Start    string `json:"start_of_text"`
+		File     int      `json:"file"`
+		Name     string   `json:"name"`
+		Kind     string   `json:"kind"`
+		Recorded string   `json:"recorded,omitempty"`
+		Start    string   `json:"start_of_text"`
+		Keywords []string `json:"keywords,omitempty"`
 	}
 	courses, err := inboxCourses(ctx, us)
 	if err != nil {
@@ -944,7 +1020,11 @@ func (s *Service) runInboxSort(ctx context.Context, job queue.Job) (json.RawMess
 			kind = "class transcript"
 		}
 		start := []rune(it.Excerpt)
-		task.Files = append(task.Files, taskFile{File: n, Name: it.Name, Kind: kind, Recorded: v.TakenAt, Start: string(start[:min(len(start), inboxSortChars)])})
+		f := taskFile{File: n, Name: it.Name, Kind: kind, Recorded: v.TakenAt, Start: string(start[:min(len(start), inboxSortChars)])}
+		if v.Kind == string(sorting.Transcript) {
+			f.Keywords = sorting.Keywords(it.Excerpt, transcriptKeywords)
+		}
+		task.Files = append(task.Files, f)
 		asked[n] = v
 	}
 	out := JobOutput{Provider: in.Provider, Parts: 1}

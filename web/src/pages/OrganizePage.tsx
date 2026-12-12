@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, problemText } from '../lib/messages.ts';
-import type { InboxCourse, Organizing, Proposal } from '../lib/model.ts';
+import type { InboxCourse, Organizing, Proposal, TranscriptProposal } from '../lib/model.ts';
 
 /** A guess under this is shown as one to check. */
 const SURE = 0.5;
 
 interface Row extends Proposal {
+  include: boolean;
+}
+
+interface TranscriptRow extends TranscriptProposal {
   include: boolean;
 }
 
@@ -24,6 +28,7 @@ function weekLabel(course: InboxCourse | undefined, week: number): string {
 export function OrganizePage({ courseId }: { courseId?: number }) {
   const [data, setData] = useState<Organizing | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
+  const [transcripts, setTranscripts] = useState<TranscriptRow[]>([]);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,6 +38,8 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
       const got = await api.organize(courseId);
       setData(got);
       setRows(got.proposals.map((p) => ({ ...p, include: !p.locked })));
+      // An estimate links nothing until the student ticks it.
+      setTranscripts(got.transcripts.map((p) => ({ ...p, include: !p.locked && !p.estimated })));
     } catch (failure) {
       setError(problemText(failure));
     }
@@ -47,8 +54,11 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
   const courseOf = (id: number) => data.courses.find((c) => c.id === id);
   const scope = courseId ? courseOf(courseId)?.name : undefined;
   const chosen = rows.filter((r) => r.include);
+  const linked = transcripts.filter((r) => r.include);
   const update = (id: number, patch: Partial<Row>) =>
     setRows((current) => current.map((r) => (r.material_id === id ? { ...r, ...patch } : r)));
+  const updateTranscript = (id: number, patch: Partial<TranscriptRow>) =>
+    setTranscripts((current) => current.map((r) => (r.transcript_id === id ? { ...r, ...patch } : r)));
 
   const run = async (work: () => Promise<string>) => {
     setBusy(true);
@@ -68,8 +78,14 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
     void run(async () => {
       await api.applyOrganize(
         chosen.map((r) => ({ material_id: r.material_id, course_id: r.to_course, week: r.to_week })),
+        linked.map((r) => ({ transcript_id: r.transcript_id, material_ids: r.material_ids })),
       );
-      return `${chosen.length}개를 옮겼습니다. 마음에 안 들면 되돌리세요.`;
+      const said = [
+        chosen.length > 0 && `자료 ${chosen.length}개를 옮겼습니다.`,
+        linked.length > 0 &&
+          `녹취 ${linked.length}개를 그 주차 자료에 다시 붙였습니다. 애매한 문단은 과목 화면에서 AI로 정리합니다.`,
+      ];
+      return `${said.filter(Boolean).join(' ')} 마음에 안 들면 되돌리세요.`;
     });
   const undo = () =>
     void run(async () => {
@@ -84,8 +100,9 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
       </p>
       <h1>{scope ? `${scope} 자동 정리` : '전체 자동 정리'}</h1>
       <p className="muted">
-        이미 올린 자료를 {scope ? '주차별로' : '과목과 주차별로'} 다시 나눠 봤습니다. 바뀌는 것만 보이고, 확신이 낮은
-        것이 위에 있습니다. 손으로 정한 자료는 표시만 하고 고르지 않았습니다. 적용하기 전에는 아무것도 바뀌지 않습니다.
+        이미 올린 자료를 {scope ? '주차별로' : '과목과 주차별로'} 다시 나눠 봤습니다. 녹취는 그 주차의 강의자료에
+        붙입니다. 바뀌는 것만 보이고, 확신이 낮은 것이 위에 있습니다. 손으로 정한 것과 추정은 표시만 하고 고르지
+        않았습니다. 적용하기 전에는 아무것도 바뀌지 않습니다.
       </p>
       {error && <p className="error">{error}</p>}
       {done && <p className="notice">{done}</p>}
@@ -97,23 +114,85 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
           </button>
         </p>
       )}
-      {rows.length === 0 ? (
+      {rows.length === 0 && transcripts.length === 0 ? (
         <p className="muted">옮길 자료가 없습니다. 모두 제자리에 있습니다.</p>
       ) : (
+        <div className="inbox-bar">
+          <p className="muted inbox-model">
+            {rows.length + transcripts.length}개 중 {chosen.length + linked.length}개 고름
+          </p>
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={busy || chosen.length + linked.length === 0}
+            onClick={apply}
+          >
+            고른 {chosen.length + linked.length}개 적용
+          </button>
+        </div>
+      )}
+      {transcripts.length > 0 && (
         <section className="card">
-          <div className="inbox-bar">
-            <p className="muted inbox-model">
-              {rows.length}개 중 {chosen.length}개 고름
-            </p>
-            <button
-              type="button"
-              className="button button-primary"
-              disabled={busy || chosen.length === 0}
-              onClick={apply}
-            >
-              고른 {chosen.length}개 적용
-            </button>
+          <h2>녹취 ↔ 주차 자료</h2>
+          <p className="muted help">
+            다시 붙이면 문단을 새 자료의 쪽에 글과 순서로 다시 놓습니다. AI가 놓았던 문단은 다시 AI 정리가 필요할 수
+            있습니다.
+          </p>
+          <div className="inbox-scroll">
+            <table className="inbox-table">
+              <thead>
+                <tr>
+                  <th>
+                    <span className="sr-only">적용</span>
+                  </th>
+                  <th>녹취</th>
+                  <th>지금</th>
+                  <th>주차 · 붙일 자료</th>
+                  <th>근거</th>
+                  <th>확신도</th>
+                </tr>
+              </thead>
+              <tbody>
+                {transcripts.map((r) => {
+                  const unsure = r.confidence < SURE;
+                  return (
+                    <tr key={r.transcript_id} className={unsure ? 'inbox-unsure' : undefined}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          aria-label={`${r.name} 적용`}
+                          checked={r.include}
+                          onChange={(e) => updateTranscript(r.transcript_id, { include: e.target.checked })}
+                        />
+                      </td>
+                      <td className="inbox-file">
+                        <span className="row-title">{r.name}</span>
+                        {r.locked && <span className="badge hand-placed">손으로 정함</span>}
+                      </td>
+                      <td className="muted">{r.from_materials.map((m) => m.name).join(' → ')}</td>
+                      <td>
+                        {r.estimated && <span className="inbox-by inbox-by-model">추정</span>}{' '}
+                        {weekLabel(courseOf(r.course_id), r.week)} ·{' '}
+                        {r.material_ids
+                          .map((id) => courseOf(r.course_id)?.materials.find((m) => m.id === id)?.name ?? '자료')
+                          .join(' → ')}
+                      </td>
+                      <td className="inbox-reason">{r.reason}</td>
+                      <td>
+                        <span className={unsure ? 'inbox-confidence inbox-confidence-low' : 'inbox-confidence'}>
+                          {Math.round(r.confidence * 100)}%
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+        </section>
+      )}
+      {rows.length > 0 && (
+        <section className="card">
           <div className="inbox-scroll">
             <table className="inbox-table">
               <thead>

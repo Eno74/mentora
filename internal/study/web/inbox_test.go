@@ -166,7 +166,7 @@ func TestInboxSortsAMixedDropAndAppliesIt(t *testing.T) {
 		}
 	}
 	// The transcript goes with the slides of its week, waiting beside it.
-	if v := item(t, in, recording.ID); v.PairItemID != slides.ID {
+	if v := item(t, in, recording.ID); len(v.PairItemIDs) != 1 || v.PairItemIDs[0] != slides.ID || len(v.MaterialIDs) != 0 {
 		t.Errorf("transcript pair: %+v", v)
 	}
 	// The syllabus lends 운영체제 its week table before it is read.

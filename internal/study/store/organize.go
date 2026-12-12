@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 
 	"harness/internal/tenant"
 )
@@ -227,29 +228,167 @@ func (u *UserStore) MaterialPlaces(ctx context.Context) ([]MaterialPlace, error)
 	return out, err
 }
 
+// Placement is where a paragraph of a transcript is placed, without its text.
+type Placement struct {
+	Seq     int    `json:"seq"`
+	Page    int    `json:"page"`
+	Kind    string `json:"kind"`
+	Decided string `json:"decided"`
+	From    int    `json:"from"`
+	To      int    `json:"to"`
+	Failed  bool   `json:"failed"` // pending, and a model could not place it
+}
+
+// TranscriptLink is what a transcript covers: its PDFs in order, who chose
+// them, its job and where each of its paragraphs is placed on those PDFs.
+type TranscriptLink struct {
+	ID          int64       `json:"id"`
+	Materials   []int64     `json:"materials"`
+	MaterialsBy string      `json:"materials_by"`
+	JobID       int64       `json:"job_id"`
+	FinishedAt  int64       `json:"finished_at"`
+	Placements  []Placement `json:"placements"`
+}
+
+// organizeBefore is what an automatic sorting changed, as it was.
+type organizeBefore struct {
+	Materials   []MaterialPlace  `json:"materials"`
+	Transcripts []TranscriptLink `json:"transcripts"`
+}
+
+// linkOf reads what the transcript covers now.
+func linkOf(ctx context.Context, tx tenant.DB, id int64) (TranscriptLink, error) {
+	l := TranscriptLink{ID: id, Materials: []int64{}, Placements: []Placement{}}
+	err := tx.QueryRow(ctx, `SELECT materials_by, job_id, finished_at FROM transcripts WHERE user_id = ?1 AND id = ?2`, id).Scan(&l.MaterialsBy, &l.JobID, &l.FinishedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return l, ErrNotFound
+	}
+	if err != nil {
+		return l, err
+	}
+	rows, err := tx.Query(ctx, `SELECT material_id FROM transcript_materials WHERE user_id = ?1 AND transcript_id = ?2 ORDER BY position`, id)
+	if err != nil {
+		return l, err
+	}
+	for rows.Next() {
+		var m int64
+		if err := rows.Scan(&m); err != nil {
+			rows.Close()
+			return l, err
+		}
+		l.Materials = append(l.Materials, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return l, err
+	}
+	rows, err = tx.Query(ctx, `SELECT seq, page, kind, decided, page_from, page_to, failed FROM transcript_paragraphs WHERE user_id = ?1 AND transcript_id = ?2 ORDER BY seq`, id)
+	if err != nil {
+		return l, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p Placement
+		if err := rows.Scan(&p.Seq, &p.Page, &p.Kind, &p.Decided, &p.From, &p.To, &p.Failed); err != nil {
+			return l, err
+		}
+		l.Placements = append(l.Placements, p)
+	}
+	return l, rows.Err()
+}
+
+// relink makes a transcript cover l's PDFs with its paragraphs placed as l
+// says. ErrNotFound when the transcript or a PDF is gone or another course's,
+// ErrConflict when busy says the transcript's job still runs, ErrLimit when
+// a PDF has MaxTranscriptsPerMaterial others already.
+func relink(ctx context.Context, tx tenant.DB, l TranscriptLink, busy func(tx tenant.DB, jobID int64) (bool, error)) error {
+	var course, jobID int64
+	var finished int64
+	err := tx.QueryRow(ctx, `SELECT m.course_id, t.job_id, t.finished_at FROM transcripts t JOIN materials m ON m.user_id = t.user_id AND m.id = t.material_id
+		WHERE t.user_id = ?1 AND t.id = ?2`, l.ID).Scan(&course, &jobID, &finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if jobID != 0 && finished == 0 {
+		running, err := busy(tx, jobID)
+		if err != nil {
+			return err
+		}
+		if running {
+			return ErrConflict
+		}
+	}
+	if len(l.Materials) == 0 {
+		return ErrNotFound
+	}
+	pages := make([]int, len(l.Materials))
+	for i, id := range l.Materials {
+		var kind string
+		var count int
+		err := tx.QueryRow(ctx, `SELECT m.kind, m.pages, (SELECT COUNT(*) FROM transcript_materials l WHERE l.user_id = m.user_id AND l.material_id = m.id AND l.transcript_id != ?4)
+			FROM materials m WHERE m.user_id = ?1 AND m.id = ?2 AND m.course_id = ?3`, id, course, l.ID).Scan(&kind, &pages[i], &count)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && kind != "pdf") {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if count >= MaxTranscriptsPerMaterial {
+			return ErrLimit
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM transcript_materials WHERE user_id = ?1 AND transcript_id = ?2`, l.ID); err != nil {
+		return err
+	}
+	if err := linkMaterials(ctx, tx, l.ID, l.Materials, pages); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE transcripts SET material_id = ?3, materials_by = ?4, job_id = ?5, finished_at = ?6 WHERE user_id = ?1 AND id = ?2`,
+		l.ID, l.Materials[0], l.MaterialsBy, l.JobID, l.FinishedAt); err != nil {
+		return err
+	}
+	for _, p := range l.Placements {
+		if _, err := tx.Exec(ctx, `UPDATE transcript_paragraphs SET page = ?4, kind = ?5, decided = ?6, page_from = ?7, page_to = ?8, failed = ?9
+			WHERE user_id = ?1 AND transcript_id = ?2 AND seq = ?3`, l.ID, p.Seq, p.Page, p.Kind, p.Decided, p.From, p.To, p.Failed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ApplyOrganize moves materials where an automatic sorting says, each keeping
-// who placed it, and keeps where they were so UndoOrganize can put them back.
-// All moves succeed or none.
-func (u *UserStore) ApplyOrganize(ctx context.Context, moves []MaterialPlace) error {
+// who placed it, and makes transcripts cover the PDFs links say, and keeps
+// how it all was so UndoOrganize can put it back. All changes succeed or
+// none; busy tells whether a transcript's job still runs (ErrConflict).
+func (u *UserStore) ApplyOrganize(ctx context.Context, moves []MaterialPlace, links []TranscriptLink, busy func(tx tenant.DB, jobID int64) (bool, error)) error {
 	return u.db.Tx(ctx, func(tx tenant.DB) error {
-		before := make([]MaterialPlace, 0, len(moves))
+		before := organizeBefore{Materials: make([]MaterialPlace, 0, len(moves)), Transcripts: make([]TranscriptLink, 0, len(links))}
 		for _, m := range moves {
 			at, err := placeOf(ctx, tx, m.ID)
 			if err != nil {
 				return err
 			}
-			before = append(before, at)
+			before.Materials = append(before.Materials, at)
 			m.CourseBy, m.WeekBy = at.CourseBy, at.WeekBy
 			if err := place(ctx, tx, m); err != nil {
 				return err
 			}
 		}
-		raw, err := json.Marshal(before)
-		if err != nil {
-			return err
+		for _, l := range links {
+			was, err := linkOf(ctx, tx, l.ID)
+			if err != nil {
+				return err
+			}
+			before.Transcripts = append(before.Transcripts, was)
+			if err := relink(ctx, tx, l, busy); err != nil {
+				return err
+			}
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO organize_undo (user_id, before, created_at) VALUES (?1, ?2, ?3)
-			ON CONFLICT (user_id) DO UPDATE SET before = excluded.before, created_at = excluded.created_at`, string(raw), now())
+		_, err := tx.Exec(ctx, `INSERT INTO organize_undo (user_id, before, created_at) VALUES (?1, ?2, ?3)
+			ON CONFLICT (user_id) DO UPDATE SET before = excluded.before, created_at = excluded.created_at`, jsonText(before), now())
 		return err
 	})
 }
@@ -264,10 +403,11 @@ func (u *UserStore) OrganizeUndoAt(ctx context.Context) (int64, error) {
 	return at, err
 }
 
-// UndoOrganize puts the materials of the last automatic sorting back where
-// they were, once. A material deleted since is skipped. ErrNotFound when
-// there is nothing to undo.
-func (u *UserStore) UndoOrganize(ctx context.Context) (int, error) {
+// UndoOrganize puts the materials and transcripts of the last automatic
+// sorting back as they were, once. One deleted since is skipped. ErrNotFound
+// when there is nothing to undo, ErrConflict when busy says the job of a
+// transcript to put back runs.
+func (u *UserStore) UndoOrganize(ctx context.Context, busy func(tx tenant.DB, jobID int64) (bool, error)) (int, error) {
 	restored := 0
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
 		var raw string
@@ -278,12 +418,27 @@ func (u *UserStore) UndoOrganize(ctx context.Context) (int, error) {
 		if err != nil {
 			return err
 		}
-		var before []MaterialPlace
-		if err := json.Unmarshal([]byte(raw), &before); err != nil {
+		var before organizeBefore
+		if strings.HasPrefix(raw, "[") {
+			// Kept before transcripts were sorted too: materials only.
+			err = json.Unmarshal([]byte(raw), &before.Materials)
+		} else {
+			err = json.Unmarshal([]byte(raw), &before)
+		}
+		if err != nil {
 			return err
 		}
-		for _, p := range before {
+		for _, p := range before.Materials {
 			switch err := place(ctx, tx, p); {
+			case errors.Is(err, ErrNotFound):
+				continue
+			case err != nil:
+				return err
+			}
+			restored++
+		}
+		for _, l := range before.Transcripts {
+			switch err := relink(ctx, tx, l, busy); {
 			case errors.Is(err, ErrNotFound):
 				continue
 			case err != nil:

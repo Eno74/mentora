@@ -75,13 +75,24 @@ func TestTakenAt(t *testing.T) {
 		name, text, modified string
 		want                 Stamp
 	}{
-		{"음성 260317_103015.txt", "", "", Stamp{Date: "2026-03-17", Minute: 630, Exact: true}},
-		{"2026-03-17 10.32 자료구조.srt", "", "", Stamp{Date: "2026-03-17", Minute: 632, Exact: true}},
-		{"녹음.txt", "2026.03.17 화 오전 10:31 ・ 1시간 12분\n참석자 1", "", Stamp{Date: "2026-03-17", Minute: 631, Exact: true}},
-		{"녹음.txt", "오늘은 스택", "2026-03-17T12:05", Stamp{Date: "2026-03-17", Minute: 725}},
+		{"음성 260317_103015.txt", "", "", Stamp{Date: "2026-03-17", Minute: 630, Exact: true, From: "name"}},
+		{"2026-03-17 10.32 자료구조.srt", "", "", Stamp{Date: "2026-03-17", Minute: 632, Exact: true, From: "name"}},
+		{"녹음.txt", "2026.03.17 화 오전 10:31 ・ 1시간 12분\n참석자 1", "", Stamp{Date: "2026-03-17", Minute: 631, Exact: true, From: "text"}},
+		{"녹음.txt", "오늘은 스택", "2026-03-17T12:05", Stamp{Date: "2026-03-17", Minute: 725, From: "file"}},
 		{"녹음 12345678901.txt", "", "", Stamp{Minute: -1}},
+		// A day without its year is in the year of the file's time, else the year given.
+		{"자료구조 0915.srt", "", "2025-09-16T20:00", Stamp{Date: "2025-09-15", Minute: -1, Exact: true, From: "name"}},
+		{"자료구조 0915.srt", "", "", Stamp{Date: "2026-09-15", Minute: -1, Exact: true, From: "name"}},
+		{"9월 15일 수업.vtt", "", "", Stamp{Date: "2026-09-15", Minute: -1, Exact: true, From: "name"}},
+		{"수업 9.15.txt", "", "", Stamp{Date: "2026-09-15", Minute: -1, Exact: true, From: "name"}},
+		{"녹음_09-15.srt", "", "", Stamp{Date: "2026-09-15", Minute: -1, Exact: true, From: "name"}},
+		{"260915 자료구조.srt", "", "", Stamp{Date: "2026-09-15", Minute: -1, Exact: true, From: "name"}},
+		// A course number is not a day, nor a chapter and its section.
+		{"CSE1010 강의.srt", "", "2026-09-15T12:00", Stamp{Date: "2026-09-15", Minute: 720, From: "file"}},
+		{"3-1 스택.srt", "", "", Stamp{Minute: -1}},
+		{"3주차 W03.srt", "", "", Stamp{Minute: -1}},
 	} {
-		if got := TakenAt(c.name, c.text, c.modified); got != c.want {
+		if got := TakenAt(c.name, c.text, c.modified, 2026); got != c.want {
 			t.Errorf("TakenAt(%q, %q) = %+v, want %+v", c.name, c.text, got, c.want)
 		}
 	}
@@ -117,7 +128,7 @@ func TestMatchCourse(t *testing.T) {
 		{Guess{Course: 3}, File{Name: "물리학 3장.pdf", Kind: Material}},
 		{Guess{Course: 0}, File{Name: "slides.pdf", Kind: Material, Text: "Introduction"}},
 		// A transcript by its time: Tuesday 10:30 is only 자료구조.
-		{Guess{Course: 1}, File{Name: "음성 260317_103015.txt", Kind: Transcript, Taken: TakenAt("음성 260317_103015.txt", "", "")}},
+		{Guess{Course: 1}, File{Name: "음성 260317_103015.txt", Kind: Transcript, Taken: TakenAt("음성 260317_103015.txt", "", "", 2026)}},
 		// Tuesday 15:00 is only 일반물리학1.
 		{Guess{Course: 3}, File{Name: "녹음.txt", Kind: Transcript, Taken: Stamp{Date: "2026-03-17", Minute: 905, Exact: true}}},
 		// Saved Monday afternoon, after 운영체제 in the morning.
@@ -156,7 +167,6 @@ func TestMatchWeek(t *testing.T) {
 		{File{Name: "lecture.pdf", Kind: Material, Text: "Week 2\nArrays"}, 2},
 		{File{Name: "2026-03-24 수업자료.pdf", Kind: Material}, 4},
 		{File{Name: "lecture.pdf", Kind: Material, Text: "힙과 우선순위 큐\n완전 이진 트리로 만든 힙"}, 5},
-		{File{Name: "녹음.txt", Kind: Transcript, Taken: Stamp{Date: "2026-04-09", Minute: 630, Exact: true}}, 6},
 		{File{Name: "lecture.pdf", Kind: Material, Text: "Introduction to something else"}, 0},
 		{File{Name: "자료구조_12주차.pdf", Kind: Material}, 0}, // past the table
 	} {

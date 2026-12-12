@@ -2,6 +2,7 @@ package study
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -60,8 +61,11 @@ type Proposal struct {
 
 // Organizing is what the "자동 정리" screen shows.
 type Organizing struct {
-	Proposals []Proposal    `json:"proposals"`
-	Courses   []InboxCourse `json:"courses"`
+	Proposals []Proposal `json:"proposals"`
+	// Transcripts are the transcripts that would cover the PDFs of their
+	// week, least sure first.
+	Transcripts []TranscriptProposal `json:"transcripts"`
+	Courses     []InboxCourse        `json:"courses"`
 	// UndoAt is when the sorting that can be undone ran; 0: none.
 	UndoAt int64 `json:"undo_at"`
 }
@@ -69,7 +73,8 @@ type Organizing struct {
 // OrganizeMaterials works out, without a model, where the materials already
 // uploaded belong: those of the course, or with courseID 0 every material,
 // which may then move to another course. Only materials that would move are
-// listed, least sure first.
+// listed, least sure first. The transcripts of those courses are listed
+// with the PDFs of their week where they cover others.
 func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, courseID int64) (Organizing, error) {
 	if courseID != 0 {
 		if _, err := us.Course(ctx, courseID); err != nil {
@@ -93,7 +98,7 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 	for i, c := range courses {
 		plain[i], byID[c.ID] = c.Course, c
 	}
-	out := Organizing{Proposals: []Proposal{}, Courses: make([]InboxCourse, len(courses))}
+	out := Organizing{Proposals: []Proposal{}, Transcripts: []TranscriptProposal{}, Courses: make([]InboxCourse, len(courses))}
 	for i, c := range courses {
 		out.Courses[i] = c.view
 	}
@@ -101,6 +106,11 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 		if courseID != 0 && c.ID != courseID {
 			continue
 		}
+		transcripts, err := s.organizeTranscripts(ctx, us, c, plain)
+		if err != nil {
+			return Organizing{}, err
+		}
+		out.Transcripts = append(out.Transcripts, transcripts...)
 		materials, err := us.Materials(ctx, c.ID)
 		if err != nil {
 			return Organizing{}, err
@@ -168,6 +178,15 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 		}
 		return int(a.MaterialID - b.MaterialID)
 	})
+	slices.SortStableFunc(out.Transcripts, func(a, b TranscriptProposal) int {
+		switch {
+		case a.Confidence < b.Confidence:
+			return -1
+		case a.Confidence > b.Confidence:
+			return 1
+		}
+		return int(a.TranscriptID - b.TranscriptID)
+	})
 	at, err := us.OrganizeUndoAt(ctx)
 	out.UndoAt = at
 	return out, err
@@ -180,10 +199,12 @@ type OrganizeMove struct {
 	Week       int   `json:"week"`
 }
 
-// ApplyOrganizing applies the moves the student kept, all or none, and keeps
-// where the materials were so it can be undone once.
-func (s *Service) ApplyOrganizing(ctx context.Context, us *store.UserStore, moves []OrganizeMove) error {
-	if len(moves) == 0 || len(moves) > store.MaxMaterialsPerCourse*20 {
+// ApplyOrganizing applies the moves and transcript links the student kept,
+// all or none, and keeps how the materials and transcripts were so it can be
+// undone once. A transcript linked anew is placed again by its words and
+// order; what that leaves open waits for a job the student starts.
+func (s *Service) ApplyOrganizing(ctx context.Context, us *store.UserStore, moves []OrganizeMove, relinks []TranscriptRelink) error {
+	if len(moves)+len(relinks) == 0 || len(moves) > store.MaxMaterialsPerCourse*20 || len(relinks) > store.MaxMaterialsPerCourse*20 {
 		return problem(http.StatusBadRequest, "invalid_request", "Name the materials to move.")
 	}
 	list := make([]store.MaterialPlace, len(moves))
@@ -193,16 +214,33 @@ func (s *Service) ApplyOrganizing(ctx context.Context, us *store.UserStore, move
 		}
 		list[i] = store.MaterialPlace{ID: m.MaterialID, Course: m.CourseID, Week: m.Week}
 	}
-	return storeError(us.ApplyOrganize(ctx, list))
+	links := make([]store.TranscriptLink, len(relinks))
+	for i, r := range relinks {
+		l, err := s.relinkPlan(ctx, us, r)
+		if err != nil {
+			return err
+		}
+		links[i] = l
+	}
+	return organizeError(us.ApplyOrganize(ctx, list, links, s.transcriptBusy(ctx, us)))
 }
 
-// UndoOrganizing puts back the materials the last "자동 정리" moved.
+// UndoOrganizing puts back the materials and transcripts the last "자동 정리"
+// changed.
 func (s *Service) UndoOrganizing(ctx context.Context, us *store.UserStore) (int, error) {
-	n, err := us.UndoOrganize(ctx)
+	n, err := us.UndoOrganize(ctx, s.transcriptBusy(ctx, us))
 	if err != nil {
-		return 0, storeError(err)
+		return 0, organizeError(err)
 	}
 	return n, nil
+}
+
+// organizeError says that a transcript being placed holds it as it is.
+func organizeError(err error) error {
+	if errors.Is(err, store.ErrConflict) {
+		return problem(http.StatusConflict, "transcript_busy", "A transcript is being placed. Wait until it is done.")
+	}
+	return storeError(err)
 }
 
 // MaterialDependents counts what deleting the user's material deletes with it.

@@ -1,5 +1,18 @@
 // What the lecture screen and the course's collection show of class transcripts: the professor's words page by page.
-import type { RemarkKind, Transcript, TranscriptParagraph } from './model.ts';
+import type { RemarkKind, Transcript, TranscriptGuess, TranscriptParagraph, Week } from './model.ts';
+
+/** The PDFs of a week of the course, in the order of the week's row; materials not among `pdfs` are left out. */
+export function weekPdfs(weeks: readonly Week[], pdfs: readonly { id: number }[], week: number): number[] {
+  const row = weeks.find((w) => w.week === week)?.material_ids ?? [];
+  return row.filter((id) => pdfs.some((m) => m.id === id));
+}
+
+/** What the upload form says of a guess: "3주차 · 근거: …", "추정 3주차 · 근거: …", or why there is none. */
+export function guessText(guess: TranscriptGuess): string {
+  if (guess.week === 0) return `주차를 정하지 못했습니다 · ${guess.reason}`;
+  const reason = guess.reason.replace(/ · 추정$/, '');
+  return `${guess.estimated ? '추정 ' : ''}${guess.week}주차 · 근거: ${reason}`;
+}
 
 const kinds: Record<RemarkKind, string> = {
   explain: '자료 설명',

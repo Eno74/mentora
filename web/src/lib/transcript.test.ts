@@ -1,6 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import type { Transcript, TranscriptParagraph } from './model.ts';
-import { clock, kindCounts, privacyText, remarksOfPages } from './transcript.ts';
+import type { Transcript, TranscriptGuess, TranscriptParagraph, Week } from './model.ts';
+import { clock, guessText, kindCounts, privacyText, remarksOfPages, weekPdfs } from './transcript.ts';
+
+describe('the week of a transcript about to be uploaded', () => {
+  const week = (n: number, ids: number[]): Week => ({ week: n, date: '', topic: '', question: '', material_ids: ids });
+  const guess = (patch: Partial<TranscriptGuess>): TranscriptGuess => ({
+    week: 3,
+    confidence: 0.8,
+    estimated: false,
+    by: 'rule',
+    reason: '파일 이름 날짜 9/15(화) 수업 → 3주차',
+    material_ids: [],
+    taken_at: '',
+    ...patch,
+  });
+
+  it("picks the week's PDFs in the order of its row, leaving out what is no PDF of the course", () => {
+    const weeks = [week(1, [1]), week(3, [5, 4, 9])];
+    expect(weekPdfs(weeks, [{ id: 4 }, { id: 5 }], 3)).toEqual([5, 4]);
+    expect(weekPdfs(weeks, [{ id: 4 }], 2)).toEqual([]);
+  });
+
+  it('says the week and why, and when it is only an estimate', () => {
+    expect(guessText(guess({}))).toBe('3주차 · 근거: 파일 이름 날짜 9/15(화) 수업 → 3주차');
+    expect(guessText(guess({ estimated: true, reason: "파일 이름의 '3주차' · 추정" }))).toBe(
+      "추정 3주차 · 근거: 파일 이름의 '3주차'",
+    );
+    expect(guessText(guess({ week: 0, estimated: true, reason: '주차 단서 없음' }))).toBe(
+      '주차를 정하지 못했습니다 · 주차 단서 없음',
+    );
+  });
+});
 
 const paragraph = (
   seq: number,

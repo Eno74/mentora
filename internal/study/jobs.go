@@ -184,7 +184,14 @@ func (s *Service) jobModel(ctx context.Context, us *store.UserStore, what string
 // user's key, or to the user's local CLI of that name, for work the desktop
 // app runs outside the queue (learning how to read a school's LMS).
 func (s *Service) AgentModel(ctx context.Context, us *store.UserStore, name string) (func(agent.Input) agent.Input, error) {
-	m, err := s.jobModel(ctx, us, "lms", name)
+	return s.modelNow(ctx, us, "lms", name)
+}
+
+// modelNow is what sends a run to the provider called name for work done
+// while the student waits, with the reasons it cannot as problems; what
+// names the work in the log.
+func (s *Service) modelNow(ctx context.Context, us *store.UserStore, what, name string) (func(agent.Input) agent.Input, error) {
+	m, err := s.jobModel(ctx, us, what, name)
 	var f *queue.Failure
 	if errors.As(err, &f) {
 		return nil, problem(http.StatusConflict, f.Code, "%s", f.Message)

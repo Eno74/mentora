@@ -116,10 +116,20 @@ type placedResult struct {
 	Memory string `json:"memory"`
 }
 
+// TranscriptMeta is what is known of an uploaded transcript besides its text.
+type TranscriptMeta struct {
+	// Modified is the file's time on the student's computer,
+	// "YYYY-MM-DDTHH:MM" in their time zone, or "".
+	Modified string
+	// MaterialsBy is "user" when the student picked the PDFs by hand, "" when
+	// the guess of the transcript's week chose them.
+	MaterialsBy string
+}
+
 // AddTranscript reads a transcript, takes the roll call out, and keeps its
 // paragraphs placed on the pages of the user's PDF materials, given in the
 // order the class went through them.
-func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materialIDs []int64, filename string, upload io.Reader) (store.Transcript, error) {
+func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materialIDs []int64, filename string, upload io.Reader, meta TranscriptMeta) (store.Transcript, error) {
 	if len(materialIDs) == 0 || len(materialIDs) > MaxTranscriptMaterials || len(materialIDs) != len(compact(materialIDs)) {
 		return store.Transcript{}, problem(http.StatusBadRequest, "invalid_transcript_materials", "Select between 1 and %d PDF materials, each once.", MaxTranscriptMaterials)
 	}
@@ -168,8 +178,14 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 		return store.Transcript{}, problem(http.StatusUnprocessableEntity, "transcript_too_long", "The transcript is too long. Split it by class.")
 	}
 	placed := transcript.Match(materialPages(materials), paragraphs)
-	keep := store.NewTranscript{Materials: materialIDs, Name: displayName(filename), Format: string(format), RollCalls: names.Stretches, Names: names.Names, Masked: names.Masked,
-		SHA256: hex.EncodeToString(sum.Sum(nil))}
+	if _, err := time.Parse("2006-01-02T15:04", meta.Modified); err != nil {
+		meta.Modified = ""
+	}
+	if meta.MaterialsBy != "" {
+		meta.MaterialsBy = "user"
+	}
+	keep := store.NewTranscript{Materials: materialIDs, MaterialsBy: meta.MaterialsBy, Modified: meta.Modified, Name: displayName(filename), Format: string(format),
+		RollCalls: names.Stretches, Names: names.Names, Masked: names.Masked, SHA256: hex.EncodeToString(sum.Sum(nil))}
 	keep.Paragraphs = make([]store.TranscriptParagraph, len(paragraphs))
 	for i, p := range paragraphs {
 		at := placed[i]
@@ -235,14 +251,7 @@ func (s *Service) StartTranscriptJob(ctx context.Context, us *store.UserStore, i
 	if err := s.checkProvider(ctx, us, provider); err != nil {
 		return store.Transcript{}, err
 	}
-	jobs := s.Queue.ForUser(us.UserID())
-	t, err = s.enqueueTranscript(ctx, us, t, provider, true, func(tx tenant.DB, jobID int64) (bool, error) {
-		job, err := jobs.In(tx).Get(ctx, jobID)
-		if errors.Is(err, queue.ErrNotFound) {
-			return false, nil
-		}
-		return job.Status == queue.Queued || job.Status == queue.Running, err
-	})
+	t, err = s.enqueueTranscript(ctx, us, t, provider, true, s.transcriptBusy(ctx, us))
 	switch {
 	case errors.Is(err, queue.ErrTooMany):
 		return store.Transcript{}, problem(http.StatusTooManyRequests, "too_many_jobs", "Too many jobs are waiting. Wait for one to finish.")
@@ -250,6 +259,19 @@ func (s *Service) StartTranscriptJob(ctx context.Context, us *store.UserStore, i
 		return store.Transcript{}, problem(http.StatusConflict, "transcript_busy", "This transcript is placed already or is being placed.")
 	}
 	return t, storeError(err)
+}
+
+// transcriptBusy tells, inside a transaction, whether a job placing a
+// transcript of the user is queued or running.
+func (s *Service) transcriptBusy(ctx context.Context, us *store.UserStore) func(tx tenant.DB, jobID int64) (bool, error) {
+	jobs := s.Queue.ForUser(us.UserID())
+	return func(tx tenant.DB, jobID int64) (bool, error) {
+		job, err := jobs.In(tx).Get(ctx, jobID)
+		if errors.Is(err, queue.ErrNotFound) {
+			return false, nil
+		}
+		return job.Status == queue.Queued || job.Status == queue.Running, err
+	}
 }
 
 // enqueueTranscript queues a job placing the open paragraphs of t, unless busy

@@ -6,7 +6,14 @@ import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
 import { Dialog } from '../lib/popup.tsx';
 import { Glyph } from '../lib/shell.tsx';
 import { UploadZone } from '../lib/Uploads.tsx';
-import { PdfPicker, TRANSCRIPT_FILES, transcriptTooLarge, usePickedPdfs } from './Transcripts.tsx';
+import { fileTime } from '../lib/uploads.ts';
+import {
+  PdfPicker,
+  TRANSCRIPT_FILES,
+  TranscriptGuessLine,
+  transcriptTooLarge,
+  useTranscriptGuess,
+} from './Transcripts.tsx';
 
 export type AddTab = 'many' | 'material' | 'transcript' | 'syllabus' | 'everytime';
 
@@ -142,14 +149,19 @@ export function AddDialog({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState(initial);
-  const [file, setFile] = useState<File | null>(null);
+  const [file, setFileState] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const pdfs = course.material_list.filter((m) => m.kind === 'pdf');
-  const [paired, setPaired] = usePickedPdfs(pdfs);
+  const guess = useTranscriptGuess(course.id, course.weeks, pdfs);
   const [provider, setProvider] = useState('');
   const chosen = provider || keys[0]?.provider || '';
+  // A transcript chosen has its week guessed, which picks the PDFs of that week.
+  const setFile = (next: File | null) => {
+    setFileState(next);
+    guess.setFile(tab === 'transcript' ? next : null);
+  };
   const syllabusJobs = course.jobs.filter((j) => j.kind === 'syllabus');
 
   const choose = (next: AddTab) => {
@@ -186,7 +198,10 @@ export function AddDialog({
         setError(tooLarge);
         return;
       }
-      void run(async () => `"${(await api.uploadTranscript(paired, file)).name}"을(를) 올렸습니다.`);
+      void run(
+        async () =>
+          `"${(await api.uploadTranscript(guess.selected, file, fileTime(file.lastModified), guess.auto)).name}"을(를) 올렸습니다.`,
+      );
     } else if (tab === 'syllabus') {
       void run(async () => {
         const upload = await api.uploadImport(course.id, file);
@@ -206,7 +221,10 @@ export function AddDialog({
     <form className="add-form" onSubmit={submit}>
       <DropZone accept={accept} file={file} onFile={setFile} />
       {tab === 'transcript' && (
-        <PdfPicker pdfs={pdfs} selected={paired} max={config.transcript_materials} onChange={setPaired} />
+        <>
+          <TranscriptGuessLine state={guess} weeks={course.weeks} provider={chosen} providerLabel={providerLabel} />
+          <PdfPicker pdfs={pdfs} selected={guess.selected} max={config.transcript_materials} onChange={guess.pick} />
+        </>
       )}
       <div className="actions add-actions">
         {tab === 'syllabus' && (
@@ -215,7 +233,7 @@ export function AddDialog({
         <button
           type="submit"
           className="button button-primary"
-          disabled={busy || !file || disabled || (tab === 'transcript' && paired.length === 0)}
+          disabled={busy || !file || disabled || (tab === 'transcript' && guess.selected.length === 0)}
         >
           {busy ? '올리는 중…' : label}
         </button>
