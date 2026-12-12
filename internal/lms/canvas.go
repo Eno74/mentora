@@ -188,6 +188,7 @@ func (a *Canvas) Content(ctx context.Context, course Course, read func(string) b
 		Title    string      `json:"title"`
 		PostedAt string      `json:"posted_at"`
 		HTMLURL  string      `json:"html_url"`
+		Message  string      `json:"message"`
 	}
 	var notices []announcement
 	_, err = a.getJSON(ctx, "/api/v1/announcements?per_page=20&context_codes[]=course_"+id, &notices)
@@ -196,7 +197,11 @@ func (a *Canvas) Content(ctx context.Context, course Course, read func(string) b
 	}
 	for _, n := range notices {
 		posted, _ := ParseTime(n.PostedAt)
-		out.Notices = append(out.Notices, Notice{ID: n.ID.String(), Title: clip(cleanText(n.Title), 300), Posted: posted, URL: n.HTMLURL})
+		notice := Notice{ID: n.ID.String(), Title: clip(cleanText(n.Title), 300), Posted: posted, URL: n.HTMLURL}
+		if doc, err := parseHTML([]byte(n.Message)); err == nil {
+			notice.Body = clip(strings.Join(linesOf(doc), "\n"), MaxNoticeText)
+		}
+		out.Notices = append(out.Notices, notice)
 	}
 	return out, nil
 }

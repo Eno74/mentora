@@ -15,7 +15,9 @@ import {
 import { type Config, type Job, paged, type Remarks } from '../lib/model.ts';
 import { RemarkList } from '../lib/Remarks.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
-import { eventTitle, scopeText, when } from './CourseHome.tsx';
+import { noticeChanged } from '../lib/noticeExams.ts';
+import { eventTitle, examFacts, NoticeBadge, scopeText, when } from './CourseHome.tsx';
+import { NoticeSource } from './NoticeExamsPage.tsx';
 import { CourseImportancePicker } from './Importance.tsx';
 import { courseRemark } from './Transcripts.tsx';
 
@@ -47,6 +49,7 @@ export function CourseExamPage({ id }: { id: number }) {
   const day = today();
   const done = new Set(course.marks.events);
   const studied = new Set(course.marks.materials);
+  const changed = noticeChanged(course.notice_exams);
   const exams = course.events
     .filter((e) => e.kind === 'exam' || e.kind === 'quiz')
     // The ones still ahead first, soonest first; then the ones past or checked off.
@@ -60,6 +63,12 @@ export function CourseExamPage({ id }: { id: number }) {
   return (
     <>
       <CourseHeader id={id} name={course.name} title="시험 대비" current="exam" />
+      {course.notice_exams.length > 0 && (
+        <p className="notice">
+          학교 LMS 공지에 시험·일정 정보가 {course.notice_exams.length}개 있습니다.{' '}
+          <a href={`#/courses/${id}/notices`}>확인하고 반영하기</a>
+        </p>
+      )}
       {exams.length === 0 && (
         <p className="muted">시험·퀴즈 일정이 없습니다. 강의계획서를 올리거나 설정에서 과목 정보를 고쳐 넣으세요.</p>
       )}
@@ -72,12 +81,19 @@ export function CourseExamPage({ id }: { id: number }) {
             <h2>
               {eventTitle(e)}
               {e.date && <span className="d-day">{dDay(day, e.date)}</span>}
+              {changed.has(e.id) && <NoticeBadge courseId={id} />}
             </h2>
             <p className="muted">
               {when(e.date, e.time)}
               {scopeText(e) && ` · 범위 ${scopeText(e)}`}
+              {examFacts(e) && ` · ${examFacts(e)}`}
               {materials.length > 0 && ` · 범위 자료 ${materials.length}개 중 ${read}개 공부함`}
             </p>
+            {e.source_title && (
+              <p className="muted">
+                <NoticeSource title={e.source_title} url={e.source_url} posted={e.source_at} />
+              </p>
+            )}
             {weeks.length > 0 && (
               <ul className="list">
                 {weeks.map((w) => (

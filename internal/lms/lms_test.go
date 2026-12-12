@@ -157,7 +157,8 @@ func ilosSite() *lmstest.ILOS {
 				}},
 				{ID: "8723730", Title: "공지용 글", Files: nil},
 			},
-			Notices: []lmstest.ILOSPost{{ID: "9618277", Title: "중간고사 안내", Date: "2026-04-15"}},
+			Notices: []lmstest.ILOSPost{{ID: "9618277", Title: "중간고사 안내", Date: "2026-04-15",
+				Body: `<p>중간고사는 <b>4월 22일(수) 오후 3시</b>입니다.</p><p>고사실: 미래관 101호</p><script>alert(1)</script>`}},
 		},
 		{KJ: "A20263100001022002", Name: "운영체제", Code: "100001-02", OldList: true},
 	}, []lmstest.ILOSTodo{
@@ -244,7 +245,8 @@ func TestILOSClassroom(t *testing.T) {
 	}) {
 		t.Errorf("deadlines = %q", deadlines)
 	}
-	if !slices.Equal(content.Read, []string{"lecture_material:701", "report:501", "report:502", "notice:9001"}) {
+	if len(content.Read) != 5 || !slices.Equal(content.Read[:3], []string{"lecture_material:701", "report:501", "report:502"}) ||
+		!strings.HasPrefix(content.Read[3], "notice_text:9001:") || content.Read[4] != "notice:9001" {
 		t.Errorf("read = %q", content.Read)
 	}
 	if want := "교과목명\n자료구조\n과목개요\n스택, 큐, 트리와 그래프를 배운다.\n8주\n중간고사"; content.Syllabus != want {
@@ -292,6 +294,50 @@ func TestILOSClassroom(t *testing.T) {
 	}
 }
 
+// A notice is opened once for its text and attachments; when its title
+// changes it is opened again for its text, and its attachments are not
+// listed twice.
+func TestILOSNoticeText(t *testing.T) {
+	notice := lmstest.ILOSPost{ID: "9001", Title: "중간고사 안내", Date: "2026-04-01", Body: `<div>범위: 1~7주</div>`,
+		Files: []lmstest.ILOSFile{{Seq: "43", Name: "범위.pdf", Data: []byte("%PDF-1.4 scope")}}}
+	courses := []lmstest.ILOSCourse{{KJ: "A20263109829011001", Name: "자료구조", Code: "109829-01", Notices: []lmstest.ILOSPost{notice}}}
+	site := lmstest.NewILOS(courses, nil)
+	defer site.Close()
+	ctx := context.Background()
+	name, value := site.Cookie()
+	a := lms.NewILOS(newClient(t, site.URL+"/ilos/main/main_form.acl", lms.Session{Cookies: []lms.Cookie{{Name: name, Value: value}}}, nil))
+	course := lms.Course{ID: "A20263109829011001", Name: "자료구조", Code: "109829-01"}
+	read := map[string]bool{}
+	content := func() lms.Content {
+		t.Helper()
+		c, err := a.Content(ctx, course, func(k string) bool { return read[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range c.Read {
+			read[k] = true
+		}
+		return c
+	}
+
+	first := content()
+	if first.Notices[0].Body != "범위: 1~7주" || len(first.Files) != 1 {
+		t.Fatalf("first read: %+v", first)
+	}
+	site.Reset()
+	if again := content(); again.Notices[0].Body != "" || len(again.Files) != 0 || site.Count("POST", "/ilos/cls/st/notice/notice_view_pop.acl") != 0 {
+		t.Errorf("a notice read before was opened again: %+v", again)
+	}
+
+	notice.Title, notice.Body = "중간고사 안내 (장소 변경)", `<div>범위: 1~7주</div><div>고사실: 미래관 101호</div>`
+	courses[0].Notices = []lmstest.ILOSPost{notice}
+	site.SetCourses(courses, nil)
+	changed := content()
+	if changed.Notices[0].Body != "범위: 1~7주\n고사실: 미래관 101호" || len(changed.Files) != 0 {
+		t.Errorf("after the title changed: %+v", changed)
+	}
+}
+
 func TestILOS(t *testing.T) {
 	site := ilosSite()
 	defer site.Close()
@@ -332,10 +378,12 @@ func TestILOS(t *testing.T) {
 	if content.Files[2].URL != "" {
 		t.Errorf("a preview-only file has a download address")
 	}
-	if !slices.Equal(content.Read, []string{"post:8723729", "post:8723730", "notice:9618277"}) {
+	if len(content.Read) != 4 || !slices.Equal(content.Read[:2], []string{"post:8723729", "post:8723730"}) ||
+		!strings.HasPrefix(content.Read[2], "notice_text:9618277:") || content.Read[3] != "notice:9618277" {
 		t.Errorf("read = %q", content.Read)
 	}
-	if len(content.Notices) != 1 || content.Notices[0].Title != "중간고사 안내" || content.Notices[0].Posted.Format("2006-01-02") != "2026-04-15" {
+	if len(content.Notices) != 1 || content.Notices[0].Title != "중간고사 안내" || content.Notices[0].Posted.Format("2006-01-02") != "2026-04-15" ||
+		content.Notices[0].Body != "중간고사는 4월 22일(수) 오후 3시입니다.\n고사실: 미래관 101호" {
 		t.Errorf("notices = %+v", content.Notices)
 	}
 	if len(content.Deadlines) != 2 || content.Deadlines[0].Kind != lms.KindAssignment || content.Deadlines[1].Kind != lms.KindExam ||
@@ -359,6 +407,9 @@ func TestILOS(t *testing.T) {
 	}
 	if len(again.Files) != 0 || site.Count("POST", "/ilos/cls/st/board/open_material_view_pop.acl") != 0 {
 		t.Errorf("posts read before were read again: %d files", len(again.Files))
+	}
+	if n := site.Count("POST", "/ilos/cls/st/notice/notice_view_pop.acl"); n != 0 || again.Notices[0].Body != "" {
+		t.Errorf("a notice read before was opened %d times: %+v", n, again.Notices)
 	}
 
 	for _, r := range site.Requests() {

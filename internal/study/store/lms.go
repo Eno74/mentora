@@ -300,7 +300,7 @@ func (u *UserStore) LMSReadKeys(ctx context.Context, course string) (map[string]
 type LMSItem struct {
 	ID                                                       int64
 	Course, Kind, LMSID, Title, URL, ViewURL, Status, Reason string
-	At, DeadlineKind, SHA256                                 string
+	At, DeadlineKind, SHA256, Body, Screened                 string
 	Week                                                     int
 	MaterialID, EventID, CourseID                            int64
 	Data                                                     []byte
@@ -400,10 +400,42 @@ func (u *UserStore) PendingLMSDeadline(ctx context.Context, id int64) (LMSItem, 
 	return it, err
 }
 
-// AddLMSNotice records a notice not seen before.
+// AddLMSNotice records a notice, or the new title, address and date of one
+// known already, and its text when it was read (Body; "" keeps the text
+// kept before).
 func (u *UserStore) AddLMSNotice(ctx context.Context, course string, it LMSItem) error {
-	_, err := u.db.Exec(ctx, `INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, view_url, at, status, created_at)
-		VALUES (?1, ?2, 'notice', ?3, ?4, ?5, ?6, 'new', ?7) ON CONFLICT DO NOTHING`, course, it.LMSID, it.Title, it.ViewURL, it.At, now())
+	_, err := u.db.Exec(ctx, `INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, view_url, at, body, status, created_at)
+		VALUES (?1, ?2, 'notice', ?3, ?4, ?5, ?6, ?7, 'new', ?8)
+		ON CONFLICT (user_id, lms_course, kind, lms_id) DO UPDATE SET title = excluded.title, view_url = excluded.view_url,
+		at = CASE WHEN excluded.at = '' THEN lms_items.at ELSE excluded.at END,
+		body = CASE WHEN excluded.body = '' THEN lms_items.body ELSE excluded.body END
+		WHERE lms_items.user_id = ?1`, course, it.LMSID, it.Title, it.ViewURL, it.At, it.Body, now())
+	return err
+}
+
+// LMSNotices are the notices of a course with their text and the hash they
+// were last read for exams with (Screened).
+func (u *UserStore) LMSNotices(ctx context.Context, course string) ([]LMSItem, error) {
+	rows, err := u.db.Query(ctx, `SELECT id, lms_id, title, view_url, at, body, screened FROM lms_items
+		WHERE user_id = ?1 AND lms_course = ?2 AND kind = 'notice' ORDER BY at, id`, course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []LMSItem
+	for rows.Next() {
+		it := LMSItem{Course: course, Kind: "notice"}
+		if err := rows.Scan(&it.ID, &it.LMSID, &it.Title, &it.ViewURL, &it.At, &it.Body, &it.Screened); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// SetLMSNoticeScreened records the hash a notice was read for exams with.
+func (u *UserStore) SetLMSNoticeScreened(ctx context.Context, id int64, hash string) error {
+	_, err := u.db.Exec(ctx, `UPDATE lms_items SET screened = ?3 WHERE user_id = ?1 AND id = ?2 AND kind = 'notice'`, id, hash)
 	return err
 }
 

@@ -236,9 +236,28 @@ func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) er
 		if err := recordLMSFiles(ctx, us, c.ID, content); err != nil {
 			return err
 		}
+		// A notice's text is read once: it is kept now and read for exams
+		// at the course's sync.
+		if err := recordLMSNotices(ctx, us, c.ID, content.Notices); err != nil {
+			return err
+		}
 	}
 	progress(ctx, us, len(list), len(list))
 	return first
+}
+
+// recordLMSNotices keeps the course's notices with what was read of their text.
+func recordLMSNotices(ctx context.Context, us *store.UserStore, course string, notices []lms.Notice) error {
+	for _, n := range notices {
+		at := ""
+		if !n.Posted.IsZero() {
+			at = dueText(n.Posted)
+		}
+		if err := us.AddLMSNotice(ctx, course, store.LMSItem{LMSID: n.ID, Title: n.Title, ViewURL: n.URL, At: at, Body: n.Body}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // logContent writes what a read of a course found to the run's log.
@@ -375,21 +394,22 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 		}
 		runLog.line(ctx, c.Name, "syllabus", 0, outcome)
 	}
-	for _, n := range content.Notices {
-		at := ""
-		if !n.Posted.IsZero() {
-			at = dueText(n.Posted)
-		}
-		if err := us.AddLMSNotice(ctx, c.ID, store.LMSItem{LMSID: n.ID, Title: n.Title, ViewURL: n.URL, At: at}); err != nil {
-			return err
-		}
+	if err := recordLMSNotices(ctx, us, c.ID, content.Notices); err != nil {
+		return err
 	}
 	for _, v := range content.Videos {
 		if err := us.AddLMSVideo(ctx, c.ID, store.LMSItem{LMSID: v.ID, Title: v.Title, Week: v.Week}); err != nil {
 			return err
 		}
 	}
-	return s.takeLMSCaptions(ctx, us, r.client, c.ID, courseID, content.Captions)
+	if err := s.takeLMSCaptions(ctx, us, r.client, c.ID, courseID, content.Captions); err != nil {
+		return err
+	}
+	zone, err := time.LoadLocation(r.conn.Schedule.Zone)
+	if err != nil {
+		zone = lms.Seoul
+	}
+	return s.readNoticeExams(ctx, us, zone, c, courseID)
 }
 
 // courseMatcher pairs LMS courses with Mentora courses: the same course
@@ -548,16 +568,9 @@ func (s *Service) takeLMSSyllabus(ctx context.Context, us *store.UserStore, r *l
 	if read[key] {
 		return "same", nil
 	}
-	keys, err := us.Keys(ctx)
+	provider, err := s.keyProvider(ctx, us)
 	if err != nil {
 		return "", err
-	}
-	provider := ""
-	for _, k := range keys {
-		if _, ok := s.provider(k.Provider); ok {
-			provider = k.Provider
-			break
-		}
 	}
 	if provider == "" {
 		return "no_key", nil

@@ -30,7 +30,9 @@ import {
 } from '../lib/model.ts';
 import { Glyph, type GlyphName } from '../lib/shell.tsx';
 import type { AddTab } from './AddDialog.tsx';
+import { noticeChanged } from '../lib/noticeExams.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
+import { NoticeSource } from './NoticeExamsPage.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
 
 /** "12월 15일 10:30", or '날짜 미정'. */
@@ -42,6 +44,20 @@ export function when(date: string, time: string): string {
 export function scopeText(e: CourseEvent): string {
   const weeks = e.scope_from > 0 ? `${e.scope_from}–${e.scope_to}주차` : '';
   return [weeks, e.scope_text].filter(Boolean).join(' · ');
+}
+
+/** "IT관 301호 · 오픈북 · 비중 30%": where and how an exam is taken, and its part of the grade. */
+export function examFacts(e: CourseEvent): string {
+  return [e.place, e.format, e.weight > 0 ? `비중 ${e.weight}%` : ''].filter(Boolean).join(' · ');
+}
+
+/** The "공지로 바뀜" badge of an event a notice changes, linking to where it is confirmed. */
+export function NoticeBadge({ courseId }: { courseId: number }) {
+  return (
+    <a className="badge badge-extra" href={`#/courses/${courseId}/notices`}>
+      공지로 바뀜
+    </a>
+  );
 }
 
 /** The class times in one line, such as "화 10:30–11:45 · 목 10:30–11:45". */
@@ -71,6 +87,7 @@ function eventGlyph(e: CourseEvent): GlyphName {
 export function CourseHero({ course }: { course: CourseHomeDetail }) {
   const day = today();
   const exam = nextExam(course, day);
+  const changed = noticeChanged(course.notice_exams);
   const grade = gradeText(course);
   const last = course.last_place;
   const lastMaterial = last && course.material_list.find((m) => m.id === last.material_id);
@@ -101,9 +118,11 @@ export function CourseHero({ course }: { course: CourseHomeDetail }) {
             <span className="hero-exam-label">가장 가까운 시험</span>
             <span className="hero-exam-title">{eventTitle(exam)}</span>
             <span className="d-day">{dDay(day, exam.date)}</span>
+            {changed.has(exam.id) && <NoticeBadge courseId={course.id} />}
             <span className="muted">
               {when(exam.date, exam.time)}
               {scopeText(exam) && ` · ${scopeText(exam)}`}
+              {examFacts(exam) && ` · ${examFacts(exam)}`}
             </span>
           </div>
         )}
@@ -311,6 +330,7 @@ export function CourseBoard({
   const deleting = new Set(usePendingDeletes().map((p) => p.id));
   useAfterDelete(refresh);
   const sections = boardSections(course);
+  const changed = noticeChanged(course.notice_exams);
   const filtering = types.size > 0 || statuses.size > 0;
   const shown = sections
     .map((s) => ({ ...s, items: s.items.filter((i) => itemMatches(i, types, statuses)) }))
@@ -451,6 +471,24 @@ export function CourseBoard({
               </span>
             </Alert>
           ))}
+          {course.notice_exams.length > 0 && (
+            <Alert
+              glyph="bell"
+              side={
+                <a className="button button-small button-primary" href={`#/courses/${course.id}/notices`}>
+                  확인하고 반영
+                </a>
+              }
+            >
+              <span className="row-title">
+                공지로 바뀐 시험·일정 {course.notice_exams.length}개{' '}
+                {course.notice_exams.some((n) => n.estimated) && <span className="badge badge-explain">추정</span>}
+              </span>
+              <span className="item-meta">
+                {course.notice_exams.map((n) => `${n.title} (${n.notice_title})`).join(' · ')}
+              </span>
+            </Alert>
+          )}
           {syllabusJobs.map((j) => (
             <Alert
               key={`s${j.id}`}
@@ -485,8 +523,16 @@ export function CourseBoard({
                 </span>
               }
             >
-              <span className="row-title">{eventTitle(e)}</span>
+              <span className="row-title">
+                {eventTitle(e)} {changed.has(e.id) && <NoticeBadge courseId={course.id} />}
+              </span>
               {scopeText(e) && <span className="item-meta">범위 {scopeText(e)}</span>}
+              {examFacts(e) && <span className="item-meta">{examFacts(e)}</span>}
+              {e.source_title && (
+                <span className="item-meta">
+                  <NoticeSource title={e.source_title} url={e.source_url} posted={e.source_at} />
+                </span>
+              )}
             </Alert>
           ))}
           {examMentions > 0 && (

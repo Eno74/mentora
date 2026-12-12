@@ -178,6 +178,26 @@ func TestDueOf(t *testing.T) {
 	}
 }
 
+func TestFirstTime(t *testing.T) {
+	now := time.Date(2026, 9, 20, 9, 0, 0, 0, Seoul)
+	cases := []struct{ in, want string }{
+		{"시험 일시: 10월 23일(목) 오후 3시, 장소 미래관", "2026-10-23 15:00"},
+		{"2026년 10월 23일 (목) 10:30 ~ 12:00 시험, 11월 1일 재시험", "2026-10-23 10:30"},
+		{"재시험 11월 1일, 본시험 2026.10.23", "2026-11-01 00:00"},
+		{"1월 5일 기말 리포트", "2027-01-05 00:00"},
+		{"날짜 미정", ""},
+	}
+	for _, c := range cases {
+		got := ""
+		if d, ok := FirstTime(c.in, now); ok {
+			got = d.Format("2006-01-02 15:04")
+		}
+		if got != c.want {
+			t.Errorf("FirstTime(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 // The syllabus: the classroom's script names the pop-up's form, which the
 // plan is asked with; the plan's text is its rows.
 func TestILOSRealSyllabus(t *testing.T) {

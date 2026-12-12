@@ -62,12 +62,14 @@ type ILOSFile struct {
 	PreviewOnly bool // shown, not downloadable
 }
 
-// ILOSPost is a post of a material board or a notice.
+// ILOSPost is a post of a material board or a notice. Body is the HTML of a
+// notice's text.
 type ILOSPost struct {
 	ID    string
 	Title string
 	Date  string
 	Files []ILOSFile
+	Body  string
 }
 
 // ILOSActivity is an item of a week of the classroom, by its menu: a lecture
@@ -483,7 +485,7 @@ $.ajax({
 		c, kj := s.currentCourse()
 		for _, n := range c.Notices {
 			if n.ID == r.Form.Get("ARTL_NUM") {
-				fmt.Fprintf(w, `<div class="view_title">%s</div>%s`, html.EscapeString(n.Title), fileScript(kj, "N"+n.ID))
+				fmt.Fprintf(w, `<div class="view_title">%s</div><div class="textviewer">%s</div>%s`, html.EscapeString(n.Title), n.Body, fileScript(kj, "N"+n.ID))
 				return
 			}
 		}
@@ -581,11 +583,12 @@ type CanvasAssignment struct {
 	Quiz  bool
 }
 
-// CanvasAnnouncement is an announcement of a course.
+// CanvasAnnouncement is an announcement of a course; Message is its HTML.
 type CanvasAnnouncement struct {
 	ID       int
 	Title    string
 	PostedAt string
+	Message  string
 }
 
 // CanvasCourse is a course of the stand-in.
@@ -757,7 +760,7 @@ func (s *Canvas) serve(w http.ResponseWriter, r *http.Request) {
 		c, _ := course(id)
 		out := []map[string]any{}
 		for _, a := range c.Announcements {
-			out = append(out, map[string]any{"id": a.ID, "title": a.Title, "posted_at": a.PostedAt})
+			out = append(out, map[string]any{"id": a.ID, "title": a.Title, "posted_at": a.PostedAt, "message": a.Message})
 		}
 		writeJSON(http.StatusOK, out)
 	case len(parts) == 3 && parts[0] == "files" && parts[2] == "download":

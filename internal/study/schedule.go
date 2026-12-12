@@ -420,15 +420,26 @@ func (s *Service) SetImportance(ctx context.Context, us *store.UserStore, change
 	if slices.Equal(before, changes) {
 		return out, nil
 	}
+	return s.replan(ctx, us, today, now, func(p PlanProposal) error {
+		return us.ReplacePlanForImportance(ctx, today, p.Items, p.Unplaced, before)
+	})
+}
+
+// replan makes the plan again from today, when the student has one, and
+// saves it with replace; it says how each course's minutes of work not done
+// yet moved. Without a plan nothing happens: the planner screen shows the
+// first one before saving it.
+func (s *Service) replan(ctx context.Context, us *store.UserStore, today string, now int, replace func(PlanProposal) error) (ImportanceResult, error) {
+	out := ImportanceResult{Courses: []ImportanceShift{}}
 	state, err := us.PlanState(ctx, today)
 	if err != nil || state.BuiltOn == "" {
-		return out, err // no plan yet: the planner screen shows the first one before saving it
+		return out, err
 	}
 	p, err := s.ProposePlan(ctx, us, today, now)
 	if err != nil {
 		return out, err
 	}
-	if err := us.ReplacePlanForImportance(ctx, today, p.Items, p.Unplaced, before); err != nil {
+	if err := replace(p); err != nil {
 		return out, err
 	}
 	out.Replanned = true

@@ -68,13 +68,19 @@ type Deadline struct {
 	URL   string    `json:"url,omitempty"`
 }
 
-// Notice is an announcement of a course.
+// Notice is an announcement of a course. Body is its text, read when the
+// notice is new or its title changed ("" otherwise, and for an LMS whose
+// notices show no text); at most MaxNoticeText runes.
 type Notice struct {
 	ID     string    `json:"id"`
 	Title  string    `json:"title"`
 	Posted time.Time `json:"posted"` // zero when unknown
 	URL    string    `json:"url,omitempty"`
+	Body   string    `json:"body,omitempty"`
 }
+
+// MaxNoticeText bounds the text of a notice read from an LMS.
+const MaxNoticeText = 4000
 
 // Caption is the caption track (WebVTT or SRT) of a recorded lecture.
 type Caption struct {
@@ -266,6 +272,21 @@ func dueOf(s string, now time.Time) (time.Time, bool) {
 		}
 	}
 	return best, true
+}
+
+// FirstTime reads the first date in s: one with a year as ParseTime reads
+// it, or one without ("10월 23일 (목) 오후 3시") in the year that puts it
+// nearest to now. A date alone has the time 00:00.
+func FirstTime(s string, now time.Time) (time.Time, bool) {
+	full := dateTimeRE.FindStringIndex(s)
+	short := monthDayRE.FindStringIndex(s)
+	if full != nil && (short == nil || full[0] <= short[0]) {
+		return ParseTime(s[full[0]:full[1]])
+	}
+	if short == nil {
+		return time.Time{}, false
+	}
+	return dueOf(s[short[0]:short[1]], now)
 }
 
 // cleanText collapses runs of white space and trims.

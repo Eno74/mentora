@@ -185,6 +185,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/events/{id}/done", s.authed(s.mark(s.svc.MarkEvent)))
 	mux.HandleFunc("POST /api/changes/{id}/accept", s.authed(s.decideChange(true)))
 	mux.HandleFunc("POST /api/changes/{id}/reject", s.authed(s.decideChange(false)))
+	mux.HandleFunc("POST /api/notice-exams/{id}/apply", s.authed(s.applyNoticeExam))
+	mux.HandleFunc("POST /api/notice-exams/{id}/dismiss", s.authed(s.dismissNoticeExam))
 	mux.HandleFunc("POST /api/timetables/everytime", s.authed(s.everytimeTimetable))
 	mux.HandleFunc("POST /api/timetables/apply", s.authed(s.applyTimetable))
 
