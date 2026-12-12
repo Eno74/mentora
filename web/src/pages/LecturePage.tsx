@@ -144,8 +144,9 @@ function PdfStateNotice({ material, refresh }: { material: MaterialDetail; refre
 
 /**
  * A lecture: the original PDF and its note, as tabs or side by side, kept at the same place. Tab switches between
- * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF. Under them, what the
- * professor said at the page on screen, from the class transcripts. `at` opens a page of the PDF (#/materials/7/12).
+ * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF. Beside them a panel of
+ * tabs: the note's pages (요약), the AI tutor, and what the professor said at the page on screen with the class
+ * transcripts (녹취). `at` opens a page of the PDF (#/materials/7/12).
  */
 export function LecturePage({ id, config, at }: { id: number; config: Config; at?: number }) {
   const [material, setMaterial] = useState<MaterialDetail | null>(null);
