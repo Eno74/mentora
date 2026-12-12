@@ -32,9 +32,8 @@ import { MaterialTranscripts } from './Transcripts.tsx';
 const POLL_MS = 2000;
 /** Below this width of the lecture area the PDF and the note are tabs; from it on they can be side by side. */
 const SPLIT_MIN_WIDTH = 960;
-/** The chat panel beside the lecture; below CHAT_CONTENT_MIN of room left for the lecture, it opens as a sheet over it. */
-const CHAT_WIDTH = 440;
-const CHAT_CONTENT_MIN = 960;
+/** Narrow windows show the conversation above the reader. */
+const CHAT_SHEET_BREAKPOINT = 960;
 const CHAT_CLOSED_KEY = 'mentora.chat.closed';
 /** A question carries at most this many attachments (the server's limit). */
 const MAX_DRAFTS = 4;
@@ -46,7 +45,7 @@ interface Ask {
   y: number;
 }
 
-const chatAsSheet = () => document.documentElement.clientWidth - CHAT_WIDTH < CHAT_CONTENT_MIN;
+const chatAsSheet = () => document.documentElement.clientWidth < CHAT_SHEET_BREAKPOINT;
 
 const noBlocks: NoteBlock[] = [];
 
