@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { api } from '../lib/api.ts';
 import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
@@ -59,7 +58,8 @@ import {
   splitAt,
 } from '../lib/resize.ts';
 import { Splitter } from '../lib/Splitter.tsx';
-import { PanelIcon, SidebarFold, SidebarSlot } from '../lib/shell.tsx';
+import { Glyph, ShellCourse, SidebarFold } from '../lib/shell.tsx';
+import { PanelBody, type PanelTab, type PanelTabInfo, SidePanel } from '../lib/SidePanel.tsx';
 import { classPages, classPagesText, isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
@@ -73,6 +73,7 @@ const POLL_MS = 2000;
  */
 const SPLIT_MIN_WIDTH = 960;
 const CHAT_CLOSED_KEY = 'mentora.chat.closed';
+const PANEL_TAB_KEY = 'mentora.panel.tab';
 /** How long the reader has to stay put before the reading place is sent. */
 const PLACE_SAVE_MS = 3000;
 /** Steps of the arrow keys on a bar, in pixels (with Shift: the big step). */
@@ -161,7 +162,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const pdfSide = useRef<HTMLElement>(null);
   const noteSide = useRef<HTMLElement>(null);
   const notePane = useRef<HTMLDivElement>(null);
-  const lecture = useRef<HTMLDivElement>(null);
   const layout = useRef<HTMLDivElement>(null);
   const [view, setView] = useState(windowWidth);
   // The chat's share of the window and the PDF's share of the two columns, as dragged (null: never dragged).
@@ -174,6 +174,12 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const sheet = !chatDocks(view, chatPx);
   const [docked, setDocked] = useState(() => localStorage.getItem(CHAT_CLOSED_KEY) !== '1');
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab>(() => {
+    const kept = localStorage.getItem(PANEL_TAB_KEY);
+    return kept === 'summary' || kept === 'transcripts' ? kept : 'tutor';
+  });
+  // A question typed in the tutor and not sent: closing the sheet asks first.
+  const [typed, setTyped] = useState(false);
   const [drafts, setDrafts] = useState<DraftAttachment[]>([]);
   const [askFocus, setAskFocus] = useState(0);
   const [pending, setPending] = useState<Ask | null>(null);
@@ -183,8 +189,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // Something scrolled: the "질문하기" button is placed again beside what it asks about.
   const [, scrolled] = useReducer((n: number) => n + 1, 0);
   const chatOpen = sheet ? sheetOpen : docked;
-  const sidebar = useContext(SidebarSlot);
   const fold = useContext(SidebarFold);
+  const setShellCourse = useContext(ShellCourse);
 
   const blocks = note?.blocks ?? noBlocks;
   const split = wide && splitWanted;
@@ -204,6 +210,12 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       setError(problemText(failure));
     }
   }, [id]);
+
+  // The app lists the lecture's course beside it.
+  const courseId = material?.course_id ?? 0;
+  useEffect(() => {
+    if (courseId !== 0) setShellCourse(courseId);
+  }, [courseId, setShellCourse]);
 
   // An HWP document or a presentation being converted turns into its PDF here when that is done.
   const converting = material?.pdf_state === 'pending' && material.kind === 'text';
@@ -394,10 +406,11 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   }, []);
 
   // Text selected in the lecture (anything marked data-ask-source: a PDF page, a note block, the professor's words
-  // from a transcript) can be asked about. The selection is read once the pointer or key that made it is released.
+  // from a transcript in the panel) can be asked about. The selection is read once the pointer or key that made it is
+  // released.
   useEffect(() => {
     const onRelease = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.('.ask-button, .chat-panel')) return;
+      if ((event.target as Element | null)?.closest?.('.ask-button, #panel-tutor')) return;
       window.setTimeout(() => {
         const selection = window.getSelection();
         const text = selection?.toString().trim() ?? '';
@@ -406,7 +419,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         const marked = (start instanceof Element ? start : start?.parentElement)?.closest<HTMLElement>(
           '[data-ask-source]',
         );
-        if (!range || text === '' || !marked || !lecture.current?.contains(marked)) {
+        if (!range || text === '' || !marked || !layout.current?.contains(marked)) {
           setPending((p) => (p?.attachment.kind === 'text' ? null : p));
           return;
         }
@@ -537,14 +550,22 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     setDocked(open);
     localStorage.setItem(CHAT_CLOSED_KEY, open ? '0' : '1');
   };
+  const openTab = (tab: PanelTab) => {
+    setPanelTab(tab);
+    localStorage.setItem(PANEL_TAB_KEY, tab);
+    setChatOpen(true);
+  };
   const attachDraft = (draft: DraftAttachment) => setDrafts((list) => [...list, draft].slice(-MAX_DRAFTS));
+  const askTutor = () => {
+    openTab('tutor');
+    setAskFocus((n) => n + 1);
+  };
   const ask = () => {
     if (!pending) return;
     attachDraft(pending.attachment);
     setPending(null);
     window.getSelection()?.removeAllRanges();
-    setChatOpen(true);
-    setAskFocus((n) => n + 1);
+    askTutor();
   };
   const onRegion = (region: Region) => {
     setRegionMode(false);
@@ -602,8 +623,29 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         attachDraft({ kind: 'text', source: 'note', page: state.page, text: pageNote.slice(0, MAX_QUOTE) }),
     });
   }
+  // "N쪽 질문": the tutor, with the page's text (an HWP or PPTX page) or else its note attached, once.
+  const askPage = () => {
+    const page = state.page;
+    const quote: DraftAttachment | null =
+      pageText.trim() !== ''
+        ? { kind: 'text', source: 'pdf', page, text: pageText.slice(0, MAX_QUOTE) }
+        : pageNote !== ''
+          ? { kind: 'text', source: 'note', page, text: pageNote.slice(0, MAX_QUOTE) }
+          : null;
+    if (quote && !drafts.some((d) => d.kind === 'text' && d.source === quote.source && d.page === page)) {
+      attachDraft(quote);
+    }
+    askTutor();
+  };
+
   // Which pages of the note each class went through, by its transcript: information only, the note stays whole.
   const classProgress = classPagesText(classPages(transcripts, id));
+  const panelTabs: PanelTabInfo[] = [
+    { id: 'summary', label: '요약', glyph: 'list' },
+    { id: 'tutor', label: 'AI 튜터', glyph: 'chat' },
+  ];
+  if (paged(material)) panelTabs.push({ id: 'transcripts', label: '녹취', glyph: 'mic' });
+  const tab = panelTabs.some((t) => t.id === panelTab) ? panelTab : 'tutor';
   const showPdf = split || state.view === 'pdf';
   // An HWP document has no PDF: its pages are shown as their text.
   const original = material.kind === 'pdf' ? '원문 PDF' : '원문';
@@ -696,32 +738,35 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       ref={layout}
       style={{ '--chat-w': `${chatPx}px` } as CSSProperties}
     >
-      {sidebar &&
-        createPortal(
-          <PageIndex
-            material={material}
-            blocks={blocks}
-            page={state.page}
-            onOpen={(page) => dispatch({ type: 'open-page', page })}
-          />,
-          sidebar,
-        )}
-      <div className="lecture-main" ref={lecture}>
+      <div className="lecture-main">
+        {/* Back to the course, and the material open as a tab. */}
         <div className="lecture-crumb">
           {fold?.folded && (
-            <button type="button" className="button button-quiet side-unfold" onClick={fold.open}>
-              <PanelIcon />
-              <span>메뉴·쪽 목록</span>
+            <button
+              type="button"
+              className="icon-button side-unfold"
+              aria-label="사이드바 펼치기"
+              title="사이드바 펼치기"
+              onClick={fold.open}
+            >
+              <Glyph name="panelLeft" />
             </button>
           )}
-          <h1 className="lecture-title">{note?.title || material.name}</h1>
-          <p className="crumb">
-            <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name}
-          </p>
+          <a className="lecture-back" href={`#/courses/${material.course_id}`}>
+            <Glyph name="back" size={16} />
+            {material.course_name}
+          </a>
+          <div className="doc-tab" title={material.name}>
+            <Glyph name="file" size={16} />
+            <h1 className="lecture-title">{note?.title || material.name}</h1>
+            <a className="doc-tab-close" href={`#/courses/${material.course_id}`} aria-label="자료 닫기">
+              <Glyph name="close" size={14} />
+            </a>
+          </div>
         </div>
         {error && <p className="error">{error}</p>}
 
-        {/* One thin bar stays at the top while the page scrolls; the title row above it scrolls away. */}
+        {/* One thin bar stays at the top while the page scrolls; the tab row above it scrolls away. */}
         <div className="lecture-bar">
           <div className="lecture-tabs" role="tablist" aria-label="보기">
             <button
@@ -789,14 +834,25 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           </span>
           <button
             type="button"
-            className="button button-primary lecture-switch"
+            className="button lecture-switch"
             onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
           >
             {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
           </button>
-          {/* Hidden, not removed, while the chat is open: closing the chat gives the focus back to it. */}
-          <button type="button" className="button" hidden={chatOpen} onClick={() => setChatOpen(true)}>
-            AI 대화 열기
+          <button type="button" className="button button-quiet lecture-ask" onClick={askPage}>
+            <Glyph name="question" size={16} />
+            {state.page}쪽 질문
+          </button>
+          {/* Hidden, not removed, while the panel is open: closing it gives the focus back to this button. */}
+          <button
+            type="button"
+            className="icon-button"
+            hidden={chatOpen}
+            aria-label="패널 열기"
+            title="패널 열기 (요약 · AI 튜터 · 녹취)"
+            onClick={() => setChatOpen(true)}
+          >
+            <Glyph name="panelRight" />
           </button>
         </div>
 
@@ -943,30 +999,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             </div>
           </section>
         </div>
-
-        {paged(material) && (
-          <section className="card lecture-remarks" aria-label="교수님 말씀">
-            <h2>교수님 말씀 · {state.page}쪽</h2>
-            {transcripts.length === 0 ? (
-              <p className="muted">이 강의의 수업 녹취를 올리면 쪽마다 교수님이 하신 말이 붙습니다.</p>
-            ) : onPageRemarks.length === 0 ? (
-              <p className="muted">이 쪽에 붙은 말이 없습니다.</p>
-            ) : (
-              <RemarkList remarks={onPageRemarks} />
-            )}
-            <h3>수업 녹취</h3>
-            <MaterialTranscripts
-              materialId={material.id}
-              config={config}
-              transcripts={material.transcripts}
-              keys={keys}
-              provider={provider}
-              providerLabel={providerLabel}
-              onProvider={setProvider}
-              refresh={loadMaterial}
-            />
-          </section>
-        )}
       </div>
 
       {askAt && (
@@ -984,20 +1016,66 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
       {chatOpen && !sheet && chatBar}
       {chatOpen && (
-        <ChatPanel
-          material={material}
-          page={state.page}
-          keys={keys}
-          providerLabel={providerLabel}
-          isLocal={(name) => config.providers.some((p) => p.name === name && p.local)}
-          drafts={drafts}
-          onDrafts={setDrafts}
-          focus={askFocus}
-          onOpenPage={(page) => dispatch({ type: 'open-page', page })}
-          onClose={() => setChatOpen(false)}
+        <SidePanel
+          tabs={panelTabs}
+          tab={tab}
+          onTab={openTab}
           sheet={sheet}
-          attach={attach}
-        />
+          dirty={typed}
+          onClose={() => setChatOpen(false)}
+        >
+          <PanelBody id="summary" open={tab === 'summary'}>
+            <PageSummary
+              material={material}
+              title={note?.title || material.name}
+              blocks={blocks}
+              hasNote={note !== null}
+              page={state.page}
+              onOpen={(page) => dispatch({ type: 'open-page', page })}
+            />
+          </PanelBody>
+          <ChatPanel
+            material={material}
+            page={state.page}
+            keys={keys}
+            providerLabel={providerLabel}
+            isLocal={(name) => config.providers.some((p) => p.name === name && p.local)}
+            drafts={drafts}
+            onDrafts={setDrafts}
+            focus={askFocus}
+            onOpenPage={(page) => dispatch({ type: 'open-page', page })}
+            open={tab === 'tutor'}
+            onDirty={setTyped}
+            attach={attach}
+          />
+          {paged(material) && (
+            <PanelBody id="transcripts" open={tab === 'transcripts'}>
+              <section className="panel-section" aria-label="교수님 말씀">
+                <h2>교수님 말씀 · {state.page}쪽</h2>
+                {transcripts.length === 0 ? (
+                  <p className="muted">이 강의의 수업 녹취를 올리면 쪽마다 교수님이 하신 말이 붙습니다.</p>
+                ) : onPageRemarks.length === 0 ? (
+                  <p className="muted">이 쪽에 붙은 말이 없습니다.</p>
+                ) : (
+                  <RemarkList remarks={onPageRemarks} />
+                )}
+              </section>
+              <section className="panel-section" aria-label="수업 녹취">
+                <h2>수업 녹취</h2>
+                <MaterialTranscripts
+                  materialId={material.id}
+                  config={config}
+                  transcripts={material.transcripts}
+                  keys={keys}
+                  provider={provider}
+                  providerLabel={providerLabel}
+                  onProvider={setProvider}
+                  refresh={loadMaterial}
+                />
+              </section>
+            </PanelBody>
+          )}
+        </SidePanel>
       )}
     </div>
   );
@@ -1014,15 +1092,22 @@ function blockLabel(block: NoteBlock): string {
     .trim();
 }
 
-/** The pages of the lecture in the app's sidebar, each with what its note is about; the one on screen is marked. */
-function PageIndex({
+/**
+ * The panel's summary: the note's title and every page of the lecture with what its note is about; the one on screen
+ * is marked, and a press opens a page.
+ */
+function PageSummary({
   material,
+  title,
   blocks,
+  hasNote,
   page,
   onOpen,
 }: {
   material: MaterialDetail;
+  title: string;
   blocks: readonly NoteBlock[];
+  hasNote: boolean;
   page: number;
   onOpen: (page: number) => void;
 }) {
@@ -1038,24 +1123,29 @@ function PageIndex({
   }, [page]);
 
   return (
-    <nav className="page-index" aria-label="강의 쪽">
-      <a className="page-index-course" href={`#/courses/${material.course_id}`}>
-        {material.course_name}
-      </a>
-      <strong className="page-index-name">{material.name}</strong>
-      {material.pages > 0 && (
-        <ol ref={list}>
-          {Array.from({ length: material.pages }, (_, i) => i + 1).map((p) => (
-            <li key={p}>
-              <button type="button" aria-current={p === page ? 'page' : undefined} onClick={() => onOpen(p)}>
-                <span className="page-index-number">{p}</span>
-                <span className="page-index-label">{labels.get(p) || `${p}쪽`}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+    <div className="page-summary">
+      <h2 className="page-summary-title">{title}</h2>
+      {!hasNote && (
+        <p className="muted">
+          정리 노트가 아직 없습니다. 가운데 "정리 노트" 탭에서 만들면 쪽마다 무엇을 다루는지 여기에 보입니다.
+        </p>
       )}
-    </nav>
+      {material.pages > 0 && (
+        <nav className="page-index" aria-label="쪽별 정리">
+          <h3 className="panel-label">쪽별 정리</h3>
+          <ol ref={list}>
+            {Array.from({ length: material.pages }, (_, i) => i + 1).map((p) => (
+              <li key={p}>
+                <button type="button" aria-current={p === page ? 'page' : undefined} onClick={() => onOpen(p)}>
+                  <span className="page-index-number">{p}</span>
+                  <span className="page-index-label">{labels.get(p) || `${p}쪽`}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
+    </div>
   );
 }
 

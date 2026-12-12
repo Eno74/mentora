@@ -15,14 +15,15 @@ import type {
 } from './model.ts';
 import { Menu, type MenuItem } from './Menu.tsx';
 import { Notes } from './Notes.tsx';
-import { CloseButton, useDismiss } from './popup.tsx';
+import { useDismiss } from './popup.tsx';
+import { PanelBody } from './SidePanel.tsx';
 import { Glyph } from './shell.tsx';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
 
 /**
- * The AI chat beside a lecture. It shows one conversation (a session) and, from the tree button, the session tree of
- * the material: every session of the material, whatever page it was started on.
+ * The AI tutor, a tab of the lecture's panel. It shows one conversation (a session) and, from the tree button, the
+ * session tree of the material: every session of the material, whatever page it was started on.
  *
  * Opening the material opens the conversation talked in last in it, or a new one. Turning pages changes neither the
  * tree nor the conversation; a new conversation starts on the page on screen, which its node shows.
@@ -37,8 +38,8 @@ export function ChatPanel({
   onDrafts,
   focus,
   onOpenPage,
-  onClose,
-  sheet,
+  open: shown,
+  onDirty,
   attach,
 }: {
   material: MaterialDetail;
@@ -54,9 +55,10 @@ export function ChatPanel({
   /** Grows when the question box should take the focus. */
   focus: number;
   onOpenPage: (page: number) => void;
-  onClose: () => void;
-  /** Shown as a sheet over the lecture instead of beside it. */
-  sheet: boolean;
+  /** The tab is open (it stays mounted while another tab is, keeping the conversation). */
+  open: boolean;
+  /** Says whether a question is typed and not sent, so closing the sheet asks first. */
+  onDirty: (dirty: boolean) => void;
   /** What the + under the box can attach to the question (a region of the original, the page). */
   attach: MenuItem[];
 }) {
@@ -74,10 +76,9 @@ export function ChatPanel({
   const [suggestions, setSuggestions] = useState<MemorySuggestion[]>([]);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLElement>(null);
-  // As a sheet over the lecture it is a popup: a press outside it or Esc closes it, asking first if a question is typed.
-  useDismiss(panel, sheet, onClose, text.trim() !== '');
   const stick = useRef(true);
+  const dirty = text.trim() !== '';
+  useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   const key = keys.find((k) => k.provider === provider) ?? keys[0];
   const detailRef = useRef(detail);
@@ -272,54 +273,51 @@ export function ChatPanel({
     localStorage.setItem(PROVIDER_KEY, name);
   };
 
-  return (
-    <aside ref={panel} id="chat-panel" className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'} aria-label="AI 대화">
-      <header className="chat-head">
-        <p className="crumb muted">
-          {material.course_name} / {material.name} / {page}쪽
-        </p>
-        <div className="title-row">
-          <h2>{mode === 'chat' ? 'AI 대화' : '세션 트리'}</h2>
-          <div className="actions">
-            <button
-              type="button"
-              className="button"
-              onClick={() => {
-                if (mode === 'chat') setReload((n) => n + 1);
-                setMode(mode === 'chat' ? 'tree' : 'chat');
-              }}
-            >
-              {mode === 'chat' ? '세션 트리' : '대화 보기'}
-            </button>
-            {!sheet && (
-              <button type="button" className="button" aria-label="AI 대화 닫기" onClick={onClose}>
-                ›
-              </button>
-            )}
-          </div>
-        </div>
-        {sheet && <CloseButton onClick={onClose} />}
-      </header>
+  const treeButton = (
+    <button
+      type="button"
+      className="button"
+      onClick={() => {
+        if (mode === 'chat') setReload((n) => n + 1);
+        setMode(mode === 'chat' ? 'tree' : 'chat');
+      }}
+    >
+      {mode === 'chat' ? '세션 트리' : '대화 보기'}
+    </button>
+  );
+  const suggest = (question: string) => {
+    setText(question);
+    input.current?.focus();
+  };
 
+  return (
+    <PanelBody id="tutor" open={shown}>
       {mode === 'tree' ? (
-        <SessionTree
-          sessions={sessions}
-          currentId={current?.session.id ?? null}
-          onOpen={open}
-          onOpenPage={onOpenPage}
-          onChanged={(deleted) => {
-            // The deleted conversation was on screen: its parent takes its place, or a new conversation.
-            if (deleted && deleted.id === sessionId) setSessionId(deleted.parent_id || null);
-            setReload((n) => n + 1);
-          }}
-        />
+        <>
+          <div className="chat-session-row">
+            <h3>세션 트리</h3>
+            {treeButton}
+          </div>
+          <SessionTree
+            sessions={sessions}
+            currentId={current?.session.id ?? null}
+            onOpen={open}
+            onOpenPage={onOpenPage}
+            onChanged={(deleted) => {
+              // The deleted conversation was on screen: its parent takes its place, or a new conversation.
+              if (deleted && deleted.id === sessionId) setSessionId(deleted.parent_id || null);
+              setReload((n) => n + 1);
+            }}
+          />
+        </>
       ) : (
         <>
           <div className="chat-session-row">
             <h3>{current?.session.title ?? '새 대화'}</h3>
             <button type="button" className="button" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)}>
-              이 자료의 세션 {sessions?.length ?? 0}
+              세션 {sessions?.length ?? 0}
             </button>
+            {treeButton}
           </div>
           {listOpen && (
             <ul className="list chat-list">
@@ -403,11 +401,26 @@ export function ChatPanel({
               </p>
             )}
             {!current && own.length === 0 && !answering && (
-              <p className="muted">
-                이 강의에 대해 묻고 싶은 것을 쓰세요. 새 대화는 지금 보는 {page}쪽에서 시작한 세션으로 세션 트리에
-                남습니다. 원문이나 노트에서 글을 드래그하거나 원문에서 영역을 잘라 "질문하기"를 누르면 그 부분이 질문에
-                붙습니다.
-              </p>
+              <div className="chat-empty">
+                <h3>무엇이든 물어보세요</h3>
+                <ul className="chat-suggestions" aria-label="질문 예">
+                  {[
+                    `${page}쪽 핵심 개념을 표로 정리해 줘`,
+                    `${page}쪽에서 시험에 나올 만한 부분을 알려 줘`,
+                    `${page}쪽을 예시와 함께 쉽게 설명해 줘`,
+                  ].map((q) => (
+                    <li key={q}>
+                      <button type="button" className="chat-suggestion" onClick={() => suggest(q)}>
+                        {q}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted">
+                  새 대화는 지금 보는 {page}쪽에서 시작한 세션으로 세션 트리에 남습니다. 원문이나 노트에서 글을
+                  드래그하거나 원문에서 영역을 잘라 "질문하기"를 누르면 그 부분이 질문에 붙습니다.
+                </p>
+              </div>
             )}
           </div>
 
@@ -500,7 +513,7 @@ export function ChatPanel({
           </form>
         </>
       )}
-    </aside>
+    </PanelBody>
   );
 }
 

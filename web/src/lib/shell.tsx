@@ -1,25 +1,16 @@
 import { createContext } from 'react';
 
 /**
- * A place in the app's sidebar a page can fill with a list of its own (the lecture's pages). Null on a narrow screen's
- * top bar and before the sidebar is mounted.
+ * A page tells the app which course it belongs to when its address does not say (a lecture: #/materials/7), so the
+ * course's channel list is shown beside it.
  */
-export const SidebarSlot = createContext<HTMLElement | null>(null);
+export const ShellCourse = createContext<(courseId: number) => void>(() => {});
 
 /**
- * The lecture folds the sidebar away so the PDF and the note have the whole window; `open` brings it back. Null where
- * the sidebar is never folded.
+ * The lecture folds the channel list away so the PDF and the note have the window; `open` brings it back. Null where
+ * the list is never folded.
  */
 export const SidebarFold = createContext<{ folded: boolean; open: () => void } | null>(null);
-
-export function PanelIcon() {
-  return (
-    <svg className="icon" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
-      <rect x="3" y="4" width="14" height="12" rx="2.5" />
-      <path d="M8 4v12" />
-    </svg>
-  );
-}
 
 const stroke = {
   fill: 'none',
@@ -36,43 +27,6 @@ export function LogoMark() {
       <rect width="28" height="28" rx="8" fill="currentColor" />
       <path d="M7 9.2c2.6-.9 4.9-.6 7 1v10c-2.1-1.6-4.4-1.9-7-1z" />
       <path d="M21 9.2c-2.6-.9-4.9-.6-7 1v10c2.1-1.6 4.4-1.9 7-1z" opacity=".72" />
-    </svg>
-  );
-}
-
-export function CoursesIcon() {
-  return (
-    <svg className="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
-      <path d="M3 4.5c2.4-.8 4.7-.5 7 1.2v10.5c-2.3-1.7-4.6-2-7-1.2z" />
-      <path d="M17 4.5c-2.4-.8-4.7-.5-7 1.2v10.5c2.3-1.7 4.6-2 7-1.2z" />
-    </svg>
-  );
-}
-
-export function PlannerIcon() {
-  return (
-    <svg className="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
-      <rect x="3" y="4" width="14" height="13" rx="2.5" />
-      <path d="M3 8.5h14M7 2.5v3M13 2.5v3M7.5 12.5l1.8 1.8 3.4-3.4" />
-    </svg>
-  );
-}
-
-export function InboxIcon() {
-  return (
-    <svg className="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
-      <path d="M3 11.5 5 4.5h10l2 7v4a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5z" />
-      <path d="M3 11.5h4l1 2h4l1-2h4" />
-    </svg>
-  );
-}
-
-export function SettingsIcon() {
-  return (
-    <svg className="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
-      <path d="M3 6h7M14 6h3M3 14h2M9 14h8" />
-      <circle cx="12" cy="6" r="2" />
-      <circle cx="7" cy="14" r="2" />
     </svg>
   );
 }
@@ -124,6 +78,84 @@ const glyphs = {
     </>
   ),
   check: <path d="M5 10.5l3.2 3.2L15 7" />,
+  home: (
+    <>
+      <path d="M3.5 9 10 3.5 16.5 9v7a1 1 0 0 1-1 1h-3v-5h-5v5h-3a1 1 0 0 1-1-1z" />
+    </>
+  ),
+  inbox: (
+    <>
+      <path d="M3 11.5 5 4.5h10l2 7v4a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5z" />
+      <path d="M3 11.5h4l1 2h4l1-2h4" />
+    </>
+  ),
+  calendar: (
+    <>
+      <rect x="3" y="4" width="14" height="13" rx="2.5" />
+      <path d="M3 8.5h14M7 2.5v3M13 2.5v3" />
+    </>
+  ),
+  today: (
+    <>
+      <rect x="3" y="4" width="14" height="13" rx="2.5" />
+      <path d="M3 8.5h14M7 2.5v3M13 2.5v3M7.5 12.5l1.8 1.8 3.4-3.4" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="10" cy="10" r="7" />
+      <path d="M10 6v4l2.5 2" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M3 6h7M14 6h3M3 14h2M9 14h8" />
+      <circle cx="12" cy="6" r="2" />
+      <circle cx="7" cy="14" r="2" />
+    </>
+  ),
+  hash: <path d="M8 3.5 6.5 16.5M13.5 3.5 12 16.5M4 7.5h12.5M3.5 12.5H16" />,
+  list: <path d="M8 5.5h9M8 10h9M8 14.5h9M3.5 5.5h1M3.5 10h1M3.5 14.5h1" />,
+  mic: (
+    <>
+      <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
+      <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />
+    </>
+  ),
+  question: (
+    <>
+      <circle cx="10" cy="10" r="7" />
+      <path d="M8 8a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.2v.5M10 14v.01" />
+    </>
+  ),
+  back: <path d="M15.5 10h-11M9 5.5 4.5 10 9 14.5" />,
+  menu: <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />,
+  panelLeft: (
+    <>
+      <rect x="3" y="4" width="14" height="12" rx="2.5" />
+      <path d="M8 4v12" />
+    </>
+  ),
+  panelRight: (
+    <>
+      <rect x="3" y="4" width="14" height="12" rx="2.5" />
+      <path d="M12 4v12" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="10" cy="10" r="3.25" />
+      <path d="M10 2.5v1.5M10 16v1.5M2.5 10H4M16 10h1.5M4.7 4.7l1 1M14.3 14.3l1 1M15.3 4.7l-1 1M5.7 14.3l-1 1" />
+    </>
+  ),
+  moon: <path d="M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z" />,
+  monitor: (
+    <>
+      <rect x="2.5" y="3.5" width="15" height="10" rx="2" />
+      <path d="M7 17h6M10 13.5V17" />
+    </>
+  ),
+  logout: <path d="M8 4H5a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 5 16h3M12.5 6.5 16 10l-3.5 3.5M16 10H8" />,
   chevron: <path d="M6 8l4 4 4-4" />,
   plus: <path d="M10 4.5v11M4.5 10h11" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
