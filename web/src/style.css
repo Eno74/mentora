@@ -3455,6 +3455,39 @@ html.resizing * {
   color: var(--danger);
 }
 
+.note-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.note-head-version {
+  font-weight: 650;
+}
+
+.note-head-progress {
+  font-size: 0.85em;
+}
+
+.note-head-edit {
+  margin-left: auto;
+}
+
+.note-menu {
+  width: min(30rem, calc(100vw - 2rem));
+}
+
+.note-menu-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.note-menu .field,
+.note-menu .inline-form {
+  margin-top: 0.75rem;
+}
+
 .material-menu-form {
   display: grid;
   gap: 0.75rem;
