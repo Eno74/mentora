@@ -97,6 +97,12 @@ func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStat
 	def := defaultLMSSchedule()
 	st := LMSStatus{Available: s.Box != nil, SyncWeekday: def.Weekday, SyncTime: dayClock(def.Minute), TimeZone: def.Zone,
 		Courses: []LMSCourseView{}, Deadlines: []LMSItemView{}, Notices: []LMSItemView{}, Links: []LMSItemView{}, Captions: []LMSItemView{}}
+	// The job first: a job that ends after the connection was read would
+	// leave the outcome of the run before it on a status that is not busy.
+	job, busy, err := s.lmsRunning(ctx, us)
+	if err != nil {
+		return st, err
+	}
 	c, err := us.LMSConnection(ctx)
 	if errors.Is(err, store.ErrNotFound) {
 		return st, nil
@@ -120,9 +126,7 @@ func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStat
 	if st.Problem == "canceled" {
 		st.Problem = ""
 	}
-	if job, busy, err := s.lmsRunning(ctx, us); err != nil {
-		return st, err
-	} else if busy {
+	if busy {
 		st.Busy, st.Done, st.Total = strings.TrimPrefix(job.Kind, "lms_"), c.Done, c.Total
 		st.Problem = ""
 	}
