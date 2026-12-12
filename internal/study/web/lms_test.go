@@ -283,6 +283,115 @@ func TestLMSConnectSyncAndDisconnect(t *testing.T) {
 	}
 }
 
+// The sync enters each course's classroom: the files of its weeks become
+// materials in those weeks of the course, its online lectures are listed by
+// week on the course's home, its dated items wait as deadlines. A course
+// whose classroom shows another course is skipped, with the reason beside
+// it, and the other courses go on.
+func TestLMSClassroomWeeks(t *testing.T) {
+	e := newEnv(t)
+	alice := e.signIn("alice@example.com")
+	ctx := context.Background()
+	us := e.svc.Store.ForUser(alice.userID)
+	site := lmstest.NewILOS([]lmstest.ILOSCourse{
+		{KJ: "A20993109829011001", Name: "자료구조", Code: "109829-01",
+			Weeks: []lmstest.ILOSWeek{
+				{Week: 1, Activities: []lmstest.ILOSActivity{
+					{Menu: "lecture_material", ID: "701", Title: "1주 강의노트",
+						Files: []lmstest.ILOSFile{{Seq: "41", Name: "1주 강의노트.txt", Data: longText("스택은 나중에 넣은 것을 먼저 꺼낸다.")}}},
+					{Menu: "lecture_weeks", ID: "801", Title: "1주 동영상: 스택"},
+				}},
+				{Week: 2, Activities: []lmstest.ILOSActivity{
+					{Menu: "report", ID: "501", Title: "과제 2", Info: "2099.03.09 ~ 2099.03.16 23:59",
+						Files: []lmstest.ILOSFile{{Seq: "42", Name: "과제2 안내.txt", Data: longText("큐를 배열 하나로 만들어 보라.")}}},
+					{Menu: "test", ID: "601", Title: "퀴즈 1", Info: "2099.03.12 10:00 ~ 2099.03.12 10:30"},
+				}},
+			},
+			Notices: []lmstest.ILOSPost{{ID: "9001", Title: "휴강 안내", Date: "2099-03-10",
+				Files: []lmstest.ILOSFile{{Seq: "43", Name: "휴강.txt", Data: longText("다음 주 화요일 수업은 쉰다.")}}}},
+		},
+		{KJ: "A20993100001022002", Name: "운영체제", Code: "100001-02",
+			Weeks: []lmstest.ILOSWeek{{Week: 3, Activities: []lmstest.ILOSActivity{
+				{Menu: "lecture_material", ID: "711", Title: "3주 자료", Files: []lmstest.ILOSFile{{Seq: "51", Name: "OS 3주.txt", Data: longText("프로세스와 스레드")}}},
+			}}},
+		},
+	}, nil)
+	defer site.Close()
+
+	st := alice.lmsOK(http.MethodPost, "/api/lms/connect", map[string]any{"url": site.URL + "/ilos/main/main_form.acl", "username": site.User, "password": site.Password})
+	ds, osc := lmsCourseOf(t, st, "자료구조"), lmsCourseOf(t, st, "운영체제")
+	if ds.Files != 3 || osc.Files != 1 {
+		t.Fatalf("files found by the scan: %+v", st.Courses)
+	}
+	alice.lmsOK(http.MethodPut, "/api/lms/courses", map[string]any{"courses": []map[string]any{
+		{"id": ds.ID, "selected": true, "course_id": -1}, {"id": osc.ID, "selected": true, "course_id": -1},
+	}})
+	st = alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	if st.Problem != "" {
+		t.Fatalf("after the sync: %+v", st)
+	}
+	ds, osc = lmsCourseOf(t, st, "자료구조"), lmsCourseOf(t, st, "운영체제")
+	if got := alice.materialNames(ds.CourseID); !slices.Equal(got, []string{"1주 강의노트.txt", "과제2 안내.txt", "휴강.txt"}) {
+		t.Errorf("materials = %q", got)
+	}
+	// Each file of a week is in that week of the course; a notice's is in none.
+	weeks := func(course int64) []string {
+		ms, err := us.Materials(ctx, course)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[int64]string{}
+		for _, m := range ms {
+			names[m.ID] = m.Name
+		}
+		var out []string
+		for _, w := range alice.courseHome(course).Weeks {
+			for _, id := range w.MaterialIDs {
+				out = append(out, fmt.Sprintf("%d:%s", w.Week, names[id]))
+			}
+		}
+		return out
+	}
+	if got := weeks(ds.CourseID); !slices.Equal(got, []string{"1:1주 강의노트.txt", "2:과제2 안내.txt"}) {
+		t.Errorf("weeks of 자료구조 = %q", got)
+	}
+	if got := weeks(osc.CourseID); !slices.Equal(got, []string{"3:OS 3주.txt"}) {
+		t.Errorf("weeks of 운영체제 = %q", got)
+	}
+	if got := alice.courseHome(ds.CourseID).LMSVideos; !slices.Equal(got, []store.LMSVideo{{Week: 1, Title: "1주 동영상: 스택"}}) {
+		t.Errorf("videos = %+v", got)
+	}
+	var deadlines []string
+	for _, dl := range st.Deadlines {
+		deadlines = append(deadlines, dl.Kind+" "+dl.Title+"@"+dl.At)
+	}
+	if !slices.Equal(deadlines, []string{"quiz 퀴즈 1@2099-03-12 10:30", "assignment 과제 2@2099-03-16 23:59"}) {
+		t.Errorf("deadlines = %q", deadlines)
+	}
+
+	// The classroom of 운영체제 does not open (the session stays on
+	// 자료구조): it is skipped and says why; 자료구조 is read as before.
+	site.SetStuck("A20993100001022002", true)
+	st = alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	ds, osc = lmsCourseOf(t, st, "자료구조"), lmsCourseOf(t, st, "운영체제")
+	if st.Problem != "lms_wrong_course" || osc.Problem != "lms_wrong_course" || ds.Problem != "" {
+		t.Errorf("a classroom of another course: %q, 운영체제 %q, 자료구조 %q", st.Problem, osc.Problem, ds.Problem)
+	}
+	if got := alice.materialNames(osc.CourseID); !slices.Equal(got, []string{"OS 3주.txt"}) {
+		t.Errorf("materials of the skipped course = %q", got)
+	}
+	site.SetStuck("A20993100001022002", false)
+	st = alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	if osc = lmsCourseOf(t, st, "운영체제"); st.Problem != "" || osc.Problem != "" {
+		t.Errorf("after the classroom opens again: %q, %q", st.Problem, osc.Problem)
+	}
+	for _, r := range site.Requests() {
+		if strings.Contains(r, "online") || strings.Contains(r, "logout") {
+			t.Errorf("the LMS got %q", r)
+		}
+	}
+}
+
 // A sealed session copied into another user's row does not open there.
 func TestLMSSealedSessionIsBoundToItsUser(t *testing.T) {
 	e := newEnv(t)

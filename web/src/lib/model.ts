@@ -186,6 +186,8 @@ export interface LmsCourse {
   suggested: number;
   files: number;
   imported: number;
+  /** Why the course's last read failed (a code); the other courses went on. */
+  problem?: string;
 }
 
 export interface LmsItem {
@@ -318,6 +320,13 @@ export interface CourseHomeDetail extends CourseDetail {
   marks: Marks;
   /** The course's newest reading place, for "이어서 공부하기"; null before any reading. */
   last_place: ReadingPlace | null;
+  /** Online lectures of the course's weeks in the school LMS: only their titles are read, never their pages. */
+  lms_videos: LmsVideo[];
+}
+
+export interface LmsVideo {
+  week: number;
+  title: string;
 }
 
 export interface SyllabusImport {

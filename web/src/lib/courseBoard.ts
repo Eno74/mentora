@@ -2,10 +2,10 @@
 // above them and the semester the course is in. Pure, so the page only draws it.
 import { addDays, daysBetween } from './dates.ts';
 import { isActive } from './messages.ts';
-import type { CourseEvent, CourseHomeDetail, Job, Material, Transcript } from './model.ts';
+import type { CourseEvent, CourseHomeDetail, Job, LmsVideo, Material, Transcript } from './model.ts';
 
 /** What the filter chips pick: an item's types. A material with a lecture note is also a note, with a transcript also a transcript. */
-export type ItemType = 'material' | 'note' | 'transcript' | 'assignment' | 'exam';
+export type ItemType = 'material' | 'note' | 'transcript' | 'assignment' | 'exam' | 'video';
 /** 'active': a job of the item is running. 'open': checkable and not checked yet. */
 export type ItemStatus = 'active' | 'open';
 
@@ -15,6 +15,7 @@ export const ITEM_TYPES: Record<ItemType, string> = {
   transcript: '녹취',
   assignment: '과제',
   exam: '시험',
+  video: '영상',
 };
 export const ITEM_STATUSES: Record<ItemStatus, string> = { active: '진행 중', open: '안 끝남' };
 
@@ -31,7 +32,9 @@ export type BoardItem =
       active: boolean;
     }
   | { kind: 'summary'; key: string; job: Job; types: ItemType[]; active: boolean }
-  | { kind: 'event'; key: string; event: CourseEvent; done: boolean; types: ItemType[]; active: boolean };
+  | { kind: 'event'; key: string; event: CourseEvent; done: boolean; types: ItemType[]; active: boolean }
+  /** An online lecture of the school LMS: its title and week only. */
+  | { kind: 'video'; key: string; video: LmsVideo; types: ItemType[]; active: boolean };
 
 export interface BoardSection {
   /** 0 for what belongs to no week. */
@@ -51,8 +54,9 @@ function eventType(e: CourseEvent): ItemType[] {
 }
 
 /**
- * The course's weeks in order, each with its materials, the summary notes made from them and the events dated in it,
- * and a last section (week 0) with what no week holds. Weeks with nothing in them are kept: the syllabus names them.
+ * The course's weeks in order, each with its materials, the summary notes made from them, the events dated in it and
+ * the school LMS's online lectures of that week, and a last section (week 0) with what no week holds. Weeks with
+ * nothing in them are kept: the syllabus names them. A week the table lacks but an online lecture names is added.
  */
 export function boardSections(course: CourseHomeDetail): BoardSection[] {
   const studied = new Set(course.marks.materials);
@@ -86,7 +90,18 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
     active: false,
   });
 
-  const weeks = [...course.weeks].sort((a, b) => a.week - b.week);
+  const videosByWeek = new Map<number, BoardItem[]>();
+  course.lms_videos.forEach((v, i) => {
+    const list = videosByWeek.get(v.week) ?? [];
+    list.push({ kind: 'video', key: `${v.week}:v${i}`, video: v, types: ['video'], active: false });
+    videosByWeek.set(v.week, list);
+  });
+  const tableWeeks = new Set(course.weeks.map((w) => w.week));
+  const videoWeeks = [...videosByWeek.keys()].filter((w) => w > 0 && !tableWeeks.has(w));
+  const weeks = [
+    ...course.weeks,
+    ...videoWeeks.map((week) => ({ week, date: '', topic: '', question: '', material_ids: [] })),
+  ].sort((a, b) => a.week - b.week);
   const placedMaterials = new Set<number>();
   const placedEvents = new Set<number>();
   const placedJobs = new Set<number>();
@@ -115,6 +130,7 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
         }
       }
     }
+    items.push(...(videosByWeek.get(w.week) ?? []));
     return { week: w.week, from: w.date, to, topic: w.topic, question: w.question, items };
   });
 
@@ -122,6 +138,7 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
     ...course.material_list.filter((m) => !placedMaterials.has(m.id)).map((m) => materialItem(m, 0)),
     ...summaries.filter((j) => !placedJobs.has(j.id)).map((j) => summaryItem(j, 0)),
     ...course.events.filter((e) => !placedEvents.has(e.id)).map(eventItem),
+    ...(videosByWeek.get(0) ?? []),
   ];
   if (rest.length > 0) sections.push({ week: 0, from: '', to: '', topic: '', question: '', items: rest });
   return sections;
@@ -134,7 +151,7 @@ export function itemMatches(item: BoardItem, types: ReadonlySet<ItemType>, statu
   if (statuses.has('open')) {
     if (item.kind === 'material' && item.studied) return false;
     if (item.kind === 'event' && item.done) return false;
-    if (item.kind === 'summary') return false;
+    if (item.kind === 'summary' || item.kind === 'video') return false;
   }
   return true;
 }

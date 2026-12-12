@@ -70,11 +70,30 @@ type ILOSPost struct {
 	Files []ILOSFile
 }
 
+// ILOSActivity is an item of a week of the classroom, by its menu: a lecture
+// material ("lecture_material"), an assignment ("report"), an exam or quiz
+// ("test"), a survey ("survey"), an online lecture ("lecture_weeks").
+type ILOSActivity struct {
+	Menu, ID, Title string
+	// Info is the dates the week's list shows of it.
+	Info string
+	// Due is the due date an assignment's own page shows.
+	Due   string
+	Files []ILOSFile
+}
+
+// ILOSWeek is a week of the classroom ("3주").
+type ILOSWeek struct {
+	Week       int
+	Activities []ILOSActivity
+}
+
 // ILOSCourse is a course of the stand-in.
 type ILOSCourse struct {
 	KJ, Name, Code, Professor string
 	Posts                     []ILOSPost
 	Notices                   []ILOSPost
+	Weeks                     []ILOSWeek
 	// OldList shows the course in the older main page's way (an em with a
 	// kj attribute holding the name and number as lines) instead of a card.
 	OldList bool
@@ -89,17 +108,21 @@ type ILOSTodo struct {
 // LMS_SESSIONID; only the value Session is signed in. Its sign-in form takes
 // the account User / Password and sets that cookie; with Verify it asks for
 // a code instead.
+//
+// A session has one current course, set by eclass_room2.acl; the classroom
+// and everything in it (lists, posts, attachments, downloads) are of that
+// course only, as on the real site.
 type ILOS struct {
 	*httptest.Server
 	Log
 	Session        string
 	User, Password string
 	Verify         bool
-
-	mu      sync.Mutex
-	courses []ILOSCourse
-	todos   []ILOSTodo
-	current string // the session's current course (KJKEY)
+	mu             sync.Mutex
+	stuck          map[string]bool
+	courses        []ILOSCourse
+	todos          []ILOSTodo
+	current        string // the session's current course (KJKEY)
 }
 
 // NewILOS starts an ILOS site with the courses and deadlines.
@@ -116,6 +139,17 @@ func (s *ILOS) SetCourses(courses []ILOSCourse, todos []ILOSTodo) {
 	s.courses, s.todos = courses, todos
 }
 
+// SetStuck makes entering the course be answered as done while the session
+// keeps its current course (stuck), or work again.
+func (s *ILOS) SetStuck(kj string, stuck bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stuck == nil {
+		s.stuck = map[string]bool{}
+	}
+	s.stuck[kj] = stuck
+}
+
 // Cookie is the session cookie of a signed-in student.
 func (s *ILOS) Cookie() (name, value string) { return "LMS_SESSIONID", s.Session }
 
@@ -128,6 +162,104 @@ func (s *ILOS) course(kj string) (ILOSCourse, bool) {
 		}
 	}
 	return ILOSCourse{}, false
+}
+
+// currentCourse is the session's current course.
+func (s *ILOS) currentCourse() (ILOSCourse, string) {
+	s.mu.Lock()
+	kj := s.current
+	s.mu.Unlock()
+	c, _ := s.course(kj)
+	return c, kj
+}
+
+// activity is an item of the current course's weeks of a menu.
+func (s *ILOS) activity(menu, id string) (ILOSActivity, bool) {
+	c, _ := s.currentCourse()
+	for _, w := range c.Weeks {
+		for _, a := range w.Activities {
+			if a.Menu == menu && a.ID == id {
+				return a, true
+			}
+		}
+	}
+	return ILOSActivity{}, false
+}
+
+// attachments are the files of the current course's post with the content
+// sequence seq: C a post of the material board, N a notice, M a lecture
+// material, R an assignment, S the student's own submission of one.
+func (s *ILOS) attachments(seq string) ([]ILOSFile, bool) {
+	c, _ := s.currentCourse()
+	if seq == "" {
+		return nil, false
+	}
+	id := seq[1:]
+	switch seq[0] {
+	case 'C', 'N':
+		posts := c.Posts
+		if seq[0] == 'N' {
+			posts = c.Notices
+		}
+		for _, p := range posts {
+			if p.ID == id {
+				return p.Files, true
+			}
+		}
+	case 'M':
+		a, ok := s.activity("lecture_material", id)
+		return a.Files, ok
+	case 'R':
+		a, ok := s.activity("report", id)
+		return a.Files, ok
+	case 'S':
+		if _, ok := s.activity("report", id); ok {
+			return []ILOSFile{{Seq: "S" + id, Name: "내 제출물.pdf", Data: []byte("%PDF-1.4 mine")}}, true
+		}
+	}
+	return nil, false
+}
+
+// file is a downloadable attachment of the current course.
+func (s *ILOS) file(seq string) (ILOSFile, bool) {
+	c, _ := s.currentCourse()
+	var seqs []string
+	for _, p := range c.Posts {
+		seqs = append(seqs, "C"+p.ID)
+	}
+	for _, p := range c.Notices {
+		seqs = append(seqs, "N"+p.ID)
+	}
+	for _, w := range c.Weeks {
+		for _, a := range w.Activities {
+			seqs = append(seqs, "M"+a.ID, "R"+a.ID, "S"+a.ID)
+		}
+	}
+	for _, cs := range seqs {
+		files, _ := s.attachments(cs)
+		for _, f := range files {
+			if f.Seq == seq && !f.PreviewOnly {
+				return f, true
+			}
+		}
+	}
+	return ILOSFile{}, false
+}
+
+// fileScript is the script of a post's page that asks for its attachments.
+func fileScript(kj, contentSeq string) string {
+	return fmt.Sprintf(`<script>
+$.ajax({
+  url: "/ilos/co/efile_list.acl",
+  data: {
+    ud : "20261234",
+    ky : "%s",
+    pf_st_flag : "2",
+    CONTENT_SEQ : "%s",
+    encoding : "utf-8"
+  }
+});
+</script>`, kj, contentSeq)
 }
 
 func (s *ILOS) serve(w http.ResponseWriter, r *http.Request) {
@@ -189,60 +321,112 @@ func (s *ILOS) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.mu.Lock()
-		s.current = kj
+		if !s.stuck[kj] {
+			s.current = kj
+		}
 		s.mu.Unlock()
 		fmt.Fprintf(w, `{"isError":false,"returnURL":%q}`, r.Form.Get("returnURI"))
 	case r.Method == http.MethodGet && r.URL.Path == "/ilos/cls/st/submain/submain_form.acl":
-		s.mu.Lock()
-		kj := s.current
-		s.mu.Unlock()
-		c, _ := s.course(kj)
+		c, kj := s.currentCourse()
 		fmt.Fprintf(w, `<html><body><a href="/ilos/lo/logout.acl">로그아웃</a><div class="lecture_title">%s</div>
+<form name="roomForm"><input type="hidden" name="KJKEY" value="%s"></form>
 <a href="/ilos/cls/st/board/open_material_list_form.acl?ARTL_GRP_ID=%s">강의자료</a>
-<a href="/ilos/cls/st/online/online_view_form.acl?m=lecture_weeks&n=1">1주차 온라인 학습</a></body></html>`, html.EscapeString(c.Name), s.group(kj))
+<a href="/ilos/cls/st/online/online_view_form.acl?m=lecture_weeks&n=1">1주차 온라인 학습</a></body></html>`, html.EscapeString(c.Name), kj, s.group(kj))
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/board/open_material_list.acl":
-		s.mu.Lock()
-		kj := s.current
-		s.mu.Unlock()
-		c, _ := s.course(kj)
+		c, kj := s.currentCourse()
 		if r.Form.Get("ARTL_GRP_ID") != s.group(kj) {
 			fmt.Fprint(w, `<p>잘못된 요청</p>`)
 			return
 		}
 		writePosts(w, c.Posts, "materialViewPop")
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/board/open_material_view_pop.acl":
-		post, ok := s.post(r.Form.Get("ARTL_NUM"))
+		c, kj := s.currentCourse()
+		for _, post := range c.Posts {
+			if post.ID == r.Form.Get("ARTL_NUM") {
+				fmt.Fprintf(w, `<div class="question_title">%s</div>%s`, html.EscapeString(post.Title), fileScript(kj, "C"+post.ID))
+				return
+			}
+		}
+		fmt.Fprint(w, `<p>없는 글</p>`)
+	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/activity/activity_list.acl":
+		c, _ := s.currentCourse()
+		var b strings.Builder
+		b.WriteString(`<div id="class_activity_list">`)
+		for _, wk := range c.Weeks {
+			fmt.Fprintf(&b, `<div class="activity_week" data-week="%d"><span class="font_headline4">%d주</span></div>`, wk.Week, wk.Week)
+			for _, a := range wk.Activities {
+				// Lecture materials carry their menu and number in the id,
+				// the rest only in the onclick, as both are seen.
+				id := ""
+				if a.Menu == "lecture_material" {
+					id = fmt.Sprintf(` id="class_menu_%s_%s"`, a.Menu, a.ID)
+				}
+				fmt.Fprintf(&b, `<a class="activity activity_%s"%s onclick="viewActivityPage('%s', '%s', '%s', ''); return false;"><div class="activity_title">%s</div><div class="activity_info"><div class="activity_info_title">기간</div><div class="activity_info_text">%s</div></div></a>`,
+					a.Menu, id, c.KJ, a.Menu, a.ID, html.EscapeString(a.Title), html.EscapeString(a.Info))
+				if a.Menu == "lecture_weeks" {
+					fmt.Fprintf(&b, `<a href="/ilos/cls/st/online/online_view_form.acl?LECTURE_WEEKS=%s">보기</a>`, a.ID)
+				}
+			}
+		}
+		b.WriteString(`</div>`)
+		fmt.Fprint(w, b.String())
+	case r.Method == http.MethodGet && r.URL.Path == "/ilos/cls/st/material/lecture_material_view_form.acl":
+		_, kj := s.currentCourse()
+		a, ok := s.activity("lecture_material", r.Form.Get("ARTL_NUM"))
 		if !ok {
-			fmt.Fprint(w, `<p>없는 글</p>`)
+			fmt.Fprint(w, `<p>잘못된 요청</p>`)
 			return
 		}
-		fmt.Fprintf(w, `<div class="question_title">%s</div><script>
+		fmt.Fprintf(w, `<div class="view_title">%s</div>%s`, html.EscapeString(a.Title), fileScript(kj, "M"+a.ID))
+	case r.Method == http.MethodGet && r.URL.Path == "/ilos/cls/st/report/report_view_form.acl":
+		_, kj := s.currentCourse()
+		a, ok := s.activity("report", r.Form.Get("RT_SEQ"))
+		if !ok {
+			fmt.Fprint(w, `<p>잘못된 요청</p>`)
+			return
+		}
+		// The assignment's files, then the student's own submission, which
+		// the page's script names by a variable.
+		fmt.Fprintf(w, `<div class="view_title">%s</div><table class="bbsview"><tr><th>공개일</th><td>2026.03.02</td></tr><tr><th>마감일</th><td>%s</td></tr></table>%s
+<form id="submit_form"><div class="submit_info_box"></div></form><script>
+var content_seq = "S%s";
 $.ajax({
   url: "/ilos/co/efile_list.acl",
   data: {
     ud : "20261234",
     ky : "%s",
-    pf_st_flag : "2",
-    CONTENT_SEQ : "C%s",
-    encoding : "utf-8"
+    pf_st_flag : "1",
+    CONTENT_SEQ : content_seq,
+    TURNITIN_SEQ : ""
   }
 });
-</script>`, html.EscapeString(post.Title), s.current, post.ID)
+</script>`, html.EscapeString(a.Title), html.EscapeString(a.Due), fileScript(kj, "R"+a.ID), a.ID, kj)
+	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/notice/notice_view_pop.acl":
+		c, kj := s.currentCourse()
+		for _, n := range c.Notices {
+			if n.ID == r.Form.Get("ARTL_NUM") {
+				fmt.Fprintf(w, `<div class="view_title">%s</div>%s`, html.EscapeString(n.Title), fileScript(kj, "N"+n.ID))
+				return
+			}
+		}
+		fmt.Fprint(w, `<p>없는 글</p>`)
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/co/efile_list.acl":
-		post, ok := s.post(strings.TrimPrefix(r.Form.Get("CONTENT_SEQ"), "C"))
-		if !ok || r.Form.Get("ud") == "" {
+		_, kj := s.currentCourse()
+		seq := r.Form.Get("CONTENT_SEQ")
+		files, ok := s.attachments(seq)
+		if !ok || r.Form.Get("ud") == "" || r.Form.Get("ky") != kj {
 			fmt.Fprint(w, `<ul class="attach_list"></ul>`)
 			return
 		}
 		var b strings.Builder
 		b.WriteString(`<ul class="attach_list">`)
-		for _, f := range post.Files {
+		for _, f := range files {
 			if f.PreviewOnly {
 				fmt.Fprintf(&b, `<li><a class="icon_preview" href="/ilos/co/efile_preview.acl?FILE_SEQ=%s">%s</a></li>`, f.Seq, html.EscapeString(f.Name))
 				continue
 			}
-			fmt.Fprintf(&b, `<li><a class="file_down" href="/ilos/co/efile_download.acl?FILE_SEQ=%s&amp;CONTENT_SEQ=C%s&amp;ud=20261234">%s</a><span class="file_size">1 KB</span></li>`,
-				f.Seq, post.ID, html.EscapeString(f.Name))
+			fmt.Fprintf(&b, `<li><a class="file_down" href="/ilos/co/efile_download.acl?FILE_SEQ=%s&amp;CONTENT_SEQ=%s&amp;ud=20261234">%s</a><span class="file_size">1 KB</span></li>`,
+				f.Seq, seq, html.EscapeString(f.Name))
 		}
 		b.WriteString(`</ul>`)
 		fmt.Fprint(w, b.String())
@@ -256,10 +440,7 @@ $.ajax({
 		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(f.Name))
 		_, _ = w.Write(f.Data)
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/notice/notice_list.acl":
-		s.mu.Lock()
-		kj := s.current
-		s.mu.Unlock()
-		c, _ := s.course(kj)
+		c, _ := s.currentCourse()
 		writePosts(w, c.Notices, "noticeViewPop")
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/mp/todo_list.acl":
 		var b strings.Builder
@@ -283,34 +464,6 @@ func writePosts(w http.ResponseWriter, posts []ILOSPost, pop string) {
 			pop, p.ID, p.ID, html.EscapeString(p.Title), html.EscapeString(p.Date))
 	}
 	fmt.Fprint(w, b.String())
-}
-
-func (s *ILOS) post(id string) (ILOSPost, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.courses {
-		for _, p := range c.Posts {
-			if p.ID == id {
-				return p, true
-			}
-		}
-	}
-	return ILOSPost{}, false
-}
-
-func (s *ILOS) file(seq string) (ILOSFile, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, c := range s.courses {
-		for _, p := range c.Posts {
-			for _, f := range p.Files {
-				if f.Seq == seq && !f.PreviewOnly {
-					return f, true
-				}
-			}
-		}
-	}
-	return ILOSFile{}, false
 }
 
 // CanvasFile is a file of a Canvas course.

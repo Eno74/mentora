@@ -3,6 +3,7 @@ package lms_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -167,6 +168,126 @@ func ilosSite() *lmstest.ILOS {
 	})
 }
 
+// A classroom with weeks: lecture materials, assignments, a quiz, a survey
+// and an online lecture in weeks, a notice with an attachment.
+func classroomSite() *lmstest.ILOS {
+	return lmstest.NewILOS([]lmstest.ILOSCourse{
+		{KJ: "A20263109829011001", Name: "자료구조", Code: "109829-01",
+			Weeks: []lmstest.ILOSWeek{
+				{Week: 1, Activities: []lmstest.ILOSActivity{
+					{Menu: "lecture_material", ID: "701", Title: "1주 강의노트", Info: "2026.03.02 ~ 2026.03.08",
+						Files: []lmstest.ILOSFile{{Seq: "41", Name: "1주 강의노트.pdf", Data: []byte("%PDF-1.4 notes")}}},
+					{Menu: "lecture_weeks", ID: "801", Title: "1주 동영상: 스택", Info: "2026.03.02 ~ 2026.03.08 23:59"},
+				}},
+				{Week: 2, Activities: []lmstest.ILOSActivity{
+					{Menu: "report", ID: "501", Title: "과제 2", Info: "2026.03.09 ~ 2026.03.16 23:59",
+						Files: []lmstest.ILOSFile{{Seq: "42", Name: "과제2 안내.pdf", Data: []byte("%PDF-1.4 task")}}},
+					{Menu: "report", ID: "502", Title: "보고서", Due: "2026-03-20 18:00"},
+					{Menu: "test", ID: "601", Title: "퀴즈 1", Info: "2026.03.12 10:00 ~ 2026.03.12 10:30"},
+					{Menu: "survey", ID: "901", Title: "수업 설문", Info: "2026.04.01 ~ 2026.04.07 23:59"},
+				}},
+			},
+			Notices: []lmstest.ILOSPost{{ID: "9001", Title: "휴강 안내", Date: "2026-03-10",
+				Files: []lmstest.ILOSFile{{Seq: "43", Name: "휴강.pdf", Data: []byte("%PDF-1.4 off")}}}},
+		},
+		{KJ: "A20263100001022002", Name: "운영체제", Code: "100001-02",
+			Weeks: []lmstest.ILOSWeek{{Week: 3, Activities: []lmstest.ILOSActivity{
+				{Menu: "lecture_material", ID: "711", Title: "3주 자료", Files: []lmstest.ILOSFile{{Seq: "51", Name: "OS 3주.pdf", Data: []byte("%PDF-1.4 os")}}},
+			}}},
+		},
+	}, []lmstest.ILOSTodo{
+		// Also in the weeks: listed once.
+		{KJ: "A20263109829011001", Seq: "501", Category: "report", Title: "과제 2", Due: "2026.03.16 23:59"},
+	})
+}
+
+// The adapter enters each course and reads its classroom's weeks: the files
+// of lecture materials, assignments and notices with their week, the due
+// dates of assignments, quizzes and surveys, and only the titles of online
+// lectures, whose pages it never opens.
+func TestILOSClassroom(t *testing.T) {
+	site := classroomSite()
+	defer site.Close()
+	ctx := context.Background()
+	name, value := site.Cookie()
+	c := newClient(t, site.URL+"/ilos/main/main_form.acl", lms.Session{Cookies: []lms.Cookie{{Name: name, Value: value}}}, nil)
+	a := lms.NewILOS(c)
+	courses, err := a.Courses(ctx)
+	if err != nil || len(courses) != 2 {
+		t.Fatalf("courses = %+v, %v", courses, err)
+	}
+
+	content, err := a.Content(ctx, courses[0], func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, f := range content.Files {
+		files = append(files, fmt.Sprintf("%s@%d", f.Name, f.Week))
+	}
+	if !slices.Equal(files, []string{"1주 강의노트.pdf@1", "과제2 안내.pdf@2", "휴강.pdf@0"}) {
+		t.Errorf("files = %q (the student's own submission is not one)", files)
+	}
+	if !slices.Equal(content.Videos, []lms.Video{{ID: "lecture_weeks:801", Title: "1주 동영상: 스택", Week: 1}}) {
+		t.Errorf("videos = %+v", content.Videos)
+	}
+	var deadlines []string
+	for _, d := range content.Deadlines {
+		deadlines = append(deadlines, d.Kind+" "+d.Title+" "+d.Due.Format("2006-01-02 15:04"))
+	}
+	if !slices.Equal(deadlines, []string{
+		"assignment 과제 2 2026-03-16 23:59",
+		"assignment 보고서 2026-03-20 18:00", // from the assignment's page
+		"quiz 퀴즈 1 2026-03-12 10:30",
+		"other 수업 설문 2026-04-07 23:59",
+	}) {
+		t.Errorf("deadlines = %q", deadlines)
+	}
+	if !slices.Equal(content.Read, []string{"lecture_material:701", "report:501", "report:502", "notice:9001"}) {
+		t.Errorf("read = %q", content.Read)
+	}
+
+	// The next course: the session's current course is now that one, and
+	// nothing of the first is mixed in.
+	other, err := a.Content(ctx, courses[1], func(string) bool { return false })
+	if err != nil || len(other.Files) != 1 || other.Files[0].Name != "OS 3주.pdf" || other.Files[0].Week != 3 {
+		t.Errorf("second course = %+v, %v", other.Files, err)
+	}
+	if d, err := c.Download(ctx, other.Files[0].URL, 1<<20); err != nil || string(d.Data) != "%PDF-1.4 os" {
+		t.Errorf("Download = %+v, %v", d, err)
+	}
+	for _, r := range site.Requests() {
+		if strings.Contains(r, "online") || strings.Contains(r, "logout") {
+			t.Errorf("request %q was sent", r)
+		}
+	}
+
+	// What was read is not opened again; videos and the deadlines of the
+	// week list are listed again (one dated only on its page was taken the
+	// first time).
+	site.Reset()
+	again, err := a.Content(ctx, courses[0], func(k string) bool { return slices.Contains(content.Read, k) })
+	if err != nil || len(again.Files) != 0 || len(again.Videos) != 1 || len(again.Deadlines) != 3 {
+		t.Errorf("again: %+v, %v", again, err)
+	}
+	for _, p := range []string{"/ilos/cls/st/material/lecture_material_view_form.acl", "/ilos/cls/st/report/report_view_form.acl", "/ilos/cls/st/notice/notice_view_pop.acl"} {
+		if n := site.Count("", p); n != 0 {
+			t.Errorf("%s opened %d times again", p, n)
+		}
+	}
+
+	// A course whose classroom does not open: the session stays on the
+	// course before, so nothing is read of it.
+	site.SetStuck(courses[1].ID, true)
+	site.Reset()
+	if _, err := a.Content(ctx, courses[1], func(string) bool { return false }); !errors.Is(err, lms.ErrWrongCourse) {
+		t.Errorf("Content of a classroom that did not open = %v", err)
+	}
+	if got := site.Requests(); !slices.Equal(got, []string{"GET /ilos/cls/st/co/eclass_room2.acl", "GET /ilos/cls/st/submain/submain_form.acl"}) {
+		t.Errorf("requests for a classroom of another course = %q", got)
+	}
+}
+
 func TestILOS(t *testing.T) {
 	site := ilosSite()
 	defer site.Close()
@@ -207,7 +328,7 @@ func TestILOS(t *testing.T) {
 	if content.Files[2].URL != "" {
 		t.Errorf("a preview-only file has a download address")
 	}
-	if !slices.Equal(content.Read, []string{"post:8723729", "post:8723730"}) {
+	if !slices.Equal(content.Read, []string{"post:8723729", "post:8723730", "notice:9618277"}) {
 		t.Errorf("read = %q", content.Read)
 	}
 	if len(content.Notices) != 1 || content.Notices[0].Title != "중간고사 안내" || content.Notices[0].Posted.Format("2006-01-02") != "2026-04-15" {
