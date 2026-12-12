@@ -19,6 +19,8 @@ const READ_LINE = 0.3;
 const REGION_MAX_WIDTH = 1600;
 /** Base64 characters of a PNG region above which it is sent as JPEG instead (the server takes 2 MB). */
 const REGION_PNG_LIMIT = 2_000_000;
+/** A page whose width changed is drawn again once it has kept its width this long (a window being resized). */
+const REDRAW_MS = 150;
 
 /** A region of a page cut out as a picture. */
 export interface Region {
@@ -34,7 +36,9 @@ export interface Region {
  * The original PDF of a material, drawn by pdf.js in this page, one canvas per page in a scrolling column. Pages are
  * drawn when they come near the screen. The file is parsed in pdf.js's worker and never opened by the browser as a
  * document of its own. Each page has pdf.js's text layer over it, so its text can be selected; in region mode a drag
- * cuts a rectangle out of the drawn page instead.
+ * cuts a rectangle out of the drawn page instead. A page that changes width is drawn again at its new width, after the
+ * width settles, or (`hold`) once a drag of the column's width is over; meanwhile the old drawing is stretched and the
+ * text layer follows at once. The page at the top stays at the top while the pages change size.
  */
 export function PdfView({
   materialId,
@@ -44,6 +48,7 @@ export function PdfView({
   onPage,
   regionMode = false,
   onRegion,
+  hold = false,
 }: {
   materialId: number;
   /** Pages of the material, known before the file has loaded, so the column has its length at once. */
@@ -56,6 +61,8 @@ export function PdfView({
   /** A drag cuts out a region instead of selecting text. */
   regionMode?: boolean;
   onRegion?: (region: Region) => void;
+  /** The column's width is being dragged: pages are drawn again only once it ends. */
+  hold?: boolean;
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -96,6 +103,8 @@ export function PdfView({
   // The page asked for stays at the top until the reader scrolls: the pages change size while the screen settles
   // (side by side or not, the real page shape once the file is read), and the page must not slip meanwhile.
   const pinned = useRef<number | null>(null);
+  // Otherwise the point the reader is at (a page, and how far down it the pane's top is) is kept when pages resize.
+  const anchor = useRef<{ page: number; within: number } | null>(null);
   const place = useCallback(() => {
     const target = pane.current?.querySelector<HTMLElement>(`[data-page="${pinned.current}"]`);
     if (pane.current && target) pane.current.scrollTop = target.offsetTop;
@@ -112,7 +121,13 @@ export function PdfView({
     const first = box?.querySelector('[data-page]');
     if (!box || !first) return;
     const observer = new ResizeObserver(() => {
-      if (pinned.current !== null) place();
+      if (pinned.current !== null) {
+        place();
+        return;
+      }
+      const at = anchor.current;
+      const target = at && box.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
+      if (at && target) box.scrollTop = target.offsetTop + at.within * target.offsetHeight;
     });
     observer.observe(first);
     // The reader scrolling (wheel, touch, scrollbar, keys) lets go of the page.
@@ -132,9 +147,15 @@ export function PdfView({
     if (!box) return;
     const line = box.scrollTop + box.clientHeight * READ_LINE;
     let current = 1;
+    let top: HTMLElement | null = null;
     for (const el of box.querySelectorAll<HTMLElement>('[data-page]')) {
       if (el.offsetTop <= line) current = Number(el.dataset.page);
+      if (el.offsetTop <= box.scrollTop) top = el;
     }
+    anchor.current =
+      top && top.offsetHeight > 0
+        ? { page: Number(top.dataset.page), within: (box.scrollTop - top.offsetTop) / top.offsetHeight }
+        : null;
     onPage(current);
   };
 
@@ -142,9 +163,17 @@ export function PdfView({
     <div className="pdf-pane" ref={pane} onScroll={onScroll}>
       {error && <p className="error">{error}</p>}
       {Array.from({ length: pages }, (_, i) => (
-        // A page's number is its identity; the list never reorders.
-        // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        <PdfPage key={i} doc={doc} number={i + 1} ratio={ratio} regionMode={regionMode} onRegion={onRegion} />
+        <PdfPage
+          // A page's number is its identity; the list never reorders.
+          // biome-ignore lint/suspicious/noArrayIndexKey: see above
+          key={i}
+          doc={doc}
+          number={i + 1}
+          ratio={ratio}
+          regionMode={regionMode}
+          onRegion={onRegion}
+          hold={hold}
+        />
       ))}
     </div>
   );
@@ -156,17 +185,29 @@ function PdfPage({
   ratio,
   regionMode,
   onRegion,
+  hold,
 }: {
   doc: PDFDocumentProxy | null;
   number: number;
   ratio: number;
   regionMode: boolean;
   onRegion?: (region: Region) => void;
+  hold: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
+  // The width the page is drawn at; it follows the page's own width, late (REDRAW_MS, or the end of a `hold`).
+  const [width, setWidth] = useState(0);
+  const held = useRef(hold);
+  held.current = hold;
+  // The page's width at scale 1, once known: the text layer is kept at the page's width while it changes.
+  const baseWidth = useRef(0);
+  const measure = useCallback(() => {
+    const now = box.current?.clientWidth ?? 0;
+    if (now > 0) setWidth(now);
+  }, []);
   const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
 
   useEffect(() => {
@@ -180,23 +221,42 @@ function PdfPage({
   }, []);
 
   useEffect(() => {
-    if (!doc || !near || !canvas.current || !box.current || !text.current) return;
-    let task: RenderTask | null = null;
+    const el = box.current;
+    if (!el) return;
+    let timer = 0;
+    const observer = new ResizeObserver(() => {
+      // pdf.js lays its text layer out in percentages of the page and one scale factor, so it follows the width now.
+      if (baseWidth.current > 0) {
+        text.current?.style.setProperty('--total-scale-factor', String(el.clientWidth / baseWidth.current));
+      }
+      window.clearTimeout(timer);
+      if (held.current) return;
+      timer = window.setTimeout(measure, REDRAW_MS);
+    });
+    observer.observe(el);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [measure]);
+
+  // A drag of the column's width is over: draw at the width it ended at.
+  useEffect(() => {
+    if (!hold) measure();
+  }, [hold, measure]);
+
+  // The text layer, laid out in CSS pixels over the canvas.
+  useEffect(() => {
+    if (!doc || !near || !text.current || !box.current) return;
     let layer: TextLayer | null = null;
     let cancelled = false;
-    const target = canvas.current;
     const textBox = text.current;
-    const width = box.current.clientWidth;
+    const page = box.current;
     void doc.getPage(number).then((p) => {
       if (cancelled) return;
-      const base = p.getViewport({ scale: 1 });
-      const viewport = p.getViewport({ scale: (width / base.width) * window.devicePixelRatio });
-      target.width = Math.floor(viewport.width);
-      target.height = Math.floor(viewport.height);
-      task = p.render({ canvas: target, viewport });
-      task.promise.catch(() => {});
-      // The text layer is laid out in CSS pixels, over the canvas.
-      const cssViewport = p.getViewport({ scale: width / base.width });
+      baseWidth.current = p.getViewport({ scale: 1 }).width;
+      const cssViewport = p.getViewport({ scale: page.clientWidth / baseWidth.current });
       textBox.replaceChildren();
       textBox.style.setProperty('--total-scale-factor', String(cssViewport.scale));
       layer = new TextLayer({ textContentSource: p.streamTextContent(), container: textBox, viewport: cssViewport });
@@ -204,10 +264,39 @@ function PdfPage({
     });
     return () => {
       cancelled = true;
-      task?.cancel();
       layer?.cancel();
     };
   }, [doc, near, number]);
+
+  // The drawing, at `width`. It is drawn aside and copied in when done, so the old one stays until then.
+  useEffect(() => {
+    if (!doc || !near || !canvas.current || width === 0) return;
+    let task: RenderTask | null = null;
+    let cancelled = false;
+    const target = canvas.current;
+    void doc.getPage(number).then((p) => {
+      if (cancelled) return;
+      const base = p.getViewport({ scale: 1 });
+      const viewport = p.getViewport({ scale: (width / base.width) * window.devicePixelRatio });
+      const aside = document.createElement('canvas');
+      aside.width = Math.floor(viewport.width);
+      aside.height = Math.floor(viewport.height);
+      task = p.render({ canvas: aside, viewport });
+      task.promise.then(
+        () => {
+          if (cancelled) return;
+          target.width = aside.width;
+          target.height = aside.height;
+          target.getContext('2d')?.drawImage(aside, 0, 0);
+        },
+        () => {},
+      );
+    });
+    return () => {
+      cancelled = true;
+      task?.cancel();
+    };
+  }, [doc, near, number, width]);
 
   const at = (event: PointerEvent<HTMLDivElement>) => {
     const r = event.currentTarget.getBoundingClientRect();

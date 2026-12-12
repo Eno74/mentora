@@ -39,6 +39,7 @@ export function ChatPanel({
   onOpenPage,
   onClose,
   sheet,
+  width,
 }: {
   material: MaterialDetail;
   /** The page on screen. */
@@ -56,6 +57,8 @@ export function ChatPanel({
   onClose: () => void;
   /** Shown as a sheet over the lecture instead of beside it. */
   sheet: boolean;
+  /** Its width beside the lecture. */
+  width: number;
 }) {
   const [mode, setMode] = useState<'chat' | 'tree'>('chat');
   const [sessionId, setSessionId] = useState<number | null>(null);
@@ -269,7 +272,12 @@ export function ChatPanel({
   };
 
   return (
-    <aside className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'} aria-label="AI 대화">
+    <aside
+      id="chat-panel"
+      className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'}
+      style={sheet ? undefined : { width }}
+      aria-label="AI 대화"
+    >
       <header className="chat-head">
         <p className="crumb muted">
           {material.course_name} / {material.name} / {page}쪽
