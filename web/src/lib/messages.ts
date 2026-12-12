@@ -15,6 +15,15 @@ const problems: Record<string, string> = {
   invalid_model: '모델 ID에 쓸 수 없는 글자가 있습니다.',
   unknown_provider: '지원하지 않는 제공자입니다.',
   key_missing: '이 제공자의 API 키가 없습니다. 설정에서 키를 먼저 저장하세요.',
+  key_rejected:
+    '서비스가 이 키를 받아들이지 않았습니다. 키를 끝까지 복사했는지, 지워지거나 만료된 키가 아닌지 확인하세요.',
+  key_billing: '이 키의 계정에 잔액이나 사용 한도가 남아 있지 않습니다. 서비스에서 결제 상태를 확인하세요.',
+  provider_busy: '서비스의 사용량 제한에 걸렸습니다. 잠시 뒤 다시 시도하세요.',
+  models_unreachable: '서비스에 연결하지 못했습니다. 주소가 맞는지 확인하거나 잠시 뒤 다시 시도하세요.',
+  models_unavailable: '서비스에서 모델 목록을 받지 못했습니다. 모델 ID를 직접 입력하세요.',
+  invalid_base_url: '주소는 https:// 로 시작하는 OpenAI 호환 API 주소여야 합니다(예: https://api.example.com/v1).',
+  base_url_private:
+    '공개 인터넷 주소가 아니어서 연결하지 않았습니다. 이 서버 안이나 내 PC·사설망의 주소는 쓸 수 없습니다.',
   too_large: '파일이 너무 큽니다.',
   unsupported_type:
     '올릴 수 없는 파일 형식입니다. 자료는 PDF와 텍스트(.txt, .md), 강의계획서는 PDF·텍스트와 그림(PNG, JPEG, WebP)을 받습니다.',

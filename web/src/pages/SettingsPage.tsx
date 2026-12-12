@@ -2,8 +2,9 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { MemorySection } from '../lib/Memory.tsx';
 import { dateTime, problemText } from '../lib/messages.ts';
-import type { Config, Provider, StoredKey, WidgetToken } from '../lib/model.ts';
+import type { Config, StoredKey, WidgetToken } from '../lib/model.ts';
 import { DriveSection } from './DriveSection.tsx';
+import { LlmApiSection } from './LlmApiSection.tsx';
 import { LmsSection } from './LmsSection.tsx';
 import { LocalCliSection } from './LocalCliSection.tsx';
 
@@ -34,27 +35,7 @@ export function SettingsPage({ config }: { config: Config }) {
     <>
       <h1>설정</h1>
       {error && <p className="error">{error}</p>}
-      <section className="card">
-        <h2>LLM API 키</h2>
-        <p className="muted">
-          {config.desktop
-            ? '요약은 여기 저장한 내 키로 이 PC에서 제공자를 바로 호출합니다. 키는 Windows 자격 증명 관리자에 저장하고, 저장한 뒤에는 끝 4자리만 보여 줍니다.'
-            : '요약은 여기 저장한 내 키로 제공자를 호출합니다. 키는 암호화해 저장하고, 저장한 뒤에는 끝 4자리만 보여 줍니다.'}{' '}
-          다시 꺼내 볼 수 없으니 바꾸려면 새 키를 저장하세요.
-        </p>
-        {keys === null ? (
-          <p className="muted">불러오는 중…</p>
-        ) : (
-          apiProviders.map((provider) => (
-            <KeyForm
-              key={provider.name}
-              provider={provider}
-              stored={keys.find((k) => k.provider === provider.name)}
-              onChanged={refresh}
-            />
-          ))
-        )}
-      </section>
+      <LlmApiSection providers={apiProviders} keys={keys} desktop={config.desktop} onChanged={refresh} />
       <MemorySection />
       {config.desktop && localProviders.length > 0 && keys !== null && (
         <LocalCliSection providers={localProviders} keys={keys} onChanged={refresh} />
@@ -72,93 +53,6 @@ export function SettingsPage({ config }: { config: Config }) {
         </section>
       )}
     </>
-  );
-}
-
-function KeyForm({
-  provider,
-  stored,
-  onChanged,
-}: {
-  provider: Provider;
-  stored: StoredKey | undefined;
-  onChanged: () => Promise<void>;
-}) {
-  const [key, setKey] = useState('');
-  const [model, setModel] = useState(stored?.model ?? '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const saved = await api.saveKey(provider.name, key, model);
-      // The key leaves the page's memory as soon as the server has it.
-      setKey('');
-      setModel(saved.model);
-      await onChanged();
-    } catch (failure) {
-      setError(problemText(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    if (!window.confirm(`${provider.label} 키를 지울까요?`)) return;
-    try {
-      await api.deleteKey(provider.name);
-      await onChanged();
-    } catch (failure) {
-      setError(problemText(failure));
-    }
-  };
-
-  return (
-    <form className="key-form" onSubmit={save}>
-      <h3>{provider.label}</h3>
-      <p className="muted">
-        {stored
-          ? `저장됨 · 끝 4자리 ${stored.last4} · 모델 ${stored.model} · ${dateTime(stored.updated_at)}`
-          : '저장된 키 없음'}
-      </p>
-      <label className="field">
-        <span>{stored ? '새 키로 바꾸기' : 'API 키'}</span>
-        <input
-          type="password"
-          name={`key-${provider.name}`}
-          required
-          autoComplete="off"
-          spellCheck={false}
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-        />
-      </label>
-      <label className="field">
-        <span>모델 ID</span>
-        <input
-          name={`model-${provider.name}`}
-          placeholder={provider.default_model}
-          autoComplete="off"
-          spellCheck={false}
-          value={model}
-          onChange={(e) => setModel(e.target.value)}
-        />
-      </label>
-      {error && <p className="error">{error}</p>}
-      <div className="actions">
-        <button type="submit" className="button button-primary" disabled={busy}>
-          {stored ? '키 바꾸기' : '키 저장'}
-        </button>
-        {stored && (
-          <button type="button" className="button button-danger" onClick={remove}>
-            키 지우기
-          </button>
-        )}
-      </div>
-    </form>
   );
 }
 

@@ -53,8 +53,21 @@ export interface StoredKey {
   model: string;
   last4: string;
   updated_at: number;
+  /** The address of the OpenAI-compatible provider ('custom'). */
+  base_url?: string;
+  /** When the provider last answered the key (its model list); 0 when it never did. */
+  checked_at: number;
+  /** Why the provider last refused the key: 'auth', 'billing', 'permission' or 'model_not_found'. */
+  problem?: string;
   /** The model reads pictures, so a question may carry a region cut out of a page. */
   images: boolean;
+}
+
+/** The models a provider offers to a key, the recommended one first. */
+export interface ModelList {
+  models: { id: string; name?: string }[];
+  /** The provider's default model when the list has it. */
+  recommended?: string;
 }
 
 export interface Course {

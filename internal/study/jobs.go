@@ -116,6 +116,9 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	handlers[TranscriptMap.Name] = s.runTranscriptMap
 	s.lmsHandlers(handlers)
 	handlers[InboxSort.Name] = s.runInboxSort
+	for name, h := range handlers {
+		handlers[name] = s.watchKey(h)
+	}
 	return handlers
 }
 
@@ -153,7 +156,7 @@ func (s *Service) jobModel(ctx context.Context, us *store.UserStore, what string
 		}
 		return jobModel{info: info, model: model, delegate: s.Delegate(name, model)}, nil
 	}
-	key, model, err := s.openKey(ctx, us, name)
+	key, err := s.openKey(ctx, us, name)
 	if errors.Is(err, errNoKey) {
 		return jobModel{}, &queue.Failure{Code: "key_missing", Message: "No API key is stored for this provider."}
 	}
@@ -162,11 +165,11 @@ func (s *Service) jobModel(ctx context.Context, us *store.UserStore, what string
 		log.Printf("study: %s: stored key cannot be opened", what)
 		return jobModel{}, &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
 	}
-	provider, err := s.NewProvider(name, key)
+	provider, err := s.build(name, key)
 	if err != nil {
 		return jobModel{}, unknown
 	}
-	return jobModel{info: info, model: model, provider: provider}, nil
+	return jobModel{info: info, model: key.model, provider: provider}, nil
 }
 
 // AgentModel returns what sends a run to the provider called name with the

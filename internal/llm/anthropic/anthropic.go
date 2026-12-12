@@ -12,8 +12,10 @@ import (
 const (
 	Name = "anthropic"
 
-	// The endpoint is a constant: no configuration or user input reaches it.
+	// The endpoints are constants: no configuration or user input reaches them.
 	endpoint = "https://api.anthropic.com/v1/messages"
+	// modelsEndpoint lists the models; 1000 is the largest page.
+	modelsEndpoint = "https://api.anthropic.com/v1/models?limit=1000"
 	// version 2026-10-21 rejects temperature, top_p and top_k; none are sent.
 	version = "2026-10-21"
 )
@@ -132,6 +134,36 @@ func (p *Provider) Complete(ctx context.Context, req llm.Request) (*llm.Response
 			OutputTokens: out.Usage.OutputTokens,
 		},
 	}, nil
+}
+
+// Models lists the models the key may use, newest first.
+func (p *Provider) Models(ctx context.Context) ([]llm.Model, error) {
+	header := http.Header{"X-Api-Key": {p.key}, "Anthropic-Version": {version}}
+	status, data, err := llm.Get(ctx, p.client, Name, modelsEndpoint, header)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		var e wireError
+		_ = json.Unmarshal(data, &e)
+		return nil, &llm.Error{Provider: Name, Kind: llm.KindForStatus(status), Status: status, Code: llm.SafeCode(e.Error.Type)}
+	}
+	var out struct {
+		Data []struct {
+			ID          string `json:"id"`
+			DisplayName string `json:"display_name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, &llm.Error{Provider: Name, Kind: llm.KindProtocol, Status: status, Code: "undecodable_response"}
+	}
+	var models []llm.Model
+	for _, m := range out.Data {
+		if llm.ValidModel(m.ID) {
+			models = append(models, llm.Model{ID: m.ID, Name: m.DisplayName})
+		}
+	}
+	return models, nil
 }
 
 func stopReason(reason string, hasCalls bool) llm.StopReason {

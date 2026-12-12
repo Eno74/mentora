@@ -72,6 +72,7 @@ func TestEachProviderGetsItsOwnEndpointAndRequestDialect(t *testing.T) {
 		{"openai", "https://api.openai.com/v1/chat/completions", "developer", "max_completion_tokens", "max_tokens"},
 		{"openrouter", "https://openrouter.ai/api/v1/chat/completions", "system", "max_tokens", "max_completion_tokens"},
 		{"deploy", "https://api-cdn.deploy.com/api/v1/chat/completions", "system", "max_completion_tokens", "max_tokens"},
+		{"google", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "system", "max_tokens", "max_completion_tokens"},
 	}
 	for _, c := range cases {
 		p, route, got := serve(t, c.name, 200, plainReply)

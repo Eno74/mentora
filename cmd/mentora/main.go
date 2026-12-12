@@ -157,6 +157,7 @@ func run() error {
 		Store: st, Queue: jobs, Vault: vault, Files: files,
 		Providers:   append(providers.List(), localcli.Providers()...),
 		NewProvider: func(name, apiKey string) (llm.Provider, error) { return providers.New(name, apiKey, nil) },
+		NewCustom:   func(baseURL, apiKey string) llm.Provider { return providers.NewCustom(baseURL, apiKey, nil) },
 		Everytime:   everytime.New(),
 		Delegate:    clis.Delegate,
 	}

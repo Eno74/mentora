@@ -100,6 +100,18 @@ var modelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
 // travels in a JSON body, but it is user input, so its alphabet is fixed.
 func ValidModel(s string) bool { return modelPattern.MatchString(s) }
 
+// Model is one model a provider offers to a key.
+type Model struct {
+	ID   string
+	Name string // the provider's display name; "" when it has none
+}
+
+// ModelLister is a Provider that can list the models its key may use. A
+// rejected key fails the call as an *Error of KindAuth.
+type ModelLister interface {
+	Models(ctx context.Context) ([]Model, error)
+}
+
 // Streamer is a Provider that hands out the text of an answer while the model
 // writes it. Stream takes a request without tools: text gets each piece of the
 // answer's text as it arrives, and the result is the whole response, as

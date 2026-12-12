@@ -1,6 +1,7 @@
 // Package openai calls Chat Completions on the OpenAI-compatible services named
-// in endpoints. The list is fixed in code: a provider is chosen by name, and no
-// URL ever comes from configuration or user input.
+// in endpoints, chosen by name. The one exception is NewCustom: a service at
+// an address the user typed, which the caller reaches through a client that
+// connects only to public addresses.
 package openai
 
 import (
@@ -9,7 +10,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"harness/internal/llm"
 )
@@ -18,6 +21,14 @@ import (
 // differ in the request.
 type endpoint struct {
 	url string
+	// models lists the models a key may use (GET, OpenAI's list shape).
+	models string
+	// keyCheck, when set, is a GET that fails for a wrong key, for a service
+	// whose model list answers without one.
+	keyCheck string
+	// badKeyStatus, when set, is a status the service answers a wrong key
+	// with (besides 401).
+	badKeyStatus int
 	// systemRole is the role of the instruction message.
 	systemRole string
 	// outputLimit is the name of the field that caps output tokens.
@@ -34,17 +45,26 @@ type endpoint struct {
 var endpoints = map[string]endpoint{
 	// DeepSeek thinks by default and returns reasoning_content, which it requires
 	// back on every later request that carries tools (HTTP 400 otherwise).
-	"deepseek": {url: "https://api.deepseek.com/chat/completions", systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
+	"deepseek": {url: "https://api.deepseek.com/chat/completions", models: "https://api.deepseek.com/models", systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
 	// OpenAI deprecates max_tokens and its reasoning models reject it.
-	"openai":     {url: "https://api.openai.com/v1/chat/completions", systemRole: "developer", outputLimit: "max_completion_tokens", streamUsage: true},
-	"openrouter": {url: "https://openrouter.ai/api/v1/chat/completions", systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
+	"openai": {url: "https://api.openai.com/v1/chat/completions", models: "https://api.openai.com/v1/models", systemRole: "developer", outputLimit: "max_completion_tokens", streamUsage: true},
+	// OpenRouter lists its models to anyone; the key is checked on its own.
+	"openrouter": {url: "https://openrouter.ai/api/v1/chat/completions", models: "https://openrouter.ai/api/v1/models", keyCheck: "https://openrouter.ai/api/v1/key", systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
 	// Deploy serves DeepSeek and GLM models. Its docs (2026-11-25) list
 	// max_completion_tokens, return
 	// DeepSeek's reasoning_content, and answer 405 when the organization's
 	// balance is used up. The CDN address is the one Deploy names for callers
 	// outside the US.
-	"deploy": {url: "https://api-cdn.deploy.com/api/v1/chat/completions", systemRole: "system", outputLimit: "max_completion_tokens", billingStatus: http.StatusMethodNotAllowed},
+	"deploy": {url: "https://api-cdn.deploy.com/api/v1/chat/completions", models: "https://api-cdn.deploy.com/api/v1/models", systemRole: "system", outputLimit: "max_completion_tokens", billingStatus: http.StatusMethodNotAllowed},
+	// Google's OpenAI compatibility layer of the Gemini API (docs, 2026-12):
+	// stream_options.include_usage is documented; a wrong key is a 400
+	// (API_KEY_INVALID). Tool calls carry Gemini's thought signatures inside
+	// tool_calls, which are replayed unchanged.
+	"google": {url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", models: "https://generativelanguage.googleapis.com/v1beta/openai/models", badKeyStatus: http.StatusBadRequest, systemRole: "system", outputLimit: "max_tokens", streamUsage: true},
 }
+
+// Custom is the name of the provider at an address the user typed.
+const Custom = "custom"
 
 // replayed are the fields of a response message sent back as the assistant
 // turn. reasoning_content (DeepSeek) and reasoning_details (OpenRouter) must
@@ -70,6 +90,81 @@ func New(name, apiKey string, client *http.Client) (*Provider, error) {
 		client = llm.NewHTTPClient()
 	}
 	return &Provider{name: name, ep: ep, key: apiKey, client: client}, nil
+}
+
+// NewCustom returns the provider at baseURL, an address such as
+// https://llm.example.com/v1 under which /chat/completions and /models are
+// served. The caller checks the address and passes a client that reaches
+// only public addresses: unlike every other provider, this URL is user input.
+func NewCustom(baseURL, apiKey string, client *http.Client) *Provider {
+	ep := endpoint{url: baseURL + "/chat/completions", models: baseURL + "/models", systemRole: "system", outputLimit: "max_tokens"}
+	return &Provider{name: Custom, ep: ep, key: apiKey, client: client}
+}
+
+// maxModels bounds a model list; OpenRouter's has a few hundred.
+const maxModels = 1000
+
+// Models lists the models the key may use, without the ones that cannot
+// answer a chat (embeddings, speech, pictures).
+func (p *Provider) Models(ctx context.Context) ([]llm.Model, error) {
+	header := http.Header{"Authorization": {"Bearer " + p.key}}
+	if p.ep.keyCheck != "" {
+		status, data, err := llm.Get(ctx, p.client, p.name, p.ep.keyCheck, header)
+		if err != nil {
+			return nil, err
+		}
+		if status != http.StatusOK {
+			return nil, p.listFailure(status, data)
+		}
+	}
+	status, data, err := llm.Get(ctx, p.client, p.name, p.ep.models, header)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, p.listFailure(status, data)
+	}
+	var out struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"` // OpenRouter
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, &llm.Error{Provider: p.name, Kind: llm.KindProtocol, Status: status, Code: "undecodable_response"}
+	}
+	var models []llm.Model
+	for _, m := range out.Data {
+		// Google names its models "models/gemini-...", and takes them without the prefix.
+		id := strings.TrimPrefix(m.ID, "models/")
+		if !llm.ValidModel(id) || !chatModel(id) || len(models) == maxModels {
+			continue
+		}
+		models = append(models, llm.Model{ID: id, Name: m.Name})
+	}
+	return models, nil
+}
+
+func (p *Provider) listFailure(status int, data []byte) *llm.Error {
+	var out wireResponse
+	_ = json.Unmarshal(data, &out)
+	e := p.failure(status, out.Error)
+	switch status {
+	case p.ep.badKeyStatus:
+		e.Kind = llm.KindAuth
+	case http.StatusNotFound, http.StatusMethodNotAllowed:
+		// A service (or an address) without a model list, not a missing model.
+		e.Kind, e.Code = llm.KindProtocol, "no_model_list"
+	}
+	return e
+}
+
+// notChat are parts of the IDs of models that do not answer a chat.
+var notChat = []string{"embed", "tts", "whisper", "dall-e", "moderation", "transcribe", "image", "audio", "realtime", "-live", "sora", "davinci", "babbage", "veo", "imagen", "lyria"}
+
+func chatModel(id string) bool {
+	id = strings.ToLower(id)
+	return !slices.ContainsFunc(notChat, func(s string) bool { return strings.Contains(id, s) })
 }
 
 type wireFunction struct {

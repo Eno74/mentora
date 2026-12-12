@@ -50,6 +50,10 @@ type Service struct {
 	// NewProvider builds the provider called name for one API key. Production
 	// passes providers.New; a dev build adds its fake.
 	NewProvider func(name, apiKey string) (llm.Provider, error)
+	// NewCustom builds the OpenAI-compatible provider (providers.Custom) at
+	// the address the user gave. Production passes providers.NewCustom with
+	// its public-only client; nil leaves that provider unusable.
+	NewCustom func(baseURL, apiKey string) llm.Provider
 	// Everytime reads timetables shared from Everytime: everytime.New() in
 	// production, a stand-in in tests and the dev build.
 	Everytime *everytime.Client
@@ -62,6 +66,7 @@ type Service struct {
 
 	chat      chatRuns
 	lmsLogins lmsLogins
+	models    modelCache
 }
 
 // Problem is a refusal the user can act on. Message is fixed English text for
