@@ -199,8 +199,7 @@ function Connected({
   return (
     <>
       <p>
-        {status.name} · {kindLabels[status.kind ?? ''] ?? ''} ·{' '}
-        {status.signed_in ? '로그인됨' : '로그인 필요'}
+        {status.name} · {kindLabels[status.kind ?? ''] ?? ''} · {status.signed_in ? '로그인됨' : '로그인 필요'}
         {status.synced_at ? ` · 마지막 동기화 ${dateTime(status.synced_at)}` : ''}
       </p>
       <p className="muted">{status.url}</p>
