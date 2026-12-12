@@ -1889,17 +1889,20 @@ a.row-title:hover {
   line-height: 1.45;
 }
 
-.llm-form {
+.llm-form,
+.lms-form {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
 }
 
-.llm-form .field {
+.llm-form .field,
+.lms-form .field {
   flex: none;
 }
 
-.llm-form .help {
+.llm-form .help,
+.lms-form .help {
   font-weight: 400;
 }
 
@@ -1967,6 +1970,145 @@ a.row-title:hover {
   justify-content: flex-end;
 }
 
+/* ── Settings: school LMS ──────────────────────────────────────────────────────────────────────────────────── */
+
+.lms-card {
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.lms-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.lms-head .row-title {
+  font-weight: 700;
+}
+
+.lms-head .row-title .badge {
+  margin-left: 0.25rem;
+}
+
+.lms-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 1rem 0 0;
+}
+
+.lms-facts dt {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.lms-facts dd {
+  display: flex;
+  flex-direction: column;
+  margin: 0.15rem 0 0;
+  font-weight: 600;
+}
+
+.lms-fact-note {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.lms-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.lms-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.lms-sync {
+  min-width: 12rem;
+  min-height: 2.75rem;
+  font-size: 1rem;
+}
+
+.lms-progress {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 12rem;
+}
+
+.lms-progress progress {
+  width: 100%;
+  height: 0.5rem;
+  accent-color: var(--accent);
+}
+
+.lms-more {
+  margin-top: 0.75rem;
+}
+
+.lms-more > summary,
+.lms-log > summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lms-log h3 {
+  display: inline;
+  font-size: inherit;
+}
+
+.lms-log {
+  margin-top: 0.75rem;
+}
+
+.lms-or {
+  margin: 0.25rem 0 0;
+}
+
+.lms-school {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.lms-courses {
+  display: flex;
+  flex-direction: column;
+  max-height: min(22rem, 45vh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+
+.lms-course {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.lms-course + .lms-course {
+  border-top: 1px solid var(--border);
+}
+
+.lms-course-text {
+  display: flex;
+  flex-direction: column;
+}
+
 @media (max-width: 599px) {
   .sheet-dialog {
     width: 100vw;
@@ -1983,6 +2125,11 @@ a.row-title:hover {
   }
 
   .dialog-actions .button {
+    flex: 1;
+  }
+
+
+  .lms-sync {
     flex: 1;
   }
 }
