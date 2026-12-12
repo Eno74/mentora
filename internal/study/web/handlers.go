@@ -67,12 +67,18 @@ type keyView struct {
 	Model     string `json:"model"`
 	Last4     string `json:"last4"`
 	UpdatedAt int64  `json:"updated_at"`
+	// BaseURL is the address of the OpenAI-compatible provider.
+	BaseURL string `json:"base_url,omitempty"`
+	// CheckedAt is when the provider last answered the key; 0 when never.
+	CheckedAt int64 `json:"checked_at"`
+	// Problem is why the provider last refused the key; "" when it did not.
+	Problem string `json:"problem,omitempty"`
 	// Images: the model reads pictures, so a question may carry one.
 	Images bool `json:"images"`
 }
 
 func (s *Server) viewKey(k store.Key) keyView {
-	v := keyView{Provider: k.Provider, Model: k.Model, Last4: k.Last4, UpdatedAt: k.UpdatedAt}
+	v := keyView{Provider: k.Provider, Model: k.Model, Last4: k.Last4, UpdatedAt: k.UpdatedAt, BaseURL: k.BaseURL, CheckedAt: k.CheckedAt, Problem: k.Problem}
 	for _, p := range s.svc.Providers {
 		if p.Name == k.Provider {
 			v.Images = p.Images(k.Model)
@@ -96,18 +102,52 @@ func (s *Server) listKeys(w http.ResponseWriter, r *http.Request, a account) {
 
 func (s *Server) putKey(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct {
-		Key   string `json:"key"`
-		Model string `json:"model"`
+		Key     string `json:"key"`
+		Model   string `json:"model"`
+		BaseURL string `json:"base_url"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	k, err := s.svc.SaveKey(r.Context(), a.us, r.PathValue("provider"), in.Model, in.Key)
+	k, err := s.svc.SaveKey(r.Context(), a.us, r.PathValue("provider"), in.Model, in.Key, in.BaseURL)
 	if err != nil {
 		fail(w, "save key", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.viewKey(k))
+}
+
+// listModels asks the provider for the models a key may use: the key in the
+// body (about to be saved), or the stored one when the body has none.
+func (s *Server) listModels(w http.ResponseWriter, r *http.Request, a account) {
+	if ok, wait := s.modelsLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
+		tooMany(w, wait)
+		return
+	}
+	var in struct {
+		Key     string `json:"key"`
+		BaseURL string `json:"base_url"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	list, err := s.svc.ListModels(r.Context(), a.us, r.PathValue("provider"), in.Key, in.BaseURL)
+	if err != nil {
+		fail(w, "list models", err)
+		return
+	}
+	type model struct {
+		ID   string `json:"id"`
+		Name string `json:"name,omitempty"`
+	}
+	out := struct {
+		Models      []model `json:"models"`
+		Recommended string  `json:"recommended,omitempty"`
+	}{Models: make([]model, len(list.Models)), Recommended: list.Recommended}
+	for i, m := range list.Models {
+		out.Models[i] = model{m.ID, m.Name}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request, a account) {

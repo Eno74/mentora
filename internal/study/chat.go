@@ -311,7 +311,7 @@ func (s *Service) chatModel(ctx context.Context, us *store.UserStore, name strin
 		}
 		return chatModel{name: name, info: info, model: model, delegate: s.Delegate(name, model)}, nil
 	}
-	key, model, err := s.openKey(ctx, us, name)
+	key, err := s.openKey(ctx, us, name)
 	if errors.Is(err, errNoKey) {
 		return chatModel{}, problem(http.StatusConflict, "key_missing", "No API key is stored for this provider.")
 	}
@@ -319,11 +319,11 @@ func (s *Service) chatModel(ctx context.Context, us *store.UserStore, name strin
 		log.Printf("study: chat: stored key of user %d cannot be opened", us.UserID())
 		return chatModel{}, problem(http.StatusConflict, "key_unreadable", "The stored API key cannot be read. Save it again.")
 	}
-	provider, err := s.NewProvider(name, key)
+	provider, err := s.build(name, key)
 	if err != nil {
 		return chatModel{}, unknown
 	}
-	return chatModel{name: name, info: info, model: model, provider: provider}, nil
+	return chatModel{name: name, info: info, model: key.model, provider: provider}, nil
 }
 
 // chatQuestion checks a question and shapes it for the store.
@@ -475,6 +475,9 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 			log.Printf("study: chat session %d: answer failed: %v", session.ID, err)
 		}
 		answer.Status, answer.Error = "failed", code
+	}
+	if run.Err() == nil {
+		s.noteKey(ctx, us, cm.name, answer.Error)
 	}
 	answer.Cites = citedPages(answer.Text, read)
 	// Saved even when the student stopped it or left: what was written is kept.

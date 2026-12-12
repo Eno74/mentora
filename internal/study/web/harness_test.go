@@ -79,6 +79,8 @@ type options struct {
 	// local are local CLI providers, run by delegate.
 	local    []providers.Info
 	delegate func(provider, model string) agent.Delegate
+	// custom builds the OpenAI-compatible provider; nil leaves it unusable.
+	custom func(baseURL, apiKey string) llm.Provider
 	// lms reaches the LMS stand-ins: http on loopback, no wait between requests.
 	lms study.LMSConfig
 }
@@ -129,7 +131,7 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: append(providers.List(), opts.local...), NewProvider: opts.provider, Everytime: opts.everytime, Delegate: opts.delegate, LMS: opts.lms}
+	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: append(providers.List(), opts.local...), NewProvider: opts.provider, NewCustom: opts.custom, Everytime: opts.everytime, Delegate: opts.delegate, LMS: opts.lms}
 	e.origin = testOrigin
 	if opts.desktop != nil {
 		user, err := st.SignIn(context.Background(), "desktop", "local@desktop")

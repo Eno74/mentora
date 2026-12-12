@@ -30,6 +30,12 @@ func NewHTTPClient() *http.Client {
 	}
 }
 
+// Get sends a GET request and returns the status and the size-capped response
+// body, with the errors of Post.
+func Get(ctx context.Context, client *http.Client, provider, url string, header http.Header) (int, []byte, error) {
+	return send(ctx, client, provider, http.MethodGet, url, header, nil)
+}
+
 // Post sends body as JSON and returns the status and the size-capped response
 // body. A transport failure is an *Error of KindNetwork; when ctx itself ended,
 // its error is returned unchanged so callers can tell a cancellation apart.
@@ -38,16 +44,26 @@ func Post(ctx context.Context, client *http.Client, provider, url string, header
 	if err != nil {
 		return 0, nil, &Error{Provider: provider, Kind: KindInvalid, Cause: err}
 	}
+	return send(ctx, client, provider, http.MethodPost, url, header, payload)
+}
+
+func send(ctx context.Context, client *http.Client, provider, method, url string, header http.Header, payload []byte) (int, []byte, error) {
 	callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, url, bytes.NewReader(payload))
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(callCtx, method, url, body)
 	if err != nil {
 		return 0, nil, &Error{Provider: provider, Kind: KindInvalid, Cause: err}
 	}
 	for name, values := range header {
 		req.Header[name] = values
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

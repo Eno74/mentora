@@ -485,24 +485,74 @@ func (u *UserStore) DeleteMaterial(ctx context.Context, id int64) (string, error
 
 // Key describes a stored API key without the key.
 type Key struct {
-	Provider  string
-	Model     string
-	Last4     string
+	Provider string
+	Model    string
+	Last4    string
+	// BaseURL is the address of the OpenAI-compatible provider; "" for the others.
+	BaseURL   string
 	UpdatedAt int64
+	// CheckedAt is when the provider last answered the key; 0 when never.
+	CheckedAt int64
+	// Problem is why the provider last refused the key (KeyAuth, ...), "" when it did not.
+	Problem string
 }
 
-// PutKey stores or replaces the user's key for a provider. sealed is the
-// encrypted key; the store never sees the plain one.
-func (u *UserStore) PutKey(ctx context.Context, provider, model string, sealed []byte, last4 string) (Key, error) {
-	k := Key{Provider: provider, Model: model, Last4: last4, UpdatedAt: now()}
-	_, err := u.db.Exec(ctx, `INSERT INTO provider_keys (user_id, provider, model, sealed, last4, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-		ON CONFLICT (user_id, provider) DO UPDATE SET model = excluded.model, sealed = excluded.sealed, last4 = excluded.last4, updated_at = excluded.updated_at`,
-		provider, model, sealed, last4, k.UpdatedAt)
+// Why a provider refused a key, as Key.Problem keeps it.
+const (
+	KeyAuth       = "auth"            // the key is wrong, revoked or expired
+	KeyBilling    = "billing"         // the account is out of credit
+	KeyPermission = "permission"      // the key may not use the model
+	KeyNoModel    = "model_not_found" // the provider does not know the model
+)
+
+const keyColumns = `provider, model, last4, base_url, updated_at, checked_at, problem`
+
+func (k *Key) scan(row interface{ Scan(...any) error }, extra ...any) error {
+	return row.Scan(append([]any{&k.Provider, &k.Model, &k.Last4, &k.BaseURL, &k.UpdatedAt, &k.CheckedAt, &k.Problem}, extra...)...)
+}
+
+// PutKey stores or replaces the user's key for k.Provider, with k's model,
+// last four characters, address and check time; any problem is forgotten.
+// sealed is the encrypted key; the store never sees the plain one.
+func (u *UserStore) PutKey(ctx context.Context, k Key, sealed []byte) (Key, error) {
+	k.UpdatedAt, k.Problem = now(), ""
+	_, err := u.db.Exec(ctx, `INSERT INTO provider_keys (user_id, provider, model, sealed, last4, base_url, updated_at, checked_at, problem) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, '')
+		ON CONFLICT (user_id, provider) DO UPDATE SET model = excluded.model, sealed = excluded.sealed, last4 = excluded.last4,
+			base_url = excluded.base_url, updated_at = excluded.updated_at, checked_at = excluded.checked_at, problem = ''`,
+		k.Provider, k.Model, sealed, k.Last4, k.BaseURL, k.UpdatedAt, k.CheckedAt)
 	return k, err
 }
 
+// SetKeyModel changes the model of the user's key for a provider. A refusal
+// that was about the model is forgotten.
+func (u *UserStore) SetKeyModel(ctx context.Context, provider, model string) (Key, error) {
+	var k Key
+	err := k.scan(u.db.QueryRow(ctx, `UPDATE provider_keys SET model = ?3, updated_at = ?4,
+			problem = CASE WHEN problem IN ('`+KeyPermission+`', '`+KeyNoModel+`') THEN '' ELSE problem END
+		WHERE user_id = ?1 AND provider = ?2 RETURNING `+keyColumns, provider, model, now()))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Key{}, ErrNotFound
+	}
+	return k, err
+}
+
+// KeyChecked records that the provider answered the user's key at the
+// time at: a refusal of the key itself is forgotten.
+func (u *UserStore) KeyChecked(ctx context.Context, provider string, at int64) error {
+	_, err := u.db.Exec(ctx, `UPDATE provider_keys SET checked_at = ?3, problem = CASE WHEN problem = '`+KeyAuth+`' THEN '' ELSE problem END
+		WHERE user_id = ?1 AND provider = ?2`, provider, at)
+	return err
+}
+
+// SetKeyProblem records why the provider refused the user's key ("" when
+// a call went through). No key is not an error.
+func (u *UserStore) SetKeyProblem(ctx context.Context, provider, problem string) error {
+	_, err := u.db.Exec(ctx, `UPDATE provider_keys SET problem = ?3 WHERE user_id = ?1 AND provider = ?2 AND problem != ?3`, provider, problem)
+	return err
+}
+
 func (u *UserStore) Keys(ctx context.Context) ([]Key, error) {
-	rows, err := u.db.Query(ctx, `SELECT provider, model, last4, updated_at FROM provider_keys WHERE user_id = ?1 ORDER BY provider`)
+	rows, err := u.db.Query(ctx, `SELECT `+keyColumns+` FROM provider_keys WHERE user_id = ?1 ORDER BY provider`)
 	if err != nil {
 		return nil, err
 	}
@@ -510,12 +560,24 @@ func (u *UserStore) Keys(ctx context.Context) ([]Key, error) {
 	var out []Key
 	for rows.Next() {
 		var k Key
-		if err := rows.Scan(&k.Provider, &k.Model, &k.Last4, &k.UpdatedAt); err != nil {
+		if err := k.scan(rows); err != nil {
 			return nil, err
 		}
 		out = append(out, k)
 	}
 	return out, rows.Err()
+}
+
+// Key returns the user's key for a provider: what is shown of it, and the
+// encrypted key.
+func (u *UserStore) Key(ctx context.Context, provider string) (Key, []byte, error) {
+	var k Key
+	var sealed []byte
+	err := k.scan(u.db.QueryRow(ctx, `SELECT `+keyColumns+`, sealed FROM provider_keys WHERE user_id = ?1 AND provider = ?2`, provider), &sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Key{}, nil, ErrNotFound
+	}
+	return k, sealed, err
 }
 
 // SealedKey returns the user's encrypted key for a provider and the model to

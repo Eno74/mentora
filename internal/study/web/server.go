@@ -76,6 +76,8 @@ type Server struct {
 	// timetableLimit bounds the requests an account has the service send to Everytime.
 	timetableLimit *rateLimiter
 	chatLimit      *rateLimiter
+	// modelsLimit bounds the model lists an account has the service ask providers for.
+	modelsLimit *rateLimiter
 
 	launchMu sync.Mutex
 	launched bool // the desktop launch token was used
@@ -119,7 +121,8 @@ func New(cfg Config, svc *study.Service) (*Server, error) {
 		inboxLimit:     newRateLimiter(study.MaxInboxFiles, 10*time.Minute),
 		timetableLimit: newRateLimiter(20, 10*time.Minute),
 		// Each question is a model call on the student's key.
-		chatLimit: newRateLimiter(60, 10*time.Minute),
+		chatLimit:   newRateLimiter(60, 10*time.Minute),
+		modelsLimit: newRateLimiter(30, 10*time.Minute),
 	}, nil
 }
 
@@ -136,6 +139,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/keys", s.authed(s.listKeys))
 	mux.HandleFunc("PUT /api/keys/{provider}", s.authed(s.putKey))
+	mux.HandleFunc("POST /api/keys/{provider}/models", s.authed(s.listModels))
 	mux.HandleFunc("DELETE /api/keys/{provider}", s.authed(s.deleteKey))
 
 	mux.HandleFunc("GET /api/courses", s.authed(s.listCourses))

@@ -34,6 +34,7 @@ import type {
   MaterialDetail,
   Memory,
   MemoryInput,
+  ModelList,
   MemoryList,
   Remarks,
   StoredKey,
@@ -211,8 +212,12 @@ export const api = {
   devLogin: (email: string) => json<void>('POST', '/api/dev/login', { email }),
 
   keys: () => send<StoredKey[]>('GET', '/api/keys'),
-  saveKey: (provider: string, key: string, model: string) =>
-    json<StoredKey>('PUT', `/api/keys/${encodeURIComponent(provider)}`, { key, model }),
+  /** With an empty key, only the model of the stored key changes. */
+  saveKey: (provider: string, key: string, model: string, baseUrl?: string) =>
+    json<StoredKey>('PUT', `/api/keys/${encodeURIComponent(provider)}`, { key, model, base_url: baseUrl }),
+  /** The models the key may use: the key about to be saved, or the stored one when key is empty. */
+  models: (provider: string, key: string, baseUrl?: string) =>
+    json<ModelList>('POST', `/api/keys/${encodeURIComponent(provider)}/models`, { key, base_url: baseUrl }),
   deleteKey: (provider: string) => send<void>('DELETE', `/api/keys/${encodeURIComponent(provider)}`),
 
   courses: () => send<Course[]>('GET', '/api/courses'),

@@ -3,12 +3,19 @@
 package providers
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
 
 	"harness/internal/llm"
 	"harness/internal/llm/anthropic"
 	"harness/internal/llm/openai"
+	"harness/internal/publicnet"
 )
 
 // Info describes one provider for a settings screen and for planning.
@@ -75,7 +82,25 @@ var list = []Info{
 		"anthropic/claude-sonnet-5.5": true,
 		"openai/gpt-6.2-astra":        true,
 	}},
+	// Gemini API "Models" (2026-12-12): the Gemini 4 text models take 1M
+	// tokens and read pictures; Neon is the middle one.
+	{Name: "google", Label: "Google", DefaultModel: "gemini-4-neon", windows: map[string]int{
+		"gemini-4-carbon":   1_000_000,
+		"gemini-4-neon":     1_000_000,
+		"gemini-4-hydrogen": 1_000_000,
+	}, images: map[string]bool{
+		"gemini-4-carbon":   true,
+		"gemini-4-neon":     true,
+		"gemini-4-hydrogen": true,
+	}},
+	// Any OpenAI-compatible service, at the address the user gives (NewCustom).
+	// Nothing is known of its models: no default, the small window.
+	{Name: Custom, Label: "OpenAI 호환"},
 }
+
+// Custom is the provider at an address the user typed: built with NewCustom,
+// never with New.
+const Custom = openai.Custom
 
 // List returns the providers in display order.
 func List() []Info { return append([]Info(nil), list...) }
@@ -133,11 +158,57 @@ func (i Info) WithImages(models ...string) Info {
 // New builds the provider called name for one API key. client nil means the
 // hardened default; tests pass one that points at a local server.
 func New(name, apiKey string, client *http.Client) (llm.Provider, error) {
-	if _, ok := Lookup(name); !ok {
+	if _, ok := Lookup(name); !ok || name == Custom {
 		return nil, fmt.Errorf("providers: %q is not an allowed provider", name)
 	}
 	if name == anthropic.Name {
 		return anthropic.New(apiKey, client), nil
 	}
 	return openai.New(name, apiKey, client)
+}
+
+// NewCustom builds the OpenAI-compatible provider at baseURL, an address
+// CheckBaseURL returned. client nil means one that connects only to public
+// addresses on ports 80 and 443, through no proxy and following no redirect.
+func NewCustom(baseURL, apiKey string, client *http.Client) llm.Provider {
+	if client == nil {
+		client = publicClient()
+	}
+	return openai.NewCustom(baseURL, apiKey, client)
+}
+
+// ErrPrivate is a connection to a custom provider refused because its
+// address is not a public one.
+var ErrPrivate = errors.New("providers: not a public web address")
+
+var publicClient = sync.OnceValue(func() *http.Client {
+	client := llm.NewHTTPClient()
+	transport := client.Transport.(*http.Transport)
+	transport.Proxy = nil
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: publicnet.Control(ErrPrivate)}
+	transport.DialContext = dialer.DialContext
+	return client
+})
+
+// ErrBaseURL is an address CheckBaseURL does not accept.
+var ErrBaseURL = errors.New("providers: not an https address of an OpenAI-compatible service")
+
+// CheckBaseURL returns the address of an OpenAI-compatible service the way
+// NewCustom takes it: https, a host name or address, port 443, no account,
+// query or fragment, and without a trailing slash or the /chat/completions a
+// user may have copied with it.
+func CheckBaseURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 300 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") {
+		return "", ErrBaseURL
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	path := strings.TrimRight(u.EscapedPath(), "/")
+	path = strings.TrimSuffix(path, "/chat/completions")
+	return "https://" + host + path, nil
 }

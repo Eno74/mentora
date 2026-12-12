@@ -18,6 +18,8 @@ import (
 	// image may have no zone files of its own.
 	_ "time/tzdata"
 
+	"harness/internal/llm"
+	"harness/internal/llm/providers"
 	"harness/internal/queue"
 	"harness/internal/secretbox"
 	"harness/internal/sqlitedb"
@@ -87,7 +89,7 @@ func run() error {
 		return fmt.Errorf("open materials directory: %w", err)
 	}
 	list, build := providerSet()
-	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build, Everytime: everytimeClient(), LMS: lmsConfig()}
+	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build, NewCustom: newCustom, Everytime: everytimeClient(), LMS: lmsConfig()}
 	server, err := web.New(web.Config{
 		PublicURL: os.Getenv("STUDY_PUBLIC_URL"),
 		Google:    google,
@@ -137,3 +139,7 @@ func run() error {
 	<-queueDone
 	return nil
 }
+
+// newCustom builds the OpenAI-compatible provider at the address a user gave,
+// reached only at public addresses.
+func newCustom(baseURL, apiKey string) llm.Provider { return providers.NewCustom(baseURL, apiKey, nil) }

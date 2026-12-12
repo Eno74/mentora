@@ -236,7 +236,7 @@ func TestSyncCarriesDataBetweenDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What stays on the device: a key, a session.
-	if _, err := a.svc.SaveKey(ctx, a.us, "deepseek", "", "sk-desk-a-0123456789abcdef"); err != nil {
+	if _, err := a.svc.SaveKey(ctx, a.us, "deepseek", "", "sk-desk-a-0123456789abcdef", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.svc.Store.NewSession(ctx, a.user.ID, time.Hour); err != nil {

@@ -207,3 +207,36 @@ func TestUserTurnWithAPictureSendsItInline(t *testing.T) {
 		t.Fatalf("messages: %s", got)
 	}
 }
+
+func TestModelsAreListedWithTheKey(t *testing.T) {
+	var header http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Clone()
+		if r.Header.Get("X-Api-Key") != testKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"type":"model","id":"claude-opus-5-5","display_name":"Claude Opus 5.5"},{"type":"model","id":"claude-sonnet-5-5","display_name":"Claude Sonnet 5.5"}],"has_more":false}`)
+	}))
+	t.Cleanup(srv.Close)
+	client, route := llmtest.Client(srv)
+	models, err := New(testKey, client).Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 || models[0] != (llm.Model{ID: "claude-opus-5-5", Name: "Claude Opus 5.5"}) {
+		t.Errorf("models %+v", models)
+	}
+	if urls := route.URLs(); urls[0] != "https://api.anthropic.com/v1/models?limit=1000" {
+		t.Errorf("requested %v", urls)
+	}
+	if header.Get("Anthropic-Version") != version {
+		t.Errorf("version header %q", header.Get("Anthropic-Version"))
+	}
+	_, err = New("sk-ant-wrong-0123456789abcdefghij", client).Models(context.Background())
+	var e *llm.Error
+	if !errors.As(err, &e) || e.Kind != llm.KindAuth || e.Code != "authentication_error" {
+		t.Errorf("wrong key: %v", err)
+	}
+}

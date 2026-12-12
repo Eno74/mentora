@@ -5,69 +5,26 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
+
+	"harness/internal/publicnet"
 )
 
 // The server reads an LMS at an address a student typed, so every connection
-// it opens is checked where it is made, after the name was resolved: only to
-// a public address, on the web's ports. A name that resolves to the server's
-// own network (or is changed to after the check, DNS rebinding) is refused
-// by the dialer, which sees the address actually dialed.
+// it opens is checked where it is made (package publicnet).
 
 // ErrPrivate is a connection refused because it would reach a non-public
 // address or port.
 var ErrPrivate = errors.New("lms: not a public web address")
-
-// publicAddr says whether a connection to addr may be opened.
-func publicAddr(addr netip.AddrPort) bool {
-	if p := addr.Port(); p != 443 && p != 80 {
-		return false
-	}
-	ip := addr.Addr().Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-		return false
-	}
-	for _, p := range nonPublic {
-		if p.Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
-
-// nonPublic are ranges IsGlobalUnicast lets through that no school serves an
-// LMS from: shared address space (carrier NAT, the tailnet), benchmarking,
-// documentation and the IPv6 translation and tunnel ranges that embed an
-// IPv4 address.
-var nonPublic = func() []netip.Prefix {
-	var out []netip.Prefix
-	for _, s := range []string{
-		"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "198.18.0.0/15", "198.51.100.0/24",
-		"203.0.113.0/24", "240.0.0.0/4", "64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2001:db8::/32", "2002::/16",
-	} {
-		out = append(out, netip.MustParsePrefix(s))
-	}
-	return out
-}()
-
-func controlPublic(_, address string, _ syscall.RawConn) error {
-	addr, err := netip.ParseAddrPort(address)
-	if err != nil || !publicAddr(addr) {
-		return ErrPrivate
-	}
-	return nil
-}
 
 // PublicTransport is the transport of a client made without one: it connects
 // only to public addresses on ports 80 and 443, and through no proxy.
 func PublicTransport() http.RoundTripper { return publicTransport }
 
 var publicTransport = func() *http.Transport {
-	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: controlPublic}
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second, Control: publicnet.Control(ErrPrivate)}
 	return &http.Transport{
 		Proxy:                 nil,
 		DialContext:           dialer.DialContext,
