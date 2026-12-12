@@ -24,7 +24,7 @@ import {
   scrollsPane,
   type View,
 } from '../lib/lecture.ts';
-import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
+import { dateTime, failureText, modelText, pdfReasonText, problemText, statusText } from '../lib/messages.ts';
 import {
   type ChatSource,
   type Config,
@@ -112,6 +112,40 @@ function pageRemarks(transcripts: readonly Transcript[], materialId: number, fro
 }
 
 /**
+ * Why an HWP document or a presentation is shown as its text and not as it looks (its PDF), with a way to try again
+ * after a failure.
+ */
+function PdfStateNotice({ material, refresh }: { material: MaterialDetail; refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  if (material.kind !== 'text' || (material.pdf_state !== 'pending' && material.pdf_state !== 'failed')) return null;
+  if (material.pdf_state === 'pending') {
+    return <p className="notice">원래 모양(PDF)으로 바꾸는 중입니다. 다 되면 원문이 원래 모양으로 보입니다.</p>;
+  }
+  const retry = async () => {
+    setBusy(true);
+    setProblem('');
+    try {
+      await api.convertMaterial(material.id);
+      await refresh();
+    } catch (failure) {
+      setProblem(problemText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="notice">
+      <p>원래 모양(PDF)으로 바꾸지 못해 글자만 보여 줍니다. {pdfReasonText(material.pdf_reason)}.</p>
+      <button type="button" className="button" disabled={busy} onClick={retry}>
+        {busy ? '바꾸는 중…' : '다시 바꿔 보기'}
+      </button>
+      {problem && <p className="error">{problem}</p>}
+    </div>
+  );
+}
+
+/**
  * A lecture: the original PDF and its note, as tabs or side by side, kept at the same place. Tab switches between
  * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF. Under them, what the
  * professor said at the page on screen, from the class transcripts. `at` opens a page of the PDF (#/materials/7/12).
@@ -174,6 +208,14 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       setError(problemText(failure));
     }
   }, [id]);
+
+  // An HWP document or a presentation being converted turns into its PDF here when that is done.
+  const converting = material?.pdf_state === 'pending' && material.kind === 'text';
+  useEffect(() => {
+    if (!converting) return;
+    const timer = window.setInterval(() => void loadMaterial(), 5000);
+    return () => window.clearInterval(timer);
+  }, [converting, loadMaterial]);
 
   const loadNote = useCallback(async () => {
     if (noteId === null) return;
@@ -786,6 +828,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             <p className="muted">
               {material.name} · {state.page} / {material.pages}쪽{regionMode && ' · 질문할 부분을 끌어서 고르세요.'}
             </p>
+            <PdfStateNotice material={material} refresh={loadMaterial} />
             {material.kind === 'pdf' ? (
               <PdfView
                 materialId={material.id}

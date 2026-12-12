@@ -262,6 +262,7 @@ export const api = {
   ) => json<void>('POST', '/api/organize/apply', { moves, transcripts }),
   undoOrganize: () => send<{ restored: number }>('POST', '/api/organize/undo'),
   material: (id: number) => send<MaterialDetail>('GET', `/api/materials/${id}`),
+  convertMaterial: (id: number) => send<Material>('POST', `/api/materials/${id}/convert`),
   /** The original PDF, as bytes for the page's own viewer. */
   materialFile: async (id: number): Promise<ArrayBuffer> => {
     let response: Response;

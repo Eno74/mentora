@@ -63,6 +63,10 @@ type Service struct {
 	Delegate func(provider, model string) agent.Delegate
 	// LMS is how school LMSs are reached (lms.go).
 	LMS LMSConfig
+	// Converter turns HWP documents and presentations into PDF (convert.go);
+	// nil keeps them as text with pages.
+	Converter *Converter
+	pdfs      pdfQueue
 
 	chat      chatRuns
 	lmsLogins lmsLogins

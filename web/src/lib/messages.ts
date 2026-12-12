@@ -157,6 +157,21 @@ const lmsReasons: Record<string, string> = {
   unsupported_type: 'PDF·한글·PPTX·텍스트가 아님',
 };
 
+const pdfReasons: Record<string, string> = {
+  unavailable: '변환기가 응답하지 않았습니다',
+  timeout: '변환이 너무 오래 걸렸습니다',
+  failed: '변환기가 이 문서를 그리지 못했습니다',
+  pages: '변환한 PDF의 쪽과 글의 쪽이 맞지 않았습니다',
+  too_many_pages: '변환한 PDF의 쪽수가 너무 많습니다',
+  storage_full: '저장 공간이 부족합니다',
+  pages_used: '이미 이 쪽 나눔으로 만든 노트·녹취가 있어 쪽을 바꾸지 않았습니다',
+};
+
+/** Why an HWP document or a presentation is not shown as its PDF, in a sentence. */
+export function pdfReasonText(reason: string | undefined): string {
+  return (reason && (pdfReasons[reason] ?? problems[reason])) || '변환하지 못했습니다';
+}
+
 /** Why a file of the LMS stayed a link, in a few words. */
 export function lmsReasonText(reason: string | undefined): string {
   return (reason && lmsReasons[reason]) || '가져오지 못함';
@@ -280,10 +295,11 @@ export function materialSummary(material: Material): string {
   const chars = `${material.chars.toLocaleString('ko-KR')}자`;
   if (material.kind === 'text')
     return material.pages > 0 ? `${documentType(material)} · ${material.pages}쪽 · ${chars}` : `텍스트 · ${chars}`;
+  const type = documentType(material);
   if (material.text_pages < material.pages) {
-    return `PDF · ${material.pages}쪽 중 ${material.text_pages}쪽에만 텍스트 · ${chars}`;
+    return `${type} · ${material.pages}쪽 중 ${material.text_pages}쪽에만 텍스트 · ${chars}`;
   }
-  return `PDF · ${material.pages}쪽 · ${chars}`;
+  return `${type} · ${material.pages}쪽 · ${chars}`;
 }
 
 /** A stored model ID as the provider pickers show it; a local CLI's "default" is its own choice. */

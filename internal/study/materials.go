@@ -124,28 +124,85 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 	if err != nil {
 		return store.Material{}, err
 	}
-	stored, err := s.Files.keep(temp)
+	pdf := s.maybePDF(ctx, file, doc)
+	files, err := s.keepFiles(temp, pdf)
 	if err != nil {
 		return store.Material{}, err
 	}
 	kept = true
-	m, err := us.AddMaterial(ctx, courseID, store.NewMaterial{
+	m := store.NewMaterial{
 		Name:      displayName(filename),
 		Kind:      materialKind(doc.Format),
-		File:      stored,
+		File:      files[0],
 		Size:      size,
-		Pages:     doc.Pages,
-		TextPages: doc.TextPages,
-		Chars:     doc.Chars,
-		Tokens:    llm.EstimateTokens(doc.Text),
-		Text:      doc.Text,
+		Pages:     pdf.doc.Pages,
+		TextPages: pdf.doc.TextPages,
+		Chars:     pdf.doc.Chars,
+		Tokens:    llm.EstimateTokens(pdf.doc.Text),
+		Text:      pdf.doc.Text,
 		SHA256:    sum,
-	})
+		PDFState:  pdf.state,
+		PDFReason: pdf.reason,
+	}
+	if len(files) == 2 {
+		m.Kind, m.File, m.Size, m.SourceFile, m.SourceSize = "pdf", files[1], pdf.size, files[0], size
+	}
+	material, err := us.AddMaterial(ctx, courseID, m)
 	if err != nil {
-		s.Files.remove(stored)
+		s.Files.remove(files...)
 		return store.Material{}, storeError(err)
 	}
-	return m, nil
+	if m.PDFState == store.PDFPending {
+		s.pdfs.wake()
+	}
+	return material, nil
+}
+
+// maybePDF is how an upload read as doc is kept: converted to PDF when it is
+// an HWP document or a presentation and there is a converter, else as it was
+// read.
+func (s *Service) maybePDF(ctx context.Context, file *os.File, doc extract.Document) keptPDF {
+	if s.Converter == nil || (doc.Format != "hwp" && doc.Format != "pptx") {
+		return keptPDF{doc: doc}
+	}
+	pdf, reason := s.toPDF(ctx, file, doc, uploadConvertWait)
+	switch reason {
+	case "":
+		return keptPDF{doc: pdf.doc, temp: pdf.temp, size: pdf.size, state: store.PDFDone}
+	case pdfUnavailable, pdfTimeout:
+		// Converted later (RunConversions), when the converter answers
+		// again or has the time.
+		return keptPDF{doc: doc, state: store.PDFPending, reason: reason}
+	}
+	return keptPDF{doc: doc, state: store.PDFFailed, reason: reason}
+}
+
+// keptPDF is an upload as it is kept: doc is its text (in the PDF's pages
+// when temp, the PDF, is not ""), state and reason its store.PDF... state.
+type keptPDF struct {
+	doc           extract.Document
+	temp          string
+	size          int64 // of the PDF
+	state, reason string
+}
+
+// keepFiles keeps the upload temp and the PDF of pdf, if any: the stored
+// names, the upload's first.
+func (s *Service) keepFiles(temp string, pdf keptPDF) ([]string, error) {
+	stored, err := s.Files.keep(temp)
+	if err != nil {
+		s.Files.remove(pdf.temp)
+		return nil, err
+	}
+	if pdf.temp == "" {
+		return []string{stored}, nil
+	}
+	converted, err := s.Files.keep(pdf.temp)
+	if err != nil {
+		s.Files.remove(stored, pdf.temp)
+		return nil, err
+	}
+	return []string{stored, converted}, nil
 }
 
 // sniffDocument says what an upload is by its first bytes: a PDF, a text
@@ -243,10 +300,10 @@ func displayName(filename string) string {
 
 // DeleteMaterial removes the user's material and its stored file.
 func (s *Service) DeleteMaterial(ctx context.Context, us *store.UserStore, id int64) error {
-	file, err := us.DeleteMaterial(ctx, id)
+	files, err := us.DeleteMaterial(ctx, id)
 	if err != nil {
 		return storeError(err)
 	}
-	s.Files.remove(file)
+	s.Files.remove(files...)
 	return nil
 }

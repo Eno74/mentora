@@ -4,6 +4,8 @@ ser8의 서비스를 하나씩 rootless Podman 컨테이너로 옮긴다. 첫 �
 
 ## 방식
 
+예외 하나: study의 변환기 `study-convert`(한글·PPTX → PDF, README "원래 모양으로 보기")는 rhwp·LibreOffice·글꼴이 있어야 해서 실행 단계가 `debian:trixie-slim`이고, 포트 없이 `Network=none`으로 돌며 study와 소켓 디렉터리 하나만 나눈다.
+
 | 무엇 | 어디 | 메모 |
 |---|---|---|
 | 실행 계정 | `apps` (uid 1008) | 컨테이너는 모두 이 계정의 rootless Podman으로 돈다. root 권한도, 다른 서비스 계정의 홈도 없다. linger가 켜져 있어 부팅하면 사용자 관리자가 뜨고 컨테이너도 뜬다. vaultwarden은 자기 계정에서 따로 돌고 여기에 들어오지 않는다 |

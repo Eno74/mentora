@@ -1,0 +1,68 @@
+# Image of the document converter of the study server: HWP and HWPX to PDF
+# with rhwp, PPTX to PDF with LibreOffice, Korean fonts, and study-convert,
+# which answers the study server on a Unix socket. Built from the repository
+# root (the build context; see /.containerignore):
+#
+#   podman build -f deploy/podman/study-convert/Containerfile -t localhost/harness-study-convert .
+#
+# deploy/podman/deploy.sh study-convert builds it, moves it to the apps account
+# and restarts the Quadlet unit study-convert.container. It runs without a
+# network; README.md, "원래 모양으로 보기".
+#
+# Everything from outside is pinned: the base images by digest (those of
+# Eno74/contest-harness, which converts the same way), rhwp by version and
+# SHA-256 of the release.
+
+ARG GO_IMAGE=docker.io/library/golang:1.27.3-bookworm
+ARG RUN_IMAGE=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
+FROM ${GO_IMAGE} AS server
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/study-convert ./cmd/study-convert
+
+FROM ${RUN_IMAGE} AS rhwp
+# https://github.com/edwardkim/rhwp/releases: the HWP and HWPX engine (MIT),
+# the project's own release binary of the architecture with its digest
+# (SHA256SUMS.txt of the release). It renders HWP and HWPX closer to Hangul
+# than LibreOffice with the H2Orestart import does (Eno74/contest-harness,
+# docs/contest-harness.md, "rhwp와 LibreOffice + H2Orestart").
+ARG TARGETARCH
+ARG RHWP_VERSION=0.9.1
+ARG RHWP_SHA256_AMD64=9283dd9ecd3182ddb50eeba9a2f26d2d23b5386e39defb081e52a3706916e65d
+ARG RHWP_SHA256_ARM64=85d17b51b96badadafd4a1f890c0d182a44d3100ff1a9f41c9235bf901f4cdd8
+RUN case "${TARGETARCH}" in \
+      amd64) asset=linux-x86_64 sha256=${RHWP_SHA256_AMD64} ;; \
+      arm64) asset=linux-aarch64 sha256=${RHWP_SHA256_ARM64} ;; \
+      *) echo "no rhwp binary is pinned for the architecture '${TARGETARCH}'" >&2; exit 1 ;; \
+    esac \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL --retry 3 -o /rhwp.tar.gz "https://github.com/edwardkim/rhwp/releases/download/v${RHWP_VERSION}/rhwp-v${RHWP_VERSION}-${asset}.tar.gz" \
+ && echo "${sha256}  /rhwp.tar.gz" | sha256sum -c - \
+ && tar -xzf /rhwp.tar.gz -C / rhwp/rhwp rhwp/LICENSE rhwp/notices \
+ && chmod 755 /rhwp/rhwp
+
+FROM ${RUN_IMAGE}
+# LibreOffice Impress without a display (PPTX), the Korean fonts both
+# converters draw with (Noto Sans and Serif CJK, Nanum), and fontconfig, which
+# rhwp links.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libreoffice-impress-nogui \
+      fontconfig libfontconfig1 fonts-noto-cjk fonts-nanum \
+ && rm -rf /var/lib/apt/lists/* \
+ && fc-cache -f
+COPY --from=rhwp /rhwp/rhwp /usr/local/bin/rhwp
+COPY --from=rhwp /rhwp/LICENSE /rhwp/notices /usr/share/doc/rhwp/
+# The fonts Korean documents name (Hancom's, Windows's) are not here: each is
+# replaced by the Noto face of its kind.
+COPY --chmod=644 deploy/podman/study-convert/fonts-korean.conf /etc/fonts/conf.d/35-study-convert-korean.conf
+COPY --from=server /out/study-convert /app/study-convert
+ENV CONVERT_SOCKET=/run/convert/convert.sock \
+    LANG=C.UTF-8
+USER 65532:65532
+ENTRYPOINT ["/app/study-convert"]

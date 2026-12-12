@@ -328,17 +328,17 @@ func (u *UserStore) Course(ctx context.Context, id int64) (Course, error) {
 func (u *UserStore) DeleteCourse(ctx context.Context, id int64) ([]string, error) {
 	var files []string
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
-		rows, err := tx.Query(ctx, `SELECT file FROM materials WHERE user_id = ?1 AND course_id = ?2`, id)
+		rows, err := tx.Query(ctx, `SELECT file, source_file FROM materials WHERE user_id = ?1 AND course_id = ?2`, id)
 		if err != nil {
 			return err
 		}
 		for rows.Next() {
-			var file string
-			if err := rows.Scan(&file); err != nil {
+			var file, source string
+			if err := rows.Scan(&file, &source); err != nil {
 				rows.Close()
 				return err
 			}
-			files = append(files, file)
+			files = append(files, materialFiles(file, source)...)
 		}
 		if err := rows.Close(); err != nil {
 			return err
@@ -380,30 +380,56 @@ type Material struct {
 	// belongs to (0: none); EventBy is "user" when the student said so.
 	EventID int64
 	EventBy string
+	// PDFState is how an HWP document or a presentation is with its PDF:
+	// PDFPending, PDFDone or PDFFailed (PDFReason says why); "" for the
+	// other materials.
+	PDFState, PDFReason string
+}
+
+// PDF states of a material made of an HWP document or a presentation.
+const (
+	PDFPending = "pending" // to be converted; text with pages until then
+	PDFDone    = "done"    // a PDF (kind "pdf") with the original kept apart
+	PDFFailed  = "failed"  // not converted: text with pages
+)
+
+// materialFiles are the stored files of a material: its file and, when it
+// was converted to PDF, its original.
+func materialFiles(file, source string) []string {
+	if source == "" {
+		return []string{file}
+	}
+	return []string{file, source}
 }
 
 // NewMaterial is a file that has been stored on disk and turned into text.
 type NewMaterial struct {
-	Name      string
-	Kind      string
-	File      string
-	Size      int64
-	Pages     int
-	TextPages int
-	Chars     int
-	Tokens    int
-	Text      string
-	SHA256    string // hex, of the original
+	Name string
+	Kind string
+	// File is the stored file the material is read from, of Size bytes: the
+	// PDF of a converted document, whose original is SourceFile.
+	File       string
+	SourceFile string
+	SourceSize int64
+	// PDFState and PDFReason: see Material.
+	PDFState, PDFReason string
+	Size                int64
+	Pages               int
+	TextPages           int
+	Chars               int
+	Tokens              int
+	Text                string
+	SHA256              string // hex, of the original
 	// CourseBy and WeekBy: "user" when the student chose the course or the week.
 	CourseBy, WeekBy string
 }
 
-const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at, category, course_by, week_by, event_id, event_by`
+const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at, category, course_by, week_by, event_id, event_by, pdf_state, pdf_reason`
 
 func scanMaterial(row interface{ Scan(...any) error }, extra ...any) (Material, error) {
 	var m Material
 	dest := append([]any{&m.ID, &m.CourseID, &m.Name, &m.Kind, &m.Size, &m.Pages, &m.TextPages, &m.Chars, &m.Tokens, &m.CreatedAt,
-		&m.Category, &m.CourseBy, &m.WeekBy, &m.EventID, &m.EventBy}, extra...)
+		&m.Category, &m.CourseBy, &m.WeekBy, &m.EventID, &m.EventBy, &m.PDFState, &m.PDFReason}, extra...)
 	return m, row.Scan(dest...)
 }
 
@@ -422,7 +448,7 @@ func (u *UserStore) AddMaterial(ctx context.Context, courseID int64, m NewMateri
 
 // storedBytes is what the user's uploads take on disk: materials and files
 // waiting to be sorted.
-const storedBytes = `(SELECT COALESCE(SUM(size), 0) FROM materials WHERE user_id = ?1) + (SELECT COALESCE(SUM(size), 0) FROM inbox_items WHERE user_id = ?1)`
+const storedBytes = `(SELECT COALESCE(SUM(size + source_size), 0) FROM materials WHERE user_id = ?1) + (SELECT COALESCE(SUM(size + pdf_size), 0) FROM inbox_items WHERE user_id = ?1)`
 
 // insertMaterial adds a material to the course inside tx.
 func insertMaterial(ctx context.Context, tx tenant.DB, courseID int64, m NewMaterial) (Material, error) {
@@ -440,12 +466,14 @@ func insertMaterial(ctx context.Context, tx tenant.DB, courseID int64, m NewMate
 	if count >= MaxMaterialsPerCourse {
 		return Material{}, ErrLimit
 	}
-	if stored+m.Size > MaxAccountBytes {
+	if stored+m.Size+m.SourceSize > MaxAccountBytes {
 		return Material{}, ErrFull
 	}
-	return scanMaterial(tx.QueryRow(ctx, `INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, sha256, course_by, week_by, created_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING `+materialColumns,
-		courseID, m.Name, m.Kind, m.File, m.Size, m.Pages, m.TextPages, m.Chars, m.Tokens, m.Text, m.SHA256, m.CourseBy, m.WeekBy, now()))
+	return scanMaterial(tx.QueryRow(ctx, `INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, sha256, course_by, week_by,
+		source_file, source_size, pdf_state, pdf_reason, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19) RETURNING `+materialColumns,
+		courseID, m.Name, m.Kind, m.File, m.Size, m.Pages, m.TextPages, m.Chars, m.Tokens, m.Text, m.SHA256, m.CourseBy, m.WeekBy,
+		m.SourceFile, m.SourceSize, m.PDFState, m.PDFReason, now()))
 }
 
 // Materials lists the materials of the user's course, oldest first.
@@ -515,9 +543,9 @@ func (u *UserStore) MaterialTexts(ctx context.Context, courseID int64, ids []int
 }
 
 // DeleteMaterial removes a material, and the transcripts that cover it, and
-// returns its stored file, which the caller deletes from disk.
-func (u *UserStore) DeleteMaterial(ctx context.Context, id int64) (string, error) {
-	var file string
+// returns its stored files, which the caller deletes from disk.
+func (u *UserStore) DeleteMaterial(ctx context.Context, id int64) ([]string, error) {
+	var file, source string
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
 		// A transcript is placed on all its PDFs together; without one of them
 		// its pages no longer add up.
@@ -525,13 +553,16 @@ func (u *UserStore) DeleteMaterial(ctx context.Context, id int64) (string, error
 			AND id IN (SELECT transcript_id FROM transcript_materials WHERE user_id = ?1 AND material_id = ?2)`, id); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `DELETE FROM materials WHERE user_id = ?1 AND id = ?2 RETURNING file`, id).Scan(&file)
+		err := tx.QueryRow(ctx, `DELETE FROM materials WHERE user_id = ?1 AND id = ?2 RETURNING file, source_file`, id).Scan(&file, &source)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		return err
 	})
-	return file, err
+	if err != nil {
+		return nil, err
+	}
+	return materialFiles(file, source), nil
 }
 
 // Key describes a stored API key without the key.

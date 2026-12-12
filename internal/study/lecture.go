@@ -295,6 +295,9 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 		if m.Kind != "pdf" {
 			return s.textLecture(ctx, us, m)
 		}
+		if m.PDFState == store.PDFDone {
+			return s.convertedLecture(ctx, us, m, file)
+		}
 		return extract.ReadLecture(ctx, file, extract.LectureLimits{
 			MaxPages: MaxPDFPages, MaxChars: MaxChars, MaxImages: noteImages, MaxImageBytes: noteImageBytes, Timeout: 2 * ExtractTimeout,
 		})
@@ -331,6 +334,28 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 		}
 	}
 	return json.Marshal(w.out)
+}
+
+// convertedLecture is an HWP document or a presentation converted to PDF as
+// a lecture note reads it: the pictures of the PDF's pages with the
+// document's own text of each page. The converters' PDFs draw letters their
+// own way, so the PDF's text and its marks (bold, covered text) are not
+// taken; without pictures it is the text alone.
+func (s *Service) convertedLecture(ctx context.Context, us *store.UserStore, m store.Material, file *os.File) (extract.Lecture, error) {
+	text, err := s.textLecture(ctx, us, m)
+	if err != nil {
+		return extract.Lecture{}, err
+	}
+	pdf, err := extract.ReadLecture(ctx, file, extract.LectureLimits{
+		MaxPages: MaxPDFPages, MaxChars: MaxChars, MaxImages: noteImages, MaxImageBytes: noteImageBytes, Timeout: 2 * ExtractTimeout,
+	})
+	if err != nil || len(pdf.Pages) != len(text.Pages) {
+		return text, nil
+	}
+	for i := range text.Pages {
+		text.Pages[i].Images, text.Pages[i].ImagesLeft = pdf.Pages[i].Images, pdf.Pages[i].ImagesLeft
+	}
+	return text, nil
 }
 
 // textLecture is a material kept as text with pages (an HWP document) as a

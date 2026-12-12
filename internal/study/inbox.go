@@ -169,6 +169,7 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 	n, _ := file.ReadAt(head, 0)
 	head = head[:n]
 	detectText := ""
+	var pdf keptPDF
 	switch media, image := sniffImage(head); {
 	case image:
 		if size > MaxImageBytes {
@@ -189,11 +190,14 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 			if size > MaxUploadBytes {
 				return InboxUpload{}, problem(http.StatusRequestEntityTooLarge, "too_large", "The file is larger than %d MB.", MaxUploadBytes>>20)
 			}
-			doc, err := readDocument(ctx, file, kind, size)
+			read, err := readDocument(ctx, file, kind, size)
 			if err != nil {
 				return InboxUpload{}, err
 			}
-			in.Format, in.Text = doc.Format, doc.Text
+			// An HWP document or a presentation waits as its PDF.
+			pdf = s.maybePDF(ctx, file, read)
+			doc := pdf.doc
+			in.Format, in.Text, in.PDFReason = read.Format, doc.Text, pdf.reason
 			in.Pages, in.TextPages, in.Chars, in.Tokens = doc.Pages, doc.TextPages, doc.Chars, llm.EstimateTokens(doc.Text)
 			pages := transcript.SplitPages(doc.Text, doc.Pages)
 			in.Excerpt = excerpt(strings.Join(pages[:min(len(pages), inboxPages)], "\n"))
@@ -233,15 +237,18 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 			in.Excerpt = detectText
 		}
 	}
-	stored, err := s.Files.keep(temp)
+	files, err := s.keepFiles(temp, pdf)
 	if err != nil {
 		return InboxUpload{}, err
 	}
 	kept = true
-	in.File = stored
+	in.File = files[0]
+	if len(files) == 2 {
+		in.PDFFile, in.PDFSize = files[1], pdf.size
+	}
 	it, err := us.AddInboxItem(ctx, in)
 	if err != nil {
-		s.Files.remove(stored)
+		s.Files.remove(files...)
 		return InboxUpload{}, storeError(err)
 	}
 	return InboxUpload{ID: it.ID, Name: it.Name, Format: it.Format, Kind: string(sorting.DetectKind(it.Name, it.Format, detectText))}, nil
@@ -712,11 +719,11 @@ func (s *Service) SetInboxChoice(ctx context.Context, us *store.UserStore, id in
 
 // DiscardInbox drops a waiting upload and its file.
 func (s *Service) DiscardInbox(ctx context.Context, us *store.UserStore, id int64) error {
-	file, err := us.DeleteInboxItem(ctx, id)
+	files, err := us.DeleteInboxItem(ctx, id)
 	if err != nil {
 		return storeError(err)
 	}
-	s.Files.remove(file)
+	s.Files.remove(files...)
 	return nil
 }
 
@@ -822,6 +829,15 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 				return storeError(err)
 			}
 			m.Kind, m.Text, m.Pages, m.TextPages, m.Chars, m.Tokens = materialKind(it.Format), text, it.Pages, it.TextPages, it.Chars, it.Tokens
+			switch {
+			case it.PDFFile != "":
+				// The material is the PDF; the store keeps the original apart.
+				m.Kind, m.PDFState = "pdf", store.PDFDone
+			case it.PDFReason == pdfUnavailable || it.PDFReason == pdfTimeout:
+				m.PDFState, m.PDFReason = store.PDFPending, it.PDFReason
+			case it.PDFReason != "":
+				m.PDFState, m.PDFReason = store.PDFFailed, it.PDFReason
+			}
 		} else {
 			doc, err := s.inboxText(it)
 			if err != nil {
@@ -832,6 +848,9 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 		material, err := us.MaterialFromInbox(ctx, it.ID, v.CourseID, v.Week, m)
 		if err != nil {
 			return storeError(err)
+		}
+		if m.PDFState == store.PDFPending {
+			s.pdfs.wake()
 		}
 		r.MaterialID = material.ID
 		return nil

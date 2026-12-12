@@ -55,6 +55,25 @@ func PDF(ctx context.Context, f *os.File, limits Limits) (Document, error) {
 	return Document{Format: "pdf", Text: out.Text, Pages: out.Pages, TextPages: out.TextPages, Chars: utf8.RuneCountInString(out.Text)}, nil
 }
 
+// pagesMode is the first worker argument that asks for the pages of a PDF
+// and not its text.
+const pagesMode = "pages"
+
+// PDFPages counts the pages of a PDF in a bounded child process of this
+// executable, without reading its text: a PDF converted from an office
+// document may draw its letters as shapes. ErrTooManyPages past
+// limits.MaxPages, ErrUnreadable when it is no PDF this code can parse.
+func PDFPages(ctx context.Context, f *os.File, limits Limits) (int, error) {
+	out, err := runWorker(ctx, "PDF", f, []string{pagesMode}, limits)
+	if err != nil {
+		return 0, err
+	}
+	if out.Pages < 1 {
+		return 0, ErrUnreadable
+	}
+	return out.Pages, nil
+}
+
 // runWorker reads f in a bounded child process of this executable: mode
 // names the reader (none for a PDF). The answer is checked against limits.
 func runWorker(ctx context.Context, what string, f *os.File, mode []string, limits Limits) (workerOutput, error) {

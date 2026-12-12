@@ -101,6 +101,12 @@ export interface Material {
   /** The course's assignment, exam or project it goes with (0: none); "user" when the student said so. */
   event_id: number;
   event_by: '' | 'user';
+  /**
+   * An HWP document or a presentation and its PDF: "pending" (converted soon; text with pages until then), "done" (kind
+   * "pdf", shown as it looks), "failed" (text with pages, pdf_reason says why); "" for the other materials.
+   */
+  pdf_state: '' | 'pending' | 'done' | 'failed';
+  pdf_reason?: string;
 }
 
 export type MaterialCategory = 'lecture' | 'transcript' | 'syllabus' | 'other';
@@ -114,9 +120,12 @@ export function paged(material: Pick<Material, 'pages'>): boolean {
   return material.pages > 0;
 }
 
-/** What kind of document a material is, in a word: PDF, 한글, PPTX or 텍스트. */
-export function documentType(material: Pick<Material, 'kind' | 'pages' | 'name'>): string {
-  if (material.kind === 'pdf') return 'PDF';
+/**
+ * What kind of document a material is, in a word: PDF, 한글, PPTX or 텍스트. An HWP document or a presentation shown as
+ * its PDF is still what it was uploaded as.
+ */
+export function documentType(material: Pick<Material, 'kind' | 'pages' | 'name' | 'pdf_state'>): string {
+  if (material.kind === 'pdf' && material.pdf_state !== 'done') return 'PDF';
   if (material.pages === 0) return '텍스트';
   return material.name.toLowerCase().endsWith('.pptx') ? 'PPTX' : '한글';
 }
