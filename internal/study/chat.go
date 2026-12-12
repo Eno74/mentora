@@ -134,7 +134,8 @@ func (r *chatRuns) stop(session int64) bool {
 
 var errChatBusy = problem(http.StatusConflict, "chat_busy", "An answer in this conversation is still being written.")
 
-// NewChat starts a conversation about a page of the user's material.
+// NewChat starts a conversation about the user's material, on the page on
+// screen: it joins the material's session tree with that page as its start.
 func (s *Service) NewChat(ctx context.Context, us *store.UserStore, materialID int64, page int) (store.ChatSession, error) {
 	m, _, err := us.MaterialFile(ctx, materialID)
 	if err != nil {
@@ -274,7 +275,7 @@ func (s *Service) Reanswer(ctx context.Context, us *store.UserStore, sessionID i
 		return store.ChatMessage{}, problem(http.StatusConflict, "nothing_to_answer", "The last question already has an answer.")
 	}
 	if page < 1 || page > max(m.Pages, 1) {
-		page = session.Page
+		page = session.StartPage
 	}
 	return s.answer(ctx, runCtx, us, session, m, cm, page, out.Text)
 }
@@ -402,7 +403,7 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 		return store.ChatMessage{}, storeError(err)
 	}
 	conversation := append(inherited, own...)
-	focus := []int{page, session.Page}
+	focus := []int{page, session.StartPage}
 	for i := len(conversation) - 1; i >= 0; i-- {
 		for _, a := range conversation[i].Attachments {
 			focus = append(focus, a.Page)
@@ -488,10 +489,11 @@ var chatPageMarker = regexp.MustCompile(`(?m)^--- page (\d+) ---$`)
 
 // chatPages picks the pages of a material's text to give with a question:
 // all of them when they fit budget, else the focus pages (the page on screen,
-// the session's page, the pages of attachments, in that order) and the pages
-// around them, nearest first, as far as budget goes. It returns them as the
-// model reads them, in page order, and their numbers. A text material has no
-// pages: its text is given up to budget, and nothing can be cited.
+// the page the session was started on, the pages of attachments, in that
+// order) and the pages around them, nearest first, as far as budget goes. It
+// returns them as the model reads them, in page order, and their numbers. A
+// text material has no pages: its text is given up to budget, and nothing can
+// be cited.
 func chatPages(text string, focus []int, budget int) (string, []int) {
 	marks := chatPageMarker.FindAllStringSubmatchIndex(text, -1)
 	if len(marks) == 0 {

@@ -2516,6 +2516,30 @@ html.resizing * {
   font-size: 0.8125rem;
 }
 
+.chat-node-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.chat-node-page {
+  padding: 0 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.chat-node-page:hover,
+.chat-node-page:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .chat-node-note {
   color: var(--accent);
   font-size: 0.75rem;

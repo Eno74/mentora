@@ -41,7 +41,7 @@ type chatSessionView struct {
 	ID              int64  `json:"id"`
 	CourseID        int64  `json:"course_id"`
 	MaterialID      int64  `json:"material_id"`
-	Page            int    `json:"page"`
+	StartPage       int    `json:"start_page"` // the page it was started on
 	Title           string `json:"title"`
 	Named           bool   `json:"named"`
 	ParentID        int64  `json:"parent_id"`         // 0 at a root of the tree
@@ -53,7 +53,7 @@ type chatSessionView struct {
 }
 
 func viewChatSession(c store.ChatSession) chatSessionView {
-	return chatSessionView{c.ID, c.CourseID, c.MaterialID, c.Page, c.Title, c.Named, c.ParentID, c.BranchMessageID, c.Collapsed, c.Messages, c.CreatedAt, c.UpdatedAt}
+	return chatSessionView{c.ID, c.CourseID, c.MaterialID, c.StartPage, c.Title, c.Named, c.ParentID, c.BranchMessageID, c.Collapsed, c.Messages, c.CreatedAt, c.UpdatedAt}
 }
 
 type chatAttachmentView struct {
@@ -104,19 +104,12 @@ func nonNilPages(p []int) []int {
 	return p
 }
 
+// listChats lists the sessions of a material, its session tree, the one
+// talked in last first.
 func (s *Server) listChats(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
-	}
-	page := 0
-	if raw := r.URL.Query().Get("page"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, "invalid_page", "The material has no such page.")
-			return
-		}
-		page = n
 	}
 	if _, _, err := a.us.MaterialFile(r.Context(), id); errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "No such item.")
@@ -125,7 +118,7 @@ func (s *Server) listChats(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read material", err)
 		return
 	}
-	list, err := a.us.ChatSessions(r.Context(), id, page)
+	list, err := a.us.ChatSessions(r.Context(), id)
 	if err != nil {
 		fail(w, "list chats", err)
 		return

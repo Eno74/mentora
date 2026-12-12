@@ -1,4 +1,4 @@
--- AI chat beside a lecture (item: AI 대화 패널 + 세션 나무).
+-- AI chat beside a lecture (item: AI 대화 패널 + 세션 트리).
 --
 -- A session is one conversation, kept with the course, the material and the
 -- page it was started on. A branch is a session that goes on from an answer

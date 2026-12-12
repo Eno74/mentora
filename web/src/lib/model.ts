@@ -527,12 +527,13 @@ export interface Remarks {
   exam: Remark[];
 }
 
-/** One conversation of the AI chat, kept with the material and the page it was started on. */
+/** One conversation of the AI chat. The sessions of a material are one tree. */
 export interface ChatSession {
   id: number;
   course_id: number;
   material_id: number;
-  page: number;
+  /** The page on screen when it was started; a branch has that of the session it goes on from. */
+  start_page: number;
   title: string;
   named: boolean;
   /** The session above it in the tree; 0 at a root. */

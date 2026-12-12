@@ -766,7 +766,7 @@ func TestSyncCarriesChatsWithTheirBranches(t *testing.T) {
 	if out := b.run(g, token); out != Downloaded {
 		t.Fatalf("b: %s", out)
 	}
-	list, err := b.us.ChatSessions(ctx, m.ID, 0)
+	list, err := b.us.ChatSessions(ctx, m.ID)
 	if err != nil || len(list) != 1 || list[0].ID != branch.ID || list[0].ParentID != 0 {
 		t.Fatalf("b's sessions: %+v %v", list, err)
 	}

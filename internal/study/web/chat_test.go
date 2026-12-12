@@ -200,12 +200,12 @@ func TestChatStreamsAnAnswerFromThePagesAndCitesOnlyPagesItRead(t *testing.T) {
 	if len(detail.Messages) != 2 || detail.Session.Title != "왜 줄어들어?" {
 		t.Errorf("saved: %+v", detail)
 	}
-	list := expect[[]chatSessionView](t, c.alice.do(http.MethodGet, fmt.Sprintf("/api/materials/%d/chats?page=2", c.material), nil), http.StatusOK)
-	if len(list) != 1 || list[0].ID != s.ID {
-		t.Errorf("sessions of page 2: %+v", list)
-	}
-	if other := expect[[]chatSessionView](t, c.alice.do(http.MethodGet, fmt.Sprintf("/api/materials/%d/chats?page=1", c.material), nil), http.StatusOK); len(other) != 0 {
-		t.Errorf("sessions of page 1: %+v", other)
+	// A session started on another page is in the same tree; the newest talk comes first.
+	later := c.session(c.alice, 3)
+	readStream(t, c.alice.ask(later.ID, map[string]any{"text": "그럼 3쪽은?", "page": 1}))
+	list := expect[[]chatSessionView](t, c.alice.do(http.MethodGet, fmt.Sprintf("/api/materials/%d/chats", c.material), nil), http.StatusOK)
+	if len(list) != 2 || list[0].ID != later.ID || list[0].StartPage != 3 || list[1].ID != s.ID || list[1].StartPage != 2 {
+		t.Errorf("sessions of the material: %+v", list)
 	}
 }
 
@@ -272,7 +272,7 @@ func TestChatBranchContextSurvivesDeletingItsParent(t *testing.T) {
 	readStream(t, c.alice.ask(root.ID, map[string]any{"text": "q2"}))
 
 	branch := expect[chatSessionView](t, c.alice.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/branch", root.ID), map[string]int64{"message_id": a1.ID}), http.StatusCreated)
-	if branch.ParentID != root.ID || branch.BranchMessageID != a1.ID || branch.Page != 2 {
+	if branch.ParentID != root.ID || branch.BranchMessageID != a1.ID || branch.StartPage != 2 {
 		t.Fatalf("branch: %+v", branch)
 	}
 	refused(t, "branch from a question", c.alice.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/branch", root.ID), map[string]int64{"message_id": a1.ID - 1}),
