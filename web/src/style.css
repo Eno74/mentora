@@ -1032,3 +1032,38 @@ input[type="checkbox"] {
     background: var(--notice-bg);
   }
 }
+
+.planner-nav {
+  display: flex;
+  flex-wrap: wrap;
+  width: fit-content;
+  gap: .25rem;
+  padding: .25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: .65rem;
+}
+.planner-nav a {
+  padding: .45rem .8rem;
+  color: var(--muted);
+  font-size: .92rem;
+  text-decoration: none;
+}
+.planner-nav a[aria-current="page"] {
+  border-radius: .4rem;
+  background: var(--notice-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+@media (min-width: 1100px) {
+  .page:is([data-page="course"], [data-page="planner"], [data-page="calendar"], [data-page="settings"], [data-page="remarks"]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
+    align-content: start;
+    align-items: start;
+  }
+  .page[data-page="calendar"] { grid-template-columns: minmax(0, 2fr) minmax(15rem, 1fr); }
+  .page[data-page] > :not(.card) { grid-column: 1 / -1; }
+  .page[data-page] > .card { min-width: 0; }
+}

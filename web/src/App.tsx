@@ -132,7 +132,7 @@ export default function App() {
           </>
         )}
       </header>
-      <main className={route.page === 'material' ? 'page page-wide' : 'page'}>
+      <main data-page={route.page} className={route.page === 'material' ? 'page page-wide' : 'page'}>
         {route.page === 'courses' && <CoursesPage />}
         {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
         {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}

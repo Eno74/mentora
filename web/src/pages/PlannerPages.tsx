@@ -50,11 +50,11 @@ function PlannerNav({ current }: { current: 'today' | 'calendar' | 'time' }) {
     </a>
   );
   return (
-    <p className="crumb actions">
+    <nav className="planner-nav" aria-label="플래너 보기">
       {link('today', '#/planner', '오늘')}
       {link('calendar', '#/calendar', '캘린더')}
       {link('time', '#/planner/time', '시간·목표 설정')}
-    </p>
+    </nav>
   );
 }
 
