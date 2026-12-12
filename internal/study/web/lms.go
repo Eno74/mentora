@@ -127,12 +127,15 @@ func (s *Server) lmsCourses(w http.ResponseWriter, r *http.Request, a account) {
 
 func (s *Server) lmsSettings(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct {
-		IntervalHours int `json:"interval_hours"`
+		// SyncWeekday is -1 for every day, else 0 (Sunday) to 6.
+		SyncWeekday int    `json:"sync_weekday"`
+		SyncTime    string `json:"sync_time"` // "HH:MM"
+		TimeZone    string `json:"time_zone"` // IANA; "" is Asia/Seoul
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.svc.SetLMSInterval(r.Context(), a.us, in.IntervalHours); err != nil {
+	if err := s.svc.SetLMSSchedule(r.Context(), a.us, in.SyncWeekday, in.SyncTime, in.TimeZone); err != nil {
 		lmsFail(w, "settings", err)
 		return
 	}

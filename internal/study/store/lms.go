@@ -21,7 +21,7 @@ type LMSConnection struct {
 	// DataKey is the connection's data key sealed under the master key;
 	// Session and Account are sealed under the data key (nil: none).
 	DataKey, Session, Account []byte
-	IntervalHours             int
+	Schedule                  LMSSchedule
 	SyncedAt                  int64
 	LearnState                string
 	Done, Total               int
@@ -29,13 +29,22 @@ type LMSConnection struct {
 	CreatedAt                 int64
 }
 
+// LMSSchedule is when a connection syncs by itself: every day (Weekday -1)
+// or on one weekday (0 Sunday .. 6 Saturday), at Minute minutes after
+// midnight in the time zone Zone (an IANA name).
+type LMSSchedule struct {
+	Weekday int
+	Minute  int
+	Zone    string
+}
+
 // LMSConnection returns the user's connection, or ErrNotFound.
 func (u *UserStore) LMSConnection(ctx context.Context) (LMSConnection, error) {
 	var c LMSConnection
-	err := u.db.QueryRow(ctx, `SELECT name, url, kind, recipe, data_key, session, account, interval_hours, synced_at, learn_state,
-		done, total, problem, learned, created_at FROM lms_connections WHERE user_id = ?1`).
-		Scan(&c.Name, &c.URL, &c.Kind, &c.Recipe, &c.DataKey, &c.Session, &c.Account, &c.IntervalHours, &c.SyncedAt,
-			&c.LearnState, &c.Done, &c.Total, &c.Problem, &c.Learned, &c.CreatedAt)
+	err := u.db.QueryRow(ctx, `SELECT name, url, kind, recipe, data_key, session, account, sync_weekday, sync_minute, time_zone, synced_at,
+		learn_state, done, total, problem, learned, created_at FROM lms_connections WHERE user_id = ?1`).
+		Scan(&c.Name, &c.URL, &c.Kind, &c.Recipe, &c.DataKey, &c.Session, &c.Account, &c.Schedule.Weekday, &c.Schedule.Minute,
+			&c.Schedule.Zone, &c.SyncedAt, &c.LearnState, &c.Done, &c.Total, &c.Problem, &c.Learned, &c.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -44,9 +53,10 @@ func (u *UserStore) LMSConnection(ctx context.Context) (LMSConnection, error) {
 
 // CreateLMSConnection adds the user's connection; ErrExists when there is one.
 func (u *UserStore) CreateLMSConnection(ctx context.Context, c LMSConnection) error {
-	res, err := u.db.Exec(ctx, `INSERT INTO lms_connections (user_id, name, url, kind, recipe, data_key, session, account, interval_hours, created_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (user_id) DO NOTHING`,
-		c.Name, c.URL, c.Kind, c.Recipe, c.DataKey, c.Session, c.Account, c.IntervalHours, now())
+	res, err := u.db.Exec(ctx, `INSERT INTO lms_connections (user_id, name, url, kind, recipe, data_key, session, account,
+		sync_weekday, sync_minute, time_zone, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT (user_id) DO NOTHING`,
+		c.Name, c.URL, c.Kind, c.Recipe, c.DataKey, c.Session, c.Account, c.Schedule.Weekday, c.Schedule.Minute, c.Schedule.Zone, now())
 	if err != nil {
 		return err
 	}
@@ -58,7 +68,21 @@ func (u *UserStore) CreateLMSConnection(ctx context.Context, c LMSConnection) er
 
 // lmsColumns are the columns of a connection that change one at a time.
 var lmsColumns = map[string]bool{
-	"session": true, "account": true, "interval_hours": true, "synced_at": true, "learn_state": true, "problem": true, "learned": true,
+	"session": true, "account": true, "synced_at": true, "learn_state": true, "problem": true, "learned": true,
+}
+
+// SetLMSSchedule sets when the connection syncs by itself; ErrNotFound
+// without one.
+func (u *UserStore) SetLMSSchedule(ctx context.Context, sc LMSSchedule) error {
+	res, err := u.db.Exec(ctx, `UPDATE lms_connections SET sync_weekday = ?2, sync_minute = ?3, time_zone = ?4 WHERE user_id = ?1`,
+		sc.Weekday, sc.Minute, sc.Zone)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // SetLMS sets one column of the user's connection (see lmsColumns);
@@ -108,29 +132,44 @@ func (u *UserStore) DeleteLMSConnection(ctx context.Context) error {
 	})
 }
 
-// DueLMSUsers returns the users whose connection is signed in and was last
-// synced before its interval (at the time now, Unix milliseconds), with at
-// least one course chosen. It reads every user's rows: only the scheduler
-// calls it, to queue each user's sync under that user.
-func (s *Store) DueLMSUsers(ctx context.Context, now int64, limit int) ([]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.user_id FROM lms_connections c
+// LMSScheduled is a connection that syncs by itself: signed in, readable,
+// with at least one course chosen.
+type LMSScheduled struct {
+	UserID              int64
+	Schedule            LMSSchedule
+	SyncedAt, CreatedAt int64
+}
+
+// ScheduledLMS returns every connection that syncs by itself, for the
+// scheduler to tell which are due. It reads every user's rows: only the
+// scheduler calls it, and queues each user's sync under that user.
+func (s *Store) ScheduledLMS(ctx context.Context) ([]LMSScheduled, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.user_id, c.sync_weekday, c.sync_minute, c.time_zone, c.synced_at, c.created_at
+		FROM lms_connections c
 		WHERE c.session IS NOT NULL AND (c.kind != 'recipe' OR c.recipe != '')
-		AND c.synced_at + c.interval_hours * 3600000 <= ?
 		AND EXISTS (SELECT 1 FROM lms_courses k WHERE k.user_id = c.user_id AND k.selected = 1 AND k.listed = 1)
-		ORDER BY c.synced_at LIMIT ?`, now, limit)
+		ORDER BY c.synced_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
+	var out []LMSScheduled
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var c LMSScheduled
+		if err := rows.Scan(&c.UserID, &c.Schedule.Weekday, &c.Schedule.Minute, &c.Schedule.Zone, &c.SyncedAt, &c.CreatedAt); err != nil {
 			return nil, err
 		}
-		out = append(out, id)
+		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// HasLMSCourseChosen says whether a course of the LMS's list is chosen for
+// syncing.
+func (u *UserStore) HasLMSCourseChosen(ctx context.Context) (bool, error) {
+	var n int
+	err := u.db.QueryRow(ctx, `SELECT COUNT(*) FROM lms_courses WHERE user_id = ?1 AND selected = 1 AND listed = 1`).Scan(&n)
+	return n > 0, err
 }
 
 // LMSCourse is a course of the LMS.

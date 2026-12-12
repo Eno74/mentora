@@ -14,6 +14,9 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	// The LMS sync runs at the time of day in each student's time zone; the
+	// image may have no zone files of its own.
+	_ "time/tzdata"
 
 	"harness/internal/queue"
 	"harness/internal/secretbox"

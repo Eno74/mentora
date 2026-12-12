@@ -22,20 +22,27 @@ import (
 
 // LMSStatus is what the settings screen shows of the connection.
 type LMSStatus struct {
-	Available     bool   `json:"available"`
-	Connected     bool   `json:"connected"`
-	Name          string `json:"name,omitempty"`
-	URL           string `json:"url,omitempty"`
-	Kind          string `json:"kind,omitempty"`
-	SignedIn      bool   `json:"signed_in"`
-	AutoLogin     bool   `json:"auto_login"`
-	Recipe        bool   `json:"recipe"`
-	Busy          string `json:"busy"` // "", "scan", "sync" or "learn"
-	Done          int    `json:"done"`
-	Total         int    `json:"total"`
-	Problem       string `json:"problem,omitempty"`
-	IntervalHours int    `json:"interval_hours"`
-	SyncedAt      int64  `json:"synced_at"`
+	Available bool   `json:"available"`
+	Connected bool   `json:"connected"`
+	Name      string `json:"name,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	SignedIn  bool   `json:"signed_in"`
+	AutoLogin bool   `json:"auto_login"`
+	Recipe    bool   `json:"recipe"`
+	Busy      string `json:"busy"` // "", "scan", "sync" or "learn"
+	Done      int    `json:"done"`
+	Total     int    `json:"total"`
+	Problem   string `json:"problem,omitempty"`
+	// SyncWeekday is -1 for every day, else 0 (Sunday) to 6; SyncTime is
+	// "HH:MM" in TimeZone.
+	SyncWeekday int    `json:"sync_weekday"`
+	SyncTime    string `json:"sync_time"`
+	TimeZone    string `json:"time_zone"`
+	SyncedAt    int64  `json:"synced_at"`
+	// NextSyncAt is when the server syncs by itself next (Unix ms); 0 when
+	// it will not (signed out, no recipe, no course chosen).
+	NextSyncAt int64 `json:"next_sync_at"`
 	// Learning is a learning run that stopped part way, to be resumed.
 	Learning *LMSLearning `json:"learning,omitempty"`
 	// Learned is what a recipe just learned read when it was tried.
@@ -81,7 +88,8 @@ type LMSItemView struct {
 
 // LMSStatusOf returns the user's connection as the screen shows it.
 func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStatus, error) {
-	st := LMSStatus{Available: s.Box != nil, IntervalHours: lmsDefaultHours,
+	def := defaultLMSSchedule()
+	st := LMSStatus{Available: s.Box != nil, SyncWeekday: def.Weekday, SyncTime: dayClock(def.Minute), TimeZone: def.Zone,
 		Courses: []LMSCourseView{}, Deadlines: []LMSItemView{}, Notices: []LMSItemView{}, Links: []LMSItemView{}, Captions: []LMSItemView{}}
 	c, err := us.LMSConnection(ctx)
 	if errors.Is(err, store.ErrNotFound) {
@@ -92,7 +100,17 @@ func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStat
 	}
 	st.Connected, st.Name, st.URL, st.Kind = true, c.Name, c.URL, c.Kind
 	st.SignedIn, st.AutoLogin, st.Recipe = len(c.Session) > 0, len(c.Account) > 0, c.Recipe != ""
-	st.IntervalHours, st.SyncedAt, st.Problem = c.IntervalHours, c.SyncedAt, c.Problem
+	st.SyncWeekday, st.SyncTime, st.TimeZone = c.Schedule.Weekday, dayClock(c.Schedule.Minute), c.Schedule.Zone
+	st.SyncedAt, st.Problem = c.SyncedAt, c.Problem
+	if st.SignedIn && (c.Kind != "recipe" || c.Recipe != "") {
+		chosen, err := us.HasLMSCourseChosen(ctx)
+		if err != nil {
+			return st, err
+		}
+		if chosen {
+			st.NextSyncAt = lmsNextSync(c.Schedule, lmsOffset(us.UserID()), lmsSince(c.SyncedAt, c.CreatedAt), time.Now()).UnixMilli()
+		}
+	}
 	if st.Problem == "canceled" {
 		st.Problem = ""
 	}
@@ -229,14 +247,16 @@ func recordLMSFiles(ctx context.Context, us *store.UserStore, course string, con
 
 // lmsSync reads the chosen courses and takes what is new.
 func (s *Service) lmsSync(ctx context.Context, us *store.UserStore, _ lmsJob) error {
-	r, err := s.lmsReader(ctx, us, true)
-	if err != nil {
+	// Marked at the start: a sync that fails waits for the next scheduled
+	// time like the rest, so the school's server is not asked again every
+	// few minutes.
+	if err := us.SetLMS(ctx, "synced_at", time.Now().UnixMilli()); errors.Is(err, store.ErrNotFound) {
+		return errLMSNotConnected
+	} else if err != nil {
 		return err
 	}
-	// Marked at the start: a sync that fails waits for the next interval
-	// like the rest, so the school's server is not asked again every few
-	// minutes.
-	if err := us.SetLMS(ctx, "synced_at", time.Now().UnixMilli()); err != nil {
+	r, err := s.lmsReader(ctx, us, true)
+	if err != nil {
 		return err
 	}
 	courses, err := us.LMSCourses(ctx, true)

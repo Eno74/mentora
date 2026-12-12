@@ -405,7 +405,7 @@ function Connected({
           </ul>
         </>
       )}
-      <IntervalForm status={status} disabled={disabled} act={act} />
+      <ScheduleForm status={status} disabled={disabled} act={act} />
     </>
   );
 }
@@ -511,8 +511,8 @@ function CourseChoices({
     <>
       <h3>동기화할 과목</h3>
       <p className="muted">
-        고른 과목의 새 자료를 서버가 정해진 간격(아래, 기본 6시간)마다 가져옵니다. 같은 학수번호나 이름의 Mentora 과목이
-        있으면 그 과목에 넣고, 없으면 새 과목을 만듭니다.
+        고른 과목의 새 자료를 서버가 정한 일정(아래, 기본 매일 오전 6시)에 가져옵니다. 같은 학수번호나 이름의 Mentora
+        과목이 있으면 그 과목에 넣고, 없으면 새 과목을 만듭니다.
       </p>
       {status.courses.map((c) => {
         const choice = choices[c.id] ?? { selected: c.selected, link: linkValue(c) };
@@ -687,7 +687,9 @@ function CaptionRow({
   );
 }
 
-function IntervalForm({
+const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
+
+function ScheduleForm({
   status,
   disabled,
   act,
@@ -696,21 +698,56 @@ function IntervalForm({
   disabled: boolean;
   act: (action: () => Promise<LmsStatus | undefined>) => Promise<void>;
 }) {
-  const [hours, setHours] = useState(String(status.interval_hours));
-  useEffect(() => setHours(String(status.interval_hours)), [status.interval_hours]);
+  const [weekday, setWeekday] = useState(String(status.sync_weekday));
+  const [time, setTime] = useState(status.sync_time);
+  const [zone, setZone] = useState(status.time_zone);
+  useEffect(() => {
+    setWeekday(String(status.sync_weekday));
+    setTime(status.sync_time);
+    setZone(status.time_zone);
+  }, [status.sync_weekday, status.sync_time, status.time_zone]);
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const zones = [...new Set([status.time_zone, 'Asia/Seoul', here].filter(Boolean))];
+  const unchanged = Number(weekday) === status.sync_weekday && time === status.sync_time && zone === status.time_zone;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void act(() => api.lmsSettings(Number(hours)));
+    void act(() => api.lmsSettings(Number(weekday), time, zone));
   };
   return (
     <form className="inline-form" onSubmit={submit}>
       <label className="field">
-        <span>자동 동기화 간격(시간)</span>
-        <input type="number" min={1} max={168} value={hours} onChange={(e) => setHours(e.target.value)} />
+        <span>자동 동기화</span>
+        <select value={weekday} onChange={(e) => setWeekday(e.target.value)}>
+          <option value="-1">매일</option>
+          {weekdays.map((name, i) => (
+            <option key={name} value={String(i)}>
+              매주 {name}요일
+            </option>
+          ))}
+        </select>
       </label>
-      <button type="submit" className="button" disabled={disabled || Number(hours) === status.interval_hours}>
-        간격 저장
+      <label className="field">
+        <span>시각</span>
+        <input type="time" required value={time} onChange={(e) => setTime(e.target.value)} />
+      </label>
+      <label className="field">
+        <span>시간대</span>
+        <select value={zone} onChange={(e) => setZone(e.target.value)}>
+          {zones.map((z) => (
+            <option key={z} value={z}>
+              {z}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button type="submit" className="button" disabled={disabled || unchanged}>
+        일정 저장
       </button>
+      <p className="muted">
+        {status.next_sync_at
+          ? `다음 자동 동기화: ${dateTime(status.next_sync_at)} 무렵 (학생마다 정한 시각에서 몇 분 안에 시작합니다)`
+          : '로그인돼 있고 동기화할 과목을 고르면 이 일정대로 가져옵니다.'}
+      </p>
     </form>
   );
 }
