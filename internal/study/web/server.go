@@ -149,6 +149,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("POST /api/materials/{id}/transcripts", s.authed(s.uploadTranscript))
 	mux.HandleFunc("GET /api/transcripts/{id}", s.authed(s.getTranscript))
+	mux.HandleFunc("GET /api/transcripts/{id}/estimate", s.authed(s.estimateTranscript))
 	mux.HandleFunc("POST /api/transcripts/{id}/place", s.authed(s.placeTranscript))
 	mux.HandleFunc("DELETE /api/transcripts/{id}", s.authed(s.deleteTranscript))
 	mux.HandleFunc("GET /api/courses/{id}/remarks", s.authed(s.getRemarks))

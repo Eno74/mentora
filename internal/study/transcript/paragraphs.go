@@ -20,8 +20,9 @@ const (
 	pauseMS         = 4000 // a pause this long between cues ends a paragraph
 )
 
-// MaxParagraphs bounds the paragraphs one transcript is cut into.
-const MaxParagraphs = 3000
+// MaxParagraphs bounds the paragraphs one transcript is cut into: some ten
+// times those of a class of ten hours.
+const MaxParagraphs = 20_000
 
 // Paragraphs joins segments into paragraphs: at a blank line of a text file,
 // at a pause between cues, at the end of a sentence once a paragraph is long

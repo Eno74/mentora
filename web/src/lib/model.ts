@@ -32,6 +32,9 @@ export interface Config {
   upload_mb: number;
   pdf_pages: number;
   materials_per_job: number;
+  /** A class transcript: the largest file, and how many PDFs it may be paired with. */
+  transcript_mb: number;
+  transcript_materials: number;
 }
 
 export interface Account {
@@ -476,22 +479,24 @@ export type RemarkKind = 'explain' | 'extra' | 'exam';
 /** How a paragraph's page and kind were found; 'pending' is a guess waiting for the model. */
 export type Decided = 'text' | 'order' | 'model' | 'pending';
 
-/** A paragraph of a class transcript, placed on a page of the material. Times are milliseconds, -1 without. */
+/** A paragraph of a class transcript, placed on a page of one of its PDFs. Times are milliseconds, -1 without. */
 export interface TranscriptParagraph {
   seq: number;
   start: number;
   end: number;
   text: string;
+  /** The PDF it was said at, and the page of that PDF. */
+  material_id: number;
   page: number;
   kind: RemarkKind;
   decided: Decided;
 }
 
-/** A class transcript paired with a PDF material. Only its paragraphs are kept, with the roll call taken out. */
+/** A class transcript paired with PDF materials. Only its paragraphs are kept, with the roll call taken out. */
 export interface Transcript {
   id: number;
-  material_id: number;
-  material_name: string;
+  /** The PDFs the class went through, in order. */
+  materials: { id: number; name: string }[];
   name: string;
   format: 'srt' | 'vtt' | 'txt';
   /** Roll-call stretches taken out, distinct names in them, and names masked elsewhere. */
@@ -519,8 +524,15 @@ export interface Transcript {
 export interface Remark extends TranscriptParagraph {
   transcript_id: number;
   transcript_name: string;
-  material_id: number;
   material_name: string;
+}
+
+/** What placing a transcript's open paragraphs is expected to take, before it starts: estimated tokens of runs that succeed at once. */
+export interface TranscriptEstimate {
+  paragraphs: number;
+  runs: number;
+  input_tokens: number;
+  output_tokens: number;
 }
 
 /** What a course's transcripts say that its materials do not, and what they say about the exam. */

@@ -34,6 +34,10 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		UploadMB        int  `json:"upload_mb"`
 		PDFPages        int  `json:"pdf_pages"`
 		MaterialsPerJob int  `json:"materials_per_job"`
+		// TranscriptMB and TranscriptMaterials bound a class transcript: its
+		// file, and the PDFs it may be paired with.
+		TranscriptMB        int `json:"transcript_mb"`
+		TranscriptMaterials int `json:"transcript_materials"`
 	}{
 		GoogleLogin:     s.cfg.Google.configured(),
 		DevLogin:        devRoutes != nil,
@@ -41,6 +45,9 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		UploadMB:        study.MaxUploadBytes >> 20,
 		PDFPages:        study.MaxPDFPages,
 		MaterialsPerJob: study.MaxMaterialsPerJob,
+
+		TranscriptMB:        study.MaxTranscriptBytes >> 20,
+		TranscriptMaterials: study.MaxTranscriptMaterials,
 	}
 	for _, p := range s.svc.Providers {
 		out.Providers = append(out.Providers, provider{p.Name, p.Label, p.DefaultModel, p.Local})

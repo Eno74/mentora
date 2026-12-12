@@ -79,7 +79,7 @@ describe('boardSections', () => {
   it('places a done summary with the week of its materials, and reads note and transcript state into the types', () => {
     const c = course({
       jobs: [job(5, 'summary', [2], 'done'), job(6, 'lecture_note', [1], 'running'), job(7, 'summary', [1], 'failed')],
-      transcripts: [{ id: 3, material_id: 2 } as CourseHomeDetail['transcripts'][number]],
+      transcripts: [{ id: 3, materials: [{ id: 2, name: 'w2.pdf' }] } as CourseHomeDetail['transcripts'][number]],
     });
     const [w1, w2] = boardSections(c);
     expect(w2?.items.map((i) => i.key)).toEqual(['2:m2', '2:j5', 'e11']);

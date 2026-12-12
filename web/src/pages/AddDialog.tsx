@@ -4,6 +4,7 @@ import { today } from '../lib/dates.ts';
 import { dateTime, failureText, isActive, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
 import { Glyph } from '../lib/shell.tsx';
+import { PdfPicker, TRANSCRIPT_FILES, transcriptTooLarge, usePickedPdfs } from './Transcripts.tsx';
 
 export type AddTab = 'material' | 'transcript' | 'syllabus' | 'everytime';
 
@@ -144,8 +145,7 @@ export function AddDialog({
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
   const pdfs = course.material_list.filter((m) => m.kind === 'pdf');
-  const [pairWith, setPairWith] = useState(0);
-  const paired = pdfs.some((m) => m.id === pairWith) ? pairWith : (pdfs[0]?.id ?? 0);
+  const [paired, setPaired] = usePickedPdfs(pdfs);
   const [provider, setProvider] = useState('');
   const chosen = provider || keys[0]?.provider || '';
   const syllabusJobs = course.jobs.filter((j) => j.kind === 'syllabus');
@@ -182,6 +182,12 @@ export function AddDialog({
     if (tab === 'material') {
       void run(async () => `"${(await api.uploadMaterial(course.id, file)).name}"을(를) 올렸습니다.`);
     } else if (tab === 'transcript') {
+      const tooLarge = transcriptTooLarge(file, config);
+      if (tooLarge) {
+        setDone('');
+        setError(tooLarge);
+        return;
+      }
       void run(async () => `"${(await api.uploadTranscript(paired, file)).name}"을(를) 올렸습니다.`);
     } else if (tab === 'syllabus') {
       void run(async () => {
@@ -201,23 +207,18 @@ export function AddDialog({
   const upload = (accept: string, label: string, disabled = false) => (
     <form className="add-form" onSubmit={submit}>
       <DropZone accept={accept} file={file} onFile={setFile} />
+      {tab === 'transcript' && (
+        <PdfPicker pdfs={pdfs} selected={paired} max={config.transcript_materials} onChange={setPaired} />
+      )}
       <div className="actions add-actions">
-        {tab === 'transcript' && (
-          <label className="field">
-            <span>짝지을 강의자료</span>
-            <select value={paired} onChange={(e) => setPairWith(Number(e.target.value))}>
-              {pdfs.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {tab === 'syllabus' && (
           <ProviderSelect keys={keys} value={chosen} providerLabel={providerLabel} onChange={setProvider} />
         )}
-        <button type="submit" className="button button-primary" disabled={busy || !file || disabled}>
+        <button
+          type="submit"
+          className="button button-primary"
+          disabled={busy || !file || disabled || (tab === 'transcript' && paired.length === 0)}
+        >
           {busy ? '올리는 중…' : label}
         </button>
       </div>
@@ -257,11 +258,14 @@ export function AddDialog({
       )}
       {tab === 'transcript' && (
         <>
-          <p className="muted help">txt·srt·vtt. 글과 순서로 쪽에 붙이고, 애매한 문단만 버튼을 눌러 AI로 정리합니다.</p>
+          <p className="muted help">
+            txt·srt·vtt(최대 {config.transcript_mb}MB, 10시간 넘는 수업도 됩니다). 글과 순서로 쪽에 붙이고, 애매한
+            문단만 버튼을 눌러 AI로 정리합니다.
+          </p>
           {pdfs.length === 0 ? (
             <p className="notice">녹취는 PDF 강의자료와 짝지어 올립니다. 먼저 PDF를 올리세요.</p>
           ) : (
-            upload('.txt,.srt,.vtt,text/plain,text/vtt', '올리기')
+            upload(TRANSCRIPT_FILES, '올리기')
           )}
         </>
       )}

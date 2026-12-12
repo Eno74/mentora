@@ -132,7 +132,7 @@ func TestTranscriptUploadHidesTheRollCallAndPlacesParagraphs(t *testing.T) {
 
 	for _, file := range []string{"class.srt", "class.vtt", "class.txt"} {
 		v := alice.uploadTranscript(material, file, transcriptFile(t, file))
-		if v.Format != strings.TrimPrefix(filepath.Ext(file), ".") || v.RollCalls != 1 || v.Names != 5 || v.Masked != 1 || v.MaterialID != material {
+		if v.Format != strings.TrimPrefix(filepath.Ext(file), ".") || v.RollCalls != 1 || v.Names != 5 || v.Masked != 1 || len(v.Materials) != 1 || v.Materials[0].ID != material {
 			t.Fatalf("%s: %+v", file, v)
 		}
 		if v.Pending == 0 || v.Status != "ready" {

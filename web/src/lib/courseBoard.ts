@@ -61,7 +61,7 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
 
   const materialItem = (m: Material, week: number): BoardItem => {
     const note = course.jobs.find((j) => j.kind === 'lecture_note' && j.material_ids[0] === m.id);
-    const ts = course.transcripts.filter((t) => t.material_id === m.id);
+    const ts = course.transcripts.filter((t) => t.materials.some((tm) => tm.id === m.id));
     const types: ItemType[] = ['material'];
     if (note?.status === 'done') types.push('note');
     if (ts.length > 0) types.push('transcript');

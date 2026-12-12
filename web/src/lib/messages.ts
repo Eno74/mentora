@@ -51,6 +51,8 @@ const problems: Record<string, string> = {
   not_pdf: '강의 노트와 수업 녹취는 PDF 자료에만 붙일 수 있습니다.',
   transcript_empty: '이 파일에서 녹취 글을 읽지 못했습니다. txt, srt, vtt 파일인지 확인하세요.',
   transcript_too_long: '녹취가 너무 깁니다. 수업 하나씩 나눠서 올려 주세요.',
+  invalid_transcript_materials: '짝지을 PDF 강의자료를 하나 이상, 같은 자료는 한 번씩만 고르세요.',
+  transcript_too_many_pages: '고른 강의자료의 쪽수를 모두 더하면 너무 많습니다. 자료를 줄여서 다시 올려 주세요.',
   transcript_busy: '이 녹취는 이미 다 정리됐거나 지금 정리하는 중입니다.',
   empty_memory: '메모리 내용을 쓰세요.',
   memory_too_long: '메모리가 너무 깁니다. 한 문장, 500자 안으로 줄여 주세요.',
@@ -196,6 +198,7 @@ const failures: Record<string, string> = {
   unreadable: 'PDF를 다시 읽지 못했습니다. 손상된 파일일 수 있습니다.',
   note_busy: '다른 작업이 이 노트를 이어받았습니다.',
   transcript_busy: '다른 작업이 이 녹취를 이어받았습니다.',
+  too_many_jobs: '기다리는 작업이 많아 녹취 정리를 이어갈 작업을 만들지 못했습니다. 하나가 끝난 뒤 이어서 정리하세요.',
   cli_off: '이 CLI는 Mentora에서 꺼져 있습니다. 설정의 로컬 AI CLI에서 켠 뒤 다시 실행하세요.',
   cli_missing: '이 PC에서 CLI를 찾지 못했습니다. 설치했는지 확인하고, 설정의 로컬 AI CLI에서 다시 확인하세요.',
   cli_login:

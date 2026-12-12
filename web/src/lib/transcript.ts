@@ -27,11 +27,19 @@ export interface PageRemark extends TranscriptParagraph {
   transcript: string;
 }
 
-/** The paragraphs said at pages `from` to `to`, transcript after transcript, each in the order it was said. */
-export function remarksOfPages(transcripts: readonly Transcript[], from: number, to: number): PageRemark[] {
+/**
+ * The paragraphs said at pages `from` to `to` of the material, transcript after transcript, each in the order it was
+ * said. A transcript may go on to other PDFs; their paragraphs are left out.
+ */
+export function remarksOfPages(
+  transcripts: readonly Transcript[],
+  materialId: number,
+  from: number,
+  to: number,
+): PageRemark[] {
   return transcripts.flatMap((t) =>
     (t.items ?? [])
-      .filter((p) => from <= p.page && p.page <= to)
+      .filter((p) => p.material_id === materialId && from <= p.page && p.page <= to)
       .map((p) => ({ ...p, transcriptId: t.id, transcript: t.name })),
   );
 }

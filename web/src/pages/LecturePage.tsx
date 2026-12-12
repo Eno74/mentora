@@ -97,9 +97,9 @@ const windowWidth = () => document.documentElement.clientWidth;
 
 const noBlocks: NoteBlock[] = [];
 
-/** The professor's words of pages `from` to `to`, for a list; the transcript is named when there are several. */
-function pageRemarks(transcripts: readonly Transcript[], from: number, to: number): ShownRemark[] {
-  return remarksOfPages(transcripts, from, to).map((r) => ({
+/** The professor's words of pages `from` to `to` of the material, for a list; the transcript is named when there are several. */
+function pageRemarks(transcripts: readonly Transcript[], materialId: number, from: number, to: number): ShownRemark[] {
+  return remarksOfPages(transcripts, materialId, from, to).map((r) => ({
     ...r,
     id: `${r.transcriptId}:${r.seq}`,
     where: transcripts.length > 1 ? r.transcript : undefined,
@@ -552,7 +552,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   })();
 
   const onPage = blocksOfPage(blocks, state.page);
-  const onPageRemarks = pageRemarks(transcripts, state.page, state.page);
+  const onPageRemarks = pageRemarks(transcripts, id, state.page, state.page);
   const showPdf = split || state.view === 'pdf';
   const showNote = split || state.view === 'note';
 
@@ -809,7 +809,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                     원문 {pageLabel(block)}
                   </button>
                   {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
-                  <BlockRemarks remarks={pageRemarks(transcripts, block.from, block.to)} />
+                  <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
                 </div>
               ))}
             </div>
@@ -829,6 +829,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             <h3>수업 녹취</h3>
             <MaterialTranscripts
               materialId={material.id}
+              config={config}
               transcripts={material.transcripts}
               keys={keys}
               provider={provider}

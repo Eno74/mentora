@@ -655,7 +655,7 @@ func TestSyncCarriesTranscripts(t *testing.T) {
 		{Seq: 1, Start: 1000, End: 9000, Text: "PCB 구성은 시험에 나옵니다", Page: 1, Kind: "exam", Decided: "text", From: 1, To: 1},
 		{Seq: 2, Start: -1, End: -1, Text: "리눅스를 처음 깔았을 때 이야기", Page: 1, Kind: "extra", Decided: "pending", From: 1, To: 2},
 	}
-	tr, err := a.us.AddTranscript(ctx, m.ID, store.NewTranscript{Name: "1주차.srt", Format: "srt", RollCalls: 1, Names: 5, Masked: 1, Paragraphs: paragraphs})
+	tr, err := a.us.AddTranscript(ctx, store.NewTranscript{Materials: []int64{m.ID}, Name: "1주차.srt", Format: "srt", RollCalls: 1, Names: 5, Masked: 1, Paragraphs: paragraphs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +668,7 @@ func TestSyncCarriesTranscripts(t *testing.T) {
 		t.Fatalf("b: %s", out)
 	}
 	got, err := b.us.Transcript(ctx, tr.ID)
-	if err != nil || got.Name != "1주차.srt" || got.Names != 5 || got.Paragraphs != 2 || got.Pending != 1 {
+	if err != nil || got.Name != "1주차.srt" || got.Names != 5 || got.Paragraphs != 2 || got.Pending != 1 || len(got.Materials) != 1 || got.Materials[0].ID != m.ID {
 		t.Fatalf("b's transcript: %+v %v", got, err)
 	}
 	items, err := b.us.TranscriptParagraphs(ctx, tr.ID, false)

@@ -36,13 +36,16 @@ type JobInput struct {
 
 // JobOutput is the stored result of a finished job.
 type JobOutput struct {
-	Title        string `json:"title"`
-	NotesMD      string `json:"notes_md"`
-	Provider     string `json:"provider"`
-	Model        string `json:"model"`
-	Parts        int    `json:"parts"` // runs the materials were split into
-	InputTokens  int    `json:"input_tokens"`
-	OutputTokens int    `json:"output_tokens"`
+	Title    string `json:"title"`
+	NotesMD  string `json:"notes_md"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Parts    int    `json:"parts"` // runs the materials were split into
+	// Next is the job that goes on with the rest of the work (a transcript
+	// job whose time ran short).
+	Next         int64 `json:"next,omitempty"`
+	InputTokens  int   `json:"input_tokens"`
+	OutputTokens int   `json:"output_tokens"`
 	// Syllabus is what a syllabus job read, for the student to check before
 	// anything is saved.
 	Syllabus *store.Syllabus `json:"syllabus,omitempty"`

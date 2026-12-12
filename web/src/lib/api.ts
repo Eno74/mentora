@@ -36,6 +36,7 @@ import type {
   TimetableApplied,
   TimetableCourse,
   Transcript,
+  TranscriptEstimate,
   WidgetToken,
 } from './model.ts';
 
@@ -194,12 +195,18 @@ export const api = {
   savePlace: (materialId: number, place: Omit<ReadingPlace, 'material_id' | 'updated_at'>, keepalive = false) =>
     send<void>('PUT', `/api/materials/${materialId}/place`, JSON.stringify(place), 'application/json', keepalive),
 
-  uploadTranscript: (materialId: number, file: File) => {
+  /** A transcript of a class that went through `materialIds` (PDFs, at least one) in that order. */
+  uploadTranscript: (materialIds: number[], file: File) => {
+    const [first, ...rest] = materialIds;
     const form = new FormData();
+    for (const id of rest) form.append('material', String(id));
     form.append('file', file);
-    return send<Transcript>('POST', `/api/materials/${materialId}/transcripts`, form);
+    return send<Transcript>('POST', `/api/materials/${first}/transcripts`, form);
   },
   transcript: (id: number) => send<Transcript>('GET', `/api/transcripts/${id}`),
+  /** What placing the open paragraphs with the provider is expected to take. */
+  estimateTranscript: (id: number, provider: string) =>
+    send<TranscriptEstimate>('GET', `/api/transcripts/${id}/estimate?provider=${encodeURIComponent(provider)}`),
   /** Starts the model on the paragraphs still open, or goes on after a failed or cancelled run. */
   placeTranscript: (id: number, provider: string) =>
     json<Transcript>('POST', `/api/transcripts/${id}/place`, { provider }),

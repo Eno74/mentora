@@ -78,11 +78,12 @@ INSERT OR IGNORE INTO desktop_sync (id) VALUES (1);
 // in importData must follow store/schema.sql and queue/schema.sql.
 var syncedTables = []string{"courses", "materials", "jobs",
 	"course_info", "course_weeks", "course_events", "course_changes", "blocked_times", "planner_settings", "plan_items",
-	"lecture_notes", "lecture_note_blocks", "transcripts", "transcript_paragraphs",
+	"lecture_notes", "lecture_note_blocks", "transcripts", "transcript_materials", "transcript_paragraphs",
 	"chat_sessions", "chat_messages", "chat_attachments", "memories", "memory_suggestions"}
 
 // migratedTables are the synced tables of store/migrations (002_planner.sql,
-// 003_lecture_notes.sql, 005_transcripts.sql, 006_chat.sql, 007_memory.sql, and the columns
+// 003_lecture_notes.sql, 005_transcripts.sql, 006_chat.sql, 007_memory.sql,
+// 012_transcript_materials.sql, and the columns
 // later migrations added to them) in the order a pull inserts them (a row
 // before the rows that refer to it), with their columns besides user_id.
 // Uploads waiting to be read (course_imports) stay on the device.
@@ -97,6 +98,7 @@ var migratedTables = []struct{ name, columns string }{
 	{"lecture_notes", "id, material_id, version, job_id, pages, pages_done, title, provider, model, rules, input_tokens, output_tokens, created_at, finished_at"},
 	{"lecture_note_blocks", "note_id, seq, page_from, page_to, markdown, skipped"},
 	{"transcripts", "id, material_id, name, format, roll_calls, names, masked, job_id, provider, model, input_tokens, output_tokens, created_at, finished_at"},
+	{"transcript_materials", "transcript_id, position, material_id, first_page, pages"},
 	{"transcript_paragraphs", "transcript_id, seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to"},
 	{"chat_sessions", "id, course_id, material_id, page, title, named, parent_id, branch_message_id, collapsed, deleted_at, created_at, updated_at"},
 	{"chat_messages", "id, session_id, role, text, page, status, error, read_pages, cites, provider, model, input_tokens, output_tokens, created_at"},
@@ -840,9 +842,18 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 			return err
 		}
 		if columns == "" {
-			if t.name == "memories" {
+			switch t.name {
+			case "memories":
 				if err := s.importOldNoteSettings(ctx, tx); err != nil {
 					return err
+				}
+			case "transcript_materials":
+				// A copy from before transcripts covered several PDFs: each
+				// covers its own, as 012_transcript_materials.sql makes it.
+				if _, err := tx.ExecContext(ctx, `INSERT INTO transcript_materials (user_id, transcript_id, position, material_id, first_page, pages)
+					SELECT t.user_id, t.id, 0, t.material_id, 0, m.pages
+					FROM transcripts t JOIN materials m ON m.user_id = t.user_id AND m.id = t.material_id WHERE t.user_id = ?1`, s.UserID); err != nil {
+					return fmt.Errorf("desktop: import the Drive copy: %w", err)
 				}
 			}
 			continue
