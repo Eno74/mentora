@@ -8,26 +8,62 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"harness/internal/extract"
 	"harness/internal/llm"
+	"harness/internal/lms"
+	"harness/internal/semester"
 	"harness/internal/study/store"
 )
 
 // CreateCourse adds a course to the user's account, of the importance given
-// (1 to 5; 0 for the default).
-func (s *Service) CreateCourse(ctx context.Context, us *store.UserStore, name string, importance int) (store.Course, error) {
+// (1 to 5; 0 for the default), in the semester the student chose (nil: the
+// course is shown in the semester it is made in until something finds its
+// own).
+func (s *Service) CreateCourse(ctx context.Context, us *store.UserStore, name string, importance int, term *semester.Term) (store.Course, error) {
 	if name = cleanName(name, 100); name == "" {
 		return store.Course{}, problem(http.StatusBadRequest, "invalid_name", "A course needs a name.")
 	}
 	if importance != 0 && !validImportance(importance) {
 		return store.Course{}, invalidSyllabus("Importance is 1 to 5.")
 	}
+	if term != nil && !validTerm(*term) {
+		return store.Course{}, errInvalidTerm
+	}
 	c, err := us.CreateCourse(ctx, name)
 	if err == nil && importance != 0 && importance != store.DefaultImportance {
 		_, err = us.SetImportances(ctx, []store.CourseImportance{{CourseID: c.ID, Importance: importance}})
 	}
+	if err == nil && term != nil {
+		c.Term, c.TermBy = *term, store.TermByUser
+		err = us.SetCourseTerm(ctx, c.ID, *term, store.TermByUser)
+	}
 	return c, storeError(err)
+}
+
+// validTerm: a semester, or none (the zero Term).
+func validTerm(t semester.Term) bool { return t == semester.Term{} || t.Valid() }
+
+var errInvalidTerm = problem(http.StatusBadRequest, "invalid_term", "Unknown semester.")
+
+// CourseTerm is the semester a course is shown in and what set it (a
+// store.TermBy...). When nothing has, it is "estimate" and the semester the
+// course was made in, which is shown but not stored.
+func CourseTerm(c store.Course) (semester.Term, string) {
+	if c.TermBy != "" {
+		return c.Term, c.TermBy
+	}
+	return semester.OfDate(time.UnixMilli(c.CreatedAt).In(lms.Seoul)), "estimate"
+}
+
+// SetCourseTerm puts the user's course in a semester the student chose (the
+// zero Term: none); nothing automatic changes it after.
+func (s *Service) SetCourseTerm(ctx context.Context, us *store.UserStore, courseID int64, t semester.Term) error {
+	if !validTerm(t) {
+		return errInvalidTerm
+	}
+	return storeError(us.SetCourseTerm(ctx, courseID, t, store.TermByUser))
 }
 
 // DeleteCourse removes the user's course with its materials, their stored

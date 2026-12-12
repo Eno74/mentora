@@ -1,7 +1,19 @@
 import { type FormEvent, useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from '../lib/api.ts';
+import { CourseTermMenu, TermSelect } from '../lib/CourseTermMenu.tsx';
+import { today } from '../lib/dates.ts';
 import { problemText } from '../lib/messages.ts';
 import type { Config, Course, Importance, StoredKey } from '../lib/model.ts';
+import {
+  groupByTerm,
+  loadOpenTerms,
+  openGroups,
+  saveOpenTerms,
+  type Term,
+  termLabel,
+  termOf,
+  termValue,
+} from '../lib/semester.ts';
 import { UploadZone, uploads } from '../lib/Uploads.tsx';
 import { ImportancePicker } from './Importance.tsx';
 
@@ -13,6 +25,10 @@ export function CoursesPage({ config }: { config: Config }) {
   const arrived = useSyncExternalStore(uploads.subscribe, () => uploads.arrived);
   const [name, setName] = useState('');
   const [importance, setImportance] = useState<Importance>(3);
+  const now = termOf(today());
+  const [term, setTerm] = useState<Term | null>(now);
+  /** The semester groups the student opened or shut, by termKey. */
+  const [openSaved, setOpenSaved] = useState(loadOpenTerms);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -48,12 +64,22 @@ export function CoursesPage({ config }: { config: Config }) {
     setBusy(true);
     setError('');
     try {
-      const course = await api.createCourse(name, importance);
+      // The semester of today is the course's until something finds its own; another one is the student's choice.
+      const course = await api.createCourse(name, importance, termValue(term) === termValue(now) ? undefined : term);
       window.location.hash = `#/courses/${course.id}`;
     } catch (failure) {
       setError(problemText(failure));
       setBusy(false);
     }
+  };
+
+  const groups = groupByTerm(courses ?? []);
+  const open = openGroups(groups, now, openSaved);
+  const toggle = (key: number, isOpen: boolean) => {
+    if (open.has(key) === isOpen) return;
+    const next = { ...openSaved, [key]: isOpen };
+    setOpenSaved(next);
+    saveOpenTerms(next);
   };
 
   return (
@@ -75,6 +101,7 @@ export function CoursesPage({ config }: { config: Config }) {
           <span>새 과목 이름</span>
           <input name="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
+        <TermSelect value={term} onChange={setTerm} />
         <ImportancePicker value={importance} onChange={setImportance} />
         <button type="submit" className="button button-primary" disabled={busy}>
           과목 만들기
@@ -89,16 +116,33 @@ export function CoursesPage({ config }: { config: Config }) {
       {error && <p className="error">{error}</p>}
       {courses === null && !error && <p className="muted">불러오는 중…</p>}
       {courses !== null && courses.length === 0 && <p className="muted">아직 과목이 없습니다.</p>}
-      <ul className="list course-grid">
-        {courses?.map((course) => (
-          <li key={course.id}>
-            <a className="row row-link" href={`#/courses/${course.id}`}>
-              <span className="row-title">{course.name}</span>
-              <span className="muted">자료 {course.materials}개</span>
-            </a>
-          </li>
-        ))}
-      </ul>
+      {groups.map((group) => (
+        <details
+          key={group.key}
+          className="term-group"
+          open={open.has(group.key)}
+          onToggle={(e) => toggle(group.key, e.currentTarget.open)}
+        >
+          <summary className="term-divider">
+            <span className="term-label">{termLabel(group.term)}</span>
+            <span className="muted">과목 {group.courses.length}개</span>
+          </summary>
+          <ul className="list course-grid">
+            {group.courses.map((course) => (
+              <li key={course.id} className="course-tile">
+                <a className="row row-link" href={`#/courses/${course.id}`}>
+                  <span className="row-title">{course.name}</span>
+                  <span className="muted">자료 {course.materials}개</span>
+                </a>
+                <CourseTermMenu
+                  course={course}
+                  onChanged={() => api.courses().then(setCourses, (failure) => setError(problemText(failure)))}
+                />
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
     </>
   );
 }

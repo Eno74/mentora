@@ -29,6 +29,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"harness/internal/semester"
 )
 
 // Course is a course the student takes. ID is the LMS's own key of it.
@@ -111,6 +113,9 @@ type Content struct {
 	// Syllabus is the course's syllabus as text, where the LMS has a page
 	// of it ("" when not); at most MaxSyllabus runes.
 	Syllabus string
+	// Term is the course's semester where the LMS says it; the zero Term
+	// when not.
+	Term semester.Term
 	// Steps are what the read did that its result does not show (the
 	// classroom entered, posts seen and opened), in order, for the sync's
 	// log. Each is a code and a count.

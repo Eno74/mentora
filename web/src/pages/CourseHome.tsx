@@ -11,7 +11,6 @@ import {
   type ItemType,
   itemMatches,
   nextExam,
-  semesterText,
   upcomingEvents,
 } from '../lib/courseBoard.ts';
 import { clock, dayOf, dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
@@ -29,6 +28,7 @@ import {
   type PlanItem,
   paged,
 } from '../lib/model.ts';
+import { courseTerm, termLabel } from '../lib/semester.ts';
 import { Glyph, type GlyphName } from '../lib/shell.tsx';
 import type { AddTab } from './AddDialog.tsx';
 import { noticeChanged } from '../lib/noticeExams.ts';
@@ -90,6 +90,7 @@ export function CourseHero({ course }: { course: CourseHomeDetail }) {
   const exam = nextExam(course, day);
   const changed = noticeChanged(course.notice_exams);
   const grade = gradeText(course);
+  const term = courseTerm(course);
   const last = course.last_place;
   const lastMaterial = last && course.material_list.find((m) => m.id === last.material_id);
   const studied = new Set(course.marks.materials);
@@ -109,7 +110,7 @@ export function CourseHero({ course }: { course: CourseHomeDetail }) {
       <div className="hero-main">
         <div className="hero-title">
           <p className="hero-meta">
-            {[semesterText(course, day), course.info.code, course.info.professor].filter(Boolean).join(' · ')}
+            {[term && termLabel(term), course.info.code, course.info.professor].filter(Boolean).join(' · ')}
           </p>
           <h1>{course.name}</h1>
           {course.info.meetings.length > 0 && <p className="hero-times">{meetingsText(course.info.meetings)}</p>}

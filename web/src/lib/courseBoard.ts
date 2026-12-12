@@ -197,19 +197,3 @@ export function nextExam(course: CourseHomeDetail, day: string): CourseEvent | u
     .filter((e) => (e.kind === 'exam' || e.kind === 'quiz') && e.date >= day && !done.has(e.id))
     .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[0];
 }
-
-/**
- * "2026년 2학기": the semester the course's first week (else `day`) falls in. March to July is the first semester,
- * August to January the second; January belongs to the year before.
- */
-export function semesterText(course: CourseHomeDetail, day: string): string {
-  const first =
-    course.weeks
-      .map((w) => w.date)
-      .filter(Boolean)
-      .sort()[0] ?? day;
-  const year = Number(first.slice(0, 4));
-  const month = Number(first.slice(5, 7));
-  if (month === 1) return `${year - 1}년 2학기`;
-  return month >= 2 && month <= 7 ? `${year}년 1학기` : `${year}년 2학기`;
-}

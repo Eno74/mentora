@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardSections, currentWeek, itemMatches, nextExam, semesterText, upcomingEvents } from './courseBoard.ts';
+import { boardSections, currentWeek, itemMatches, nextExam, upcomingEvents } from './courseBoard.ts';
 import type { CourseEvent, CourseHomeDetail, Job, Material } from './model.ts';
 
 const material = (id: number): Material => ({
@@ -55,6 +55,9 @@ function course(over: Partial<CourseHomeDetail> = {}): CourseHomeDetail {
     name: '통계',
     created_at: 0,
     materials: 0,
+    term_year: 2026,
+    term_season: '2',
+    term_by: 'estimate',
     material_list: [material(1), material(2), material(3)],
     transcripts: [],
     jobs: [],
@@ -180,11 +183,5 @@ describe('dates of the home', () => {
   it('skips a checked-off quiz for the next exam', () => {
     expect(nextExam(course(), '2026-09-02')?.id).toBe(11);
     expect(nextExam(course({ marks: { materials: [], events: [11] } }), '2026-09-02')?.id).toBe(12);
-  });
-
-  it('names the semester from the first week, January in the year before', () => {
-    expect(semesterText(course(), '2026-03-02')).toBe('2026년 2학기');
-    expect(semesterText(course({ weeks: [] }), '2026-03-02')).toBe('2026년 1학기');
-    expect(semesterText(course({ weeks: [] }), '2027-01-10')).toBe('2026년 2학기');
   });
 });

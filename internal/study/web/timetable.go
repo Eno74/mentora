@@ -34,11 +34,14 @@ func (s *Server) everytimeTimetable(w http.ResponseWriter, r *http.Request, a ac
 func (s *Server) applyTimetable(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct {
 		Courses []store.TimetableCourse `json:"courses"`
+		// The timetable's semester as Everytime gave it.
+		Year     int    `json:"year"`
+		Semester string `json:"semester"`
 	}
 	if !readLarge(w, r, &in) {
 		return
 	}
-	out, err := s.svc.ApplyTimetable(r.Context(), a.us, in.Courses)
+	out, err := s.svc.ApplyTimetable(r.Context(), a.us, in.Courses, in.Year, in.Semester)
 	if err != nil {
 		fail(w, "apply timetable", err)
 		return

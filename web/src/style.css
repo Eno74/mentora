@@ -1021,6 +1021,58 @@ a.row-title:hover {
   font-size: 1.0625rem;
 }
 
+/* The course list by semester: a line with the semester's name over each group, which opens and shuts it. */
+.term-group {
+  margin-top: 1.5rem;
+}
+
+.term-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.term-divider::-webkit-details-marker {
+  display: none;
+}
+
+.term-divider::before {
+  content: "▸";
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+
+.term-group[open] > .term-divider::before {
+  transform: rotate(90deg);
+}
+
+.term-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
+.term-label {
+  font-weight: 600;
+}
+
+/* A course tile has its ⋯ at the top right. */
+.course-tile {
+  position: relative;
+}
+
+.course-tile .row-title {
+  padding-right: 2rem;
+}
+
+.course-tile > .course-menu {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+}
+
 /* The next exam, the course's headline. */
 .exam-card h2 {
   display: flex;

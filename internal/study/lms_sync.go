@@ -20,6 +20,7 @@ import (
 
 	"harness/internal/llm"
 	"harness/internal/lms"
+	"harness/internal/semester"
 	"harness/internal/study/store"
 )
 
@@ -371,6 +372,11 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 	if err != nil {
 		return err
 	}
+	if term, ok := lmsTerm(c, content); ok {
+		if err := us.SetCourseTerm(ctx, courseID, term, store.TermByLMS); err != nil {
+			return err
+		}
+	}
 	if err := recordLMSFiles(ctx, us, c.ID, content); err != nil {
 		return err
 	}
@@ -410,6 +416,18 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 		zone = lms.Seoul
 	}
 	return s.readNoticeExams(ctx, us, zone, c, courseID)
+}
+
+// lmsTerm is the semester of an LMS course: as its classroom says it, else
+// as its name or its syllabus writes it.
+func lmsTerm(c store.LMSCourse, content lms.Content) (semester.Term, bool) {
+	if content.Term.Valid() {
+		return content.Term, true
+	}
+	if t, ok := semester.Find(c.Name); ok {
+		return t, true
+	}
+	return semester.Find(content.Syllabus)
 }
 
 // courseMatcher pairs LMS courses with Mentora courses: the same course
@@ -518,7 +536,7 @@ func (s *Service) linkLMSCourse(ctx context.Context, us *store.UserStore, c stor
 		id = m.match(c)
 	}
 	if id == 0 {
-		created, err := s.CreateCourse(ctx, us, c.Name, 0)
+		created, err := s.CreateCourse(ctx, us, c.Name, 0, nil)
 		if err != nil {
 			return 0, err
 		}

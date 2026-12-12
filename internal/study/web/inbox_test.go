@@ -75,9 +75,9 @@ func (c *client) contents(course int64) courseContents {
 	return expect[courseContents](c.e.t, c.do(http.MethodGet, fmt.Sprintf("/api/courses/%d", course), nil), http.StatusOK)
 }
 
-// semester gives the student two courses: 자료구조 with its number,
+// twoCourses gives the student two courses: 자료구조 with its number,
 // professor, class times and week table, and 운영체제 with class times only.
-func semester(t *testing.T, c *client) (ds, os int64) {
+func twoCourses(t *testing.T, c *client) (ds, os int64) {
 	t.Helper()
 	ds, os = c.course("자료구조"), c.course("운영체제")
 	expect[any](t, c.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", ds), store.Syllabus{
@@ -118,7 +118,7 @@ func dsSlides(title, body string) []byte {
 func TestInboxSortsAMixedDropAndAppliesIt(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, os := semester(t, alice)
+	ds, os := twoCourses(t, alice)
 
 	slides := alice.dropped("자료구조_3주차.pdf", dsSlides("3주차", "스택과 큐: push와 pop"))
 	byTopic := alice.dropped("lecture.pdf", pdftest.Text("자료구조 - 트리와 이진 탐색 트리", "이진 탐색 트리에서 찾기와 넣기"))
@@ -235,7 +235,7 @@ func TestInboxSortsAMixedDropAndAppliesIt(t *testing.T) {
 func TestInboxWithoutAKeyLeavesTheUnknownToTheStudent(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	unknown := alice.dropped("slides.pdf", pdftest.Text("Introduction", "Some lecture about nothing in particular"))
 	refused(t, "sorting without a key", alice.do(http.MethodPost, "/api/inbox/sort", map[string]string{"provider": "deepseek"}), http.StatusConflict, "key_missing")
 	if v := item(t, alice.inbox(), unknown.ID); v.CourseID != 0 || v.Week != 0 {
@@ -292,7 +292,7 @@ func (m *sorter) provider(string, string) (llm.Provider, error) {
 func TestInboxAsksTheModelOnlyAboutTheRest(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	model := &sorter{course: ds}
 	e.svc.NewProvider = model.provider
 	alice.key("deepseek", testKey("alice"))
@@ -323,7 +323,7 @@ func TestInboxAsksTheModelOnlyAboutTheRest(t *testing.T) {
 func TestInboxSyllabusAndDroppedOnACourse(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	_, os := semester(t, alice)
+	_, os := twoCourses(t, alice)
 	alice.key("deepseek", testKey("alice"))
 	syllabus := alice.dropped("운영체제 강의계획서.txt", []byte(osSyllabus))
 	onCourse := expect[study.InboxUpload](t, alice.drop("week.pdf", pdftest.Text("Something", "With no course name at all"), os, "2026-03-10T09:30"), http.StatusCreated)
@@ -362,7 +362,7 @@ func TestInboxRefusesRecordingsAndOfficeFiles(t *testing.T) {
 func TestIsolationInbox(t *testing.T) {
 	e := newEnv(t)
 	alice, bob := e.signIn("alice@example.com"), e.signIn("bob@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	bobCourse := bob.course("Bob's course")
 	up := alice.dropped("자료구조_3주차.pdf", dsSlides("3주차", "스택과 큐"))
 	if len(bob.inbox().Items) != 0 {

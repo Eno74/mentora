@@ -69,7 +69,7 @@ func materialIDs(t transcriptView) []int64 {
 func TestInboxLinksATranscriptToTheWeeksPDFs(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	_, a, b := weekThree(t, alice, ds)
 
 	// Tuesday 17 March, in week 3 of the table.
@@ -122,7 +122,7 @@ func TestInboxLinksATranscriptToTheWeeksPDFs(t *testing.T) {
 func TestGuessTranscriptWeek(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	_, a, b := weekThree(t, alice, ds)
 	path := fmt.Sprintf("/api/courses/%d/transcripts/guess", ds)
 
@@ -148,7 +148,7 @@ func TestGuessTranscriptWeek(t *testing.T) {
 func TestOrganizeLinksTranscriptsToTheirWeek(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	intro, a, b := weekThree(t, alice, ds)
 
 	byHand := alice.uploadTranscript(intro, "자료구조_0317.srt", transcriptFile(t, "class.srt"))

@@ -70,11 +70,18 @@ export interface ModelList {
   recommended?: string;
 }
 
+export type TermSeason = '1' | 'summer' | '2' | 'winter';
+
 export interface Course {
   id: number;
   name: string;
   created_at: number;
   materials: number;
+  /** The course's semester (lib/semester.ts); 0 and '' for none. */
+  term_year: number;
+  term_season: TermSeason | '';
+  /** What set it; "estimate": nothing yet, it is the semester the course was made in. Nothing automatic changes "user". */
+  term_by: 'user' | 'everytime' | 'lms' | 'syllabus' | 'estimate';
 }
 
 export interface Material {
