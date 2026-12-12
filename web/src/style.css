@@ -3496,12 +3496,6 @@ html.resizing * {
   width: min(30rem, calc(100vw - 2rem));
 }
 
-.note-menu-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
 .note-menu .field,
 .note-menu .inline-form {
   margin-top: 0.75rem;

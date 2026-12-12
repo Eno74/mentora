@@ -11,8 +11,8 @@ import {
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.ts';
 import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
-import { MAX_QUOTE } from '../lib/chat.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
+import { MAX_QUOTE } from '../lib/chat.ts';
 import {
   blocksOfPage,
   initialLecture,
@@ -38,6 +38,7 @@ import type {
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
+import { Dialog } from '../lib/popup.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import {
   BAR_WIDTH,
@@ -973,7 +974,8 @@ function blockElement(box: HTMLElement | null, block: number): HTMLElement | nul
 
 /** Scrolls the note so that `place` is at its top; a block's first paragraph is shown with its page label above it. */
 function showInNote(box: HTMLElement | null, place: NotePlace): void {
-  const target = (place.paragraph > 0 && paragraphs(box, place.block)[place.paragraph]) || blockElement(box, place.block);
+  const target =
+    (place.paragraph > 0 && paragraphs(box, place.block)[place.paragraph]) || blockElement(box, place.block);
   if (box && target) box.scrollTop = offsetIn(box, target);
 }
 
@@ -1007,15 +1009,10 @@ function NoteControls({
   onResume: () => void;
   onCancel: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal();
-  }, [open]);
-  const close = () => dialog.current?.close();
   // An action started from the dialog closes it: the header shows how it goes.
   const then = (action: () => void) => () => {
-    close();
+    setOpen(false);
     action();
   };
 
@@ -1059,23 +1056,10 @@ function NoteControls({
         </button>
       </div>
       {open && (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard closes a modal dialog with Escape natively.
-        <dialog
-          ref={dialog}
-          className="material-menu note-menu"
-          aria-label="정리 노트 설정"
-          onClose={() => setOpen(false)}
-          // A press on the backdrop lands on the dialog itself, never on its content.
-          onClick={(e) => e.target === e.currentTarget && close()}
-        >
-          <div className="note-menu-top">
-            <p className="material-menu-title">정리 노트</p>
-            <button type="button" className="button button-quiet" aria-label="닫기" onClick={close}>
-              ✕
-            </button>
-          </div>
+        // Nothing in it is typed: a pick applies at once, so closing never asks.
+        <Dialog title="정리 노트" className="material-menu note-menu" onClose={() => setOpen(false)}>
           {details}
-        </dialog>
+        </Dialog>
       )}
     </div>
   );
