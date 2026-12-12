@@ -1,10 +1,11 @@
 // The ⋯ menu of a material row: rename it, move it to another course or week, say what it is, or delete it (with
 // what goes with it counted first, and a few seconds to undo).
-import { type FormEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { type FormEvent, useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from './api.ts';
 import { problemText } from './messages.ts';
 import type { Course, Material, MaterialCategory, MaterialDependents, Week } from './model.ts';
 import { PendingDeletes, type PendingDelete } from './pendingDeletes.ts';
+import { Dialog } from './popup.tsx';
 
 export const CATEGORY_TEXT: Record<MaterialCategory, string> = {
   lecture: '강의자료',
@@ -96,7 +97,6 @@ export function MaterialMenu({
   week: number;
   onChanged: () => Promise<void>;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [name, setName] = useState(material.name);
   const [courses, setCourses] = useState<Course[]>([]);
@@ -109,7 +109,6 @@ export function MaterialMenu({
 
   useEffect(() => {
     if (panel === null) return;
-    if (!dialog.current?.open) dialog.current?.showModal();
     if (panel === 'course' && courses.length === 0) api.courses().then(setCourses, (f) => setError(problemText(f)));
     if (panel === 'delete' && dependents === null)
       api.materialDependents(material.id).then(setDependents, (f) => setError(problemText(f)));
@@ -124,7 +123,13 @@ export function MaterialMenu({
     setError('');
     setPanel('menu');
   };
-  const close = () => dialog.current?.close();
+  const close = () => setPanel(null);
+  // A form changed and not saved yet.
+  const dirty =
+    (panel === 'name' && name !== material.name) ||
+    (panel === 'course' && target !== courseId) ||
+    (panel === 'week' && chosenWeek !== week) ||
+    (panel === 'category' && category !== material.category);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -181,13 +186,7 @@ export function MaterialMenu({
         ⋯
       </button>
       {panel !== null && (
-        <dialog
-          ref={dialog}
-          className="material-menu"
-          aria-label={`${material.name} 메뉴`}
-          onClose={() => setPanel(null)}
-        >
-          <p className="material-menu-title">{material.name}</p>
+        <Dialog title={material.name} className="material-menu" dirty={dirty} onClose={close}>
           {panel === 'menu' && (
             <ul className="material-menu-items">
               {items.map(([p, label]) => (
@@ -287,7 +286,7 @@ export function MaterialMenu({
             </div>
           )}
           {error && <p className="error">{error}</p>}
-        </dialog>
+        </Dialog>
       )}
     </>
   );

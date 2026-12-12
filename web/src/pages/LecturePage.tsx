@@ -670,11 +670,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             >
               {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `원문 PDF ${state.page}쪽 보기`}
             </button>
-            {!chatOpen && (
-              <button type="button" className="button" onClick={() => setChatOpen(true)}>
-                AI 대화 열기
-              </button>
-            )}
+            {/* Hidden, not removed, while the chat is open: closing the chat gives the focus back to it. */}
+            <button type="button" className="button" hidden={chatOpen} onClick={() => setChatOpen(true)}>
+              AI 대화 열기
+            </button>
           </div>
         </div>
         {error && <p className="error">{error}</p>}

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { useDismiss } from './popup.tsx';
 
 export interface MenuItem {
   label: string;
@@ -7,29 +8,14 @@ export interface MenuItem {
   danger?: boolean;
 }
 
-/** A ⋯ button that opens a short list of actions; a click outside or Escape closes it. */
+/** A ⋯ button that opens a short list of actions; a press outside or Escape closes it. */
 export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
   const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('pointerdown', outside);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', outside);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  const list = useRef<HTMLDivElement>(null);
+  useDismiss(list, open, () => setOpen(false));
 
   return (
-    <div className="menu" ref={root}>
+    <div className="menu">
       <button
         type="button"
         className="button button-quiet menu-button"
@@ -41,7 +27,7 @@ export function Menu({ label, items }: { label: string; items: MenuItem[] }) {
         ⋯
       </button>
       {open && (
-        <div className="menu-list" role="menu">
+        <div className="menu-list" role="menu" ref={list}>
           {items.map((item) => (
             <button
               key={item.label}
