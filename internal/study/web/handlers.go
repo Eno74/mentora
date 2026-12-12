@@ -269,12 +269,13 @@ func (s *Server) listCourses(w http.ResponseWriter, r *http.Request, a account) 
 
 func (s *Server) createCourse(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct {
-		Name string `json:"name"`
+		Name       string `json:"name"`
+		Importance int    `json:"importance"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	c, err := s.svc.CreateCourse(r.Context(), a.us, in.Name)
+	c, err := s.svc.CreateCourse(r.Context(), a.us, in.Name, in.Importance)
 	if err != nil {
 		fail(w, "create course", err)
 		return

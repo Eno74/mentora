@@ -545,6 +545,26 @@ export interface PlanCourse {
   saved: number;
 }
 
+/** A course's importance as sent to the planner. */
+export interface CourseImportance {
+  course_id: number;
+  importance: Importance;
+}
+
+/** One course's minutes of work not done yet in the plan before and after an importance change. */
+export interface ImportanceShift {
+  course_id: number;
+  name: string;
+  before: number;
+  after: number;
+}
+
+/** What an importance change did: whether the plan was made again, and the courses whose minutes moved. */
+export interface ImportanceResult {
+  replanned: boolean;
+  courses: ImportanceShift[];
+}
+
 /** A plan made from today on: before it is saved (propose) or as saved (apply). */
 export interface PlanProposal {
   today: string;

@@ -11,7 +11,9 @@ import type {
   Config,
   Course,
   CourseHomeDetail,
+  CourseImportance,
   Importance,
+  ImportanceResult,
   DriveStatus,
   LmsAccount,
   LmsConnect,
@@ -226,7 +228,8 @@ export const api = {
   deleteKey: (provider: string) => send<void>('DELETE', `/api/keys/${encodeURIComponent(provider)}`),
 
   courses: () => send<Course[]>('GET', '/api/courses'),
-  createCourse: (name: string) => json<Course>('POST', '/api/courses', { name }),
+  /** `importance`: 1 to 5; left out, the default. */
+  createCourse: (name: string, importance?: Importance) => json<Course>('POST', '/api/courses', { name, importance }),
   course: (id: number) => send<CourseHomeDetail>('GET', `/api/courses/${id}`),
   deleteCourse: (id: number) => send<void>('DELETE', `/api/courses/${id}`),
 
@@ -328,8 +331,17 @@ export const api = {
   dismissSuggestion: (id: number) => send<void>('DELETE', `/api/memory-suggestions/${id}`),
 
   saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
-  setImportance: (id: number, importance: Importance) =>
-    json<void>('PUT', `/api/courses/${id}/importance`, { importance }),
+  /** Records the importance of courses; with a plan saved, the plan is made again at once (undoable once). */
+  setImportance: (courses: CourseImportance[], today: string, now: number, keepalive = false) =>
+    send<ImportanceResult>(
+      'POST',
+      '/api/planner/importance',
+      JSON.stringify({ courses, today, now }),
+      'application/json',
+      keepalive,
+    ),
+  /** Puts back the importance and the plan from before the last importance change. */
+  undoImportance: () => send<void>('POST', '/api/planner/importance/undo'),
   applySyllabus: (id: number, syllabus: Syllabus, source: string) =>
     json<Applied>('POST', `/api/courses/${id}/syllabus`, { syllabus, source }),
   uploadImport: (courseId: number, file: File) => {

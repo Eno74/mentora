@@ -48,8 +48,7 @@ export function CoursesPage({ config }: { config: Config }) {
     setBusy(true);
     setError('');
     try {
-      const course = await api.createCourse(name);
-      if (importance !== 3) await api.setImportance(course.id, importance);
+      const course = await api.createCourse(name, importance);
       window.location.hash = `#/courses/${course.id}`;
     } catch (failure) {
       setError(problemText(failure));

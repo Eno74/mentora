@@ -143,16 +143,36 @@ func (u *UserStore) CourseInfo(ctx context.Context, courseID int64) (CourseInfo,
 // of 1 to 5.
 const DefaultImportance = 3
 
-// SetImportance records how much a course matters to the student, 1 to 5.
-func (u *UserStore) SetImportance(ctx context.Context, courseID int64, importance int) error {
-	return u.db.Tx(ctx, func(tx tenant.DB) error {
-		if err := courseExists(ctx, tx, courseID); err != nil {
-			return err
+// CourseImportance is how much one course matters to the student, 1 to 5.
+type CourseImportance struct {
+	CourseID   int64 `json:"course_id"`
+	Importance int   `json:"importance"`
+}
+
+// SetImportances records the importance of courses, all or none, and returns
+// what each was before. ErrNotFound when a course is not the user's.
+func (u *UserStore) SetImportances(ctx context.Context, list []CourseImportance) ([]CourseImportance, error) {
+	before := make([]CourseImportance, 0, len(list))
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		for _, c := range list {
+			if err := courseExists(ctx, tx, c.CourseID); err != nil {
+				return err
+			}
+			old := CourseImportance{CourseID: c.CourseID, Importance: DefaultImportance}
+			err := tx.QueryRow(ctx, `SELECT importance FROM course_info WHERE user_id = ?1 AND course_id = ?2`, c.CourseID).Scan(&old.Importance)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			before = append(before, old)
+			if _, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, importance, updated_at) VALUES (?1, ?2, ?3, ?4)
+				ON CONFLICT (user_id, course_id) DO UPDATE SET importance = excluded.importance, updated_at = excluded.updated_at`,
+				c.CourseID, c.Importance, now()); err != nil {
+				return err
+			}
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, importance, updated_at) VALUES (?1, ?2, ?3, ?4)
-			ON CONFLICT (user_id, course_id) DO UPDATE SET importance = excluded.importance, updated_at = excluded.updated_at`, courseID, importance, now())
-		return err
+		return nil
 	})
+	return before, err
 }
 
 func putInfo(ctx context.Context, tx tenant.DB, courseID int64, info CourseInfo) error {
@@ -846,27 +866,114 @@ func (u *UserStore) PlanState(ctx context.Context, today string) (PlanState, err
 }
 
 // ReplacePlan swaps every stretch not yet done for items, in one
-// transaction, and records what could not be placed.
+// transaction, and records what could not be placed. A replan after an
+// importance change can no longer be undone.
 func (u *UserStore) ReplacePlan(ctx context.Context, today string, items []PlanItem, unplaced []Unplaced) error {
-	if unplaced == nil {
-		unplaced = []Unplaced{}
-	}
 	return u.db.Tx(ctx, func(tx tenant.DB) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM plan_undo WHERE user_id = ?1`); err != nil {
+			return err
+		}
+		return replacePlan(ctx, tx, today, items, unplaced)
+	})
+}
+
+// planUndo is the plan a replan after an importance change replaced, with
+// the importance of the courses before the change.
+type planUndo struct {
+	Importance []CourseImportance `json:"importance"`
+	Items      []PlanItem         `json:"items"`
+	Unplaced   []Unplaced         `json:"unplaced"`
+	BuiltOn    string             `json:"built_on"`
+}
+
+// ReplacePlanForImportance is ReplacePlan after the importance of courses
+// changed from before: it keeps the plan it replaces so that UndoImportance
+// can put it back once.
+func (u *UserStore) ReplacePlanForImportance(ctx context.Context, today string, items []PlanItem, unplaced []Unplaced, before []CourseImportance) error {
+	return u.db.Tx(ctx, func(tx tenant.DB) error {
+		old := planUndo{Importance: before}
+		var err error
+		if old.Items, err = scanItems(tx.Query(ctx, `SELECT `+itemColumns+` FROM plan_items WHERE user_id = ?1 AND done = 0 ORDER BY date, start_min, id`)); err != nil {
+			return err
+		}
+		var unplacedText string
+		err = tx.QueryRow(ctx, `SELECT built_on, unplaced FROM planner_settings WHERE user_id = ?1`).Scan(&old.BuiltOn, &unplacedText)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		old.Unplaced = jsonList[Unplaced](unplacedText)
+		if _, err := tx.Exec(ctx, `INSERT INTO plan_undo (user_id, before, created_at) VALUES (?1, ?2, ?3)
+			ON CONFLICT (user_id) DO UPDATE SET before = excluded.before, created_at = excluded.created_at`, jsonText(old), now()); err != nil {
+			return err
+		}
+		return replacePlan(ctx, tx, today, items, unplaced)
+	})
+}
+
+// UndoImportance puts back the importance of the courses and the plan from
+// before the last replan after an importance change, once. What was checked
+// off since stays done and is not planned again, and the stretches of an
+// event or a course deleted since are left out. ErrNotFound when there is
+// nothing to undo: no such replan, or the plan was made again since.
+func (u *UserStore) UndoImportance(ctx context.Context) error {
+	return u.db.Tx(ctx, func(tx tenant.DB) error {
+		var raw string
+		err := tx.QueryRow(ctx, `SELECT before FROM plan_undo WHERE user_id = ?1`).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var old planUndo
+		if err := json.Unmarshal([]byte(raw), &old); err != nil {
+			return err
+		}
+		for _, c := range old.Importance {
+			if _, err := tx.Exec(ctx, `UPDATE course_info SET importance = ?3, updated_at = ?4 WHERE user_id = ?1 AND course_id = ?2`,
+				c.CourseID, c.Importance, now()); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM plan_items WHERE user_id = ?1 AND done = 0`); err != nil {
 			return err
 		}
-		for _, p := range items {
-			if _, err := tx.Exec(ctx, `INSERT INTO plan_items (user_id, course_id, event_id, task, kind, title, date, start_min, end_min) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+		for _, p := range old.Items {
+			if _, err := tx.Exec(ctx, `INSERT INTO plan_items (user_id, course_id, event_id, task, kind, title, date, start_min, end_min)
+				SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+				WHERE EXISTS (SELECT 1 FROM course_events WHERE user_id = ?1 AND course_id = ?2 AND id = ?3)
+				AND NOT EXISTS (SELECT 1 FROM plan_items WHERE user_id = ?1 AND task = ?4 AND done = 1)`,
 				p.CourseID, p.EventID, p.Task, p.Kind, p.Title, p.Date, p.Start, p.End); err != nil {
 				return err
 			}
 		}
-		d := DefaultPlannerSettings
-		_, err := tx.Exec(ctx, `INSERT INTO planner_settings (user_id, day_start, day_end, daily_max, unplaced, built_on, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-			ON CONFLICT (user_id) DO UPDATE SET unplaced = excluded.unplaced, built_on = excluded.built_on`,
-			d.DayStart, d.DayEnd, d.DailyMax, jsonText(unplaced), today, now())
+		if _, err := tx.Exec(ctx, `UPDATE planner_settings SET unplaced = ?2, built_on = ?3 WHERE user_id = ?1`,
+			jsonText(old.Unplaced), old.BuiltOn); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM plan_undo WHERE user_id = ?1`)
 		return err
 	})
+}
+
+func replacePlan(ctx context.Context, tx tenant.DB, today string, items []PlanItem, unplaced []Unplaced) error {
+	if unplaced == nil {
+		unplaced = []Unplaced{}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM plan_items WHERE user_id = ?1 AND done = 0`); err != nil {
+		return err
+	}
+	for _, p := range items {
+		if _, err := tx.Exec(ctx, `INSERT INTO plan_items (user_id, course_id, event_id, task, kind, title, date, start_min, end_min) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+			p.CourseID, p.EventID, p.Task, p.Kind, p.Title, p.Date, p.Start, p.End); err != nil {
+			return err
+		}
+	}
+	d := DefaultPlannerSettings
+	_, err := tx.Exec(ctx, `INSERT INTO planner_settings (user_id, day_start, day_end, daily_max, unplaced, built_on, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+		ON CONFLICT (user_id) DO UPDATE SET unplaced = excluded.unplaced, built_on = excluded.built_on`,
+		d.DayStart, d.DayEnd, d.DailyMax, jsonText(unplaced), today, now())
+	return err
 }
 
 // SetDone checks off or reopens the task of a plan item: every stretch of

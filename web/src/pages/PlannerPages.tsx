@@ -15,9 +15,10 @@ import {
   weekStart,
 } from '../lib/dates.ts';
 import { problemText } from '../lib/messages.ts';
-import type { Block, BlockKind, Importance, Planner, PlanItem, PlanProposal } from '../lib/model.ts';
+import { useImportanceRefresh } from '../lib/ImportanceNotice.tsx';
+import type { Block, BlockKind, Planner, PlanItem, PlanProposal } from '../lib/model.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
-import { IMPORTANCE, ImportancePicker } from './Importance.tsx';
+import { CourseImportancePicker, IMPORTANCE } from './Importance.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
 
 function usePlanner(from: string, to: string) {
@@ -34,6 +35,7 @@ function usePlanner(from: string, to: string) {
   useEffect(() => {
     void load();
   }, [load]);
+  useImportanceRefresh(load);
   return { planner, error, load };
 }
 
@@ -210,6 +212,7 @@ export function ReplanPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useImportanceRefresh(load);
 
   if (!proposal || !current) return error ? <p className="error">{error}</p> : <p className="muted">불러오는 중…</p>;
 
@@ -231,16 +234,6 @@ export function ReplanPage() {
   });
   const missedMinutes = proposal.missed.reduce((sum, i) => sum + minutes(i), 0);
   const short = proposal.courses.some((c) => c.planned < c.wanted);
-
-  const setImportance = async (courseId: number, importance: Importance) => {
-    setError('');
-    try {
-      await api.setImportance(courseId, importance);
-      await load();
-    } catch (failure) {
-      setError(problemText(failure));
-    }
-  };
 
   const apply = async () => {
     setBusy(true);
@@ -317,7 +310,7 @@ export function ReplanPage() {
         <section className="card">
           <h2>과목별 중요도와 시간</h2>
           <p className="muted">
-            중요도를 바꾸면 바로 저장되고 새 계획이 다시 계산됩니다. 계획은 '새 계획 적용'을 눌러야 바뀝니다.
+            중요도를 바꾸면 계획을 바로 다시 짜고, 알림에서 한 번 되돌릴 수 있습니다.
             {short && ' 시간이 모자라 단원 시간을 줄였습니다: 중요도가 낮은 과목일수록 더 많이 줄입니다.'}
           </p>
           <table className="share-table">
@@ -334,10 +327,10 @@ export function ReplanPage() {
                 <tr key={c.course_id}>
                   <th scope="row">{courseName(current, c.course_id)}</th>
                   <td>
-                    <ImportancePicker
+                    <CourseImportancePicker
                       legend={`${courseName(current, c.course_id)} 중요도`}
-                      value={c.importance}
-                      onChange={(n) => void setImportance(c.course_id, n)}
+                      courseId={c.course_id}
+                      saved={c.importance}
                     />
                   </td>
                   <td>{c.saved}분</td>
@@ -517,7 +510,6 @@ export function TimePage() {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [rated, setRated] = useState(false);
 
   useEffect(() => {
     if (!planner) return;
@@ -549,17 +541,6 @@ export function TimePage() {
       setError(problemText(failure));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const setImportance = async (courseId: number, importance: Importance) => {
-    setError('');
-    try {
-      await api.setImportance(courseId, importance);
-      await load();
-      setRated(true);
-    } catch (failure) {
-      setError(problemText(failure));
     }
   };
 
@@ -682,21 +663,15 @@ export function TimePage() {
           중요도(1~5)가 높을수록 시험 범위 한 단원에 시간을 더 주고 일찍 시작합니다: 1은 단원당 {IMPORTANCE[1].unit}분을
           시험 {IMPORTANCE[1].days}일 전부터, 3은 {IMPORTANCE[3].unit}분을 {IMPORTANCE[3].days}일 전부터, 5는{' '}
           {IMPORTANCE[5].unit}분을 {IMPORTANCE[5].days}일 전부터. 시간이 모자라면 중요도가 낮은 과목일수록 더 많이
-          줄입니다.
+          줄입니다. 계획이 있으면 중요도를 바꿀 때 바로 다시 짜고, 알림에서 한 번 되돌릴 수 있습니다.
         </p>
-        {rated && (
-          <p className="notice">
-            중요도를 저장했습니다. 계획이 어떻게 바뀌는지 <a href="#/planner/replan">다시 짜기</a>에서 비교하고
-            적용하세요.
-          </p>
-        )}
         {planner.courses.length === 0 ? (
           <p className="muted">과목이 없습니다.</p>
         ) : (
           <ul className="list">
             {planner.courses.map((c) => (
               <li className="row" key={c.id}>
-                <ImportancePicker legend={c.name} value={c.importance} onChange={(n) => void setImportance(c.id, n)} />
+                <CourseImportancePicker legend={c.name} courseId={c.id} saved={c.importance} />
               </li>
             ))}
           </ul>
