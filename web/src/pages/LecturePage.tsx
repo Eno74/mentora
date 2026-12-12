@@ -38,6 +38,7 @@ import {
   type StoredKey,
   type Transcript,
 } from '../lib/model.ts';
+import type { MenuItem } from '../lib/Menu.tsx';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
 import { Dialog } from '../lib/popup.tsx';
@@ -327,8 +328,9 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     return () => observer.disconnect();
   }, [loaded]);
 
-  // The PDF, the note, the bar between them and the docked chat share one height: from the top of the lecture area to
-  // the bottom of the window, so their tops and bottoms line up and each scrolls inside itself.
+  // The PDF, the note and the bar between them share one height: from the top of the lecture area to the bottom of
+  // the window, so their tops and bottoms line up and each scrolls inside itself. The docked chat is fixed to the
+  // right edge and as tall as the window, whatever the header above the lecture.
   useLayoutEffect(() => {
     const box = layout.current;
     const el = area.current;
@@ -338,7 +340,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       const top = el.getBoundingClientRect().top + window.scrollY;
       const height = Math.max(LECTURE_MIN_HEIGHT, window.innerHeight - top - LECTURE_BOTTOM_GAP);
       box.style.setProperty('--lecture-h', `${Math.round(height)}px`);
-      box.style.setProperty('--lecture-top', `${Math.round(top - box.getBoundingClientRect().top - window.scrollY)}px`);
     };
     measure();
     // The header above the lecture can change height (a longer title, an error); the window can change size.
@@ -522,9 +523,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     setDocked(open);
     localStorage.setItem(CHAT_CLOSED_KEY, open ? '0' : '1');
   };
+  const attachDraft = (draft: DraftAttachment) => setDrafts((list) => [...list, draft].slice(-MAX_DRAFTS));
   const ask = () => {
     if (!pending) return;
-    setDrafts((list) => [...list, pending.attachment].slice(-MAX_DRAFTS));
+    attachDraft(pending.attachment);
     setPending(null);
     window.getSelection()?.removeAllRanges();
     setChatOpen(true);
@@ -557,6 +559,35 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
   const onPage = blocksOfPage(blocks, state.page);
   const onPageRemarks = pageRemarks(transcripts, id, state.page, state.page);
+
+  // What the + under the chat's box attaches: a region cut from the PDF, the page's note, an HWP or PPTX page's text.
+  const pageNote = onPage.flatMap((i) => blocks[i]?.markdown || []).join('\n\n');
+  const pageText = material.kind !== 'pdf' && paged(material) ? (material.page_texts?.[state.page - 1] ?? '') : '';
+  const attach: MenuItem[] = [];
+  if (material.kind === 'pdf') {
+    attach.push({
+      label: regionMode ? '영역 선택 끄기' : '원문에서 영역 잘라 붙이기',
+      onSelect: () => {
+        // The sheet covers the PDF: it gives way while the region is dragged, and "질문하기" opens it again.
+        if (sheet && !regionMode) setChatOpen(false);
+        setRegionMode(!regionMode);
+      },
+    });
+  }
+  if (pageText.trim() !== '') {
+    attach.push({
+      label: `원문 ${state.page}쪽 글 붙이기`,
+      onSelect: () =>
+        attachDraft({ kind: 'text', source: 'pdf', page: state.page, text: pageText.slice(0, MAX_QUOTE) }),
+    });
+  }
+  if (pageNote !== '') {
+    attach.push({
+      label: `노트 ${state.page}쪽 붙이기`,
+      onSelect: () =>
+        attachDraft({ kind: 'text', source: 'note', page: state.page, text: pageNote.slice(0, MAX_QUOTE) }),
+    });
+  }
   // Which pages of the note each class went through, by its transcript: information only, the note stays whole.
   const classProgress = classPagesText(classPages(transcripts, id));
   const showPdf = split || state.view === 'pdf';
@@ -606,11 +637,12 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     />
   );
 
-  // The bar between the lecture and the docked chat; dragging it to the left widens the chat.
+  // The bar between the lecture and the docked chat; dragging it to the left widens the chat. The chat's width is
+  // --chat-w on the layout: the panel, the bar beside it and the room the lecture leaves for them follow it.
   const chatPanel = () => layout.current?.querySelector<HTMLElement>('.chat-panel');
+  const setChatColumn = (width: number) => layout.current?.style.setProperty('--chat-w', `${width}px`);
   const keepChat = (width: number | null) => {
-    const panel = chatPanel();
-    if (panel) panel.style.width = `${width ?? CHAT_DEFAULT}px`;
+    setChatColumn(width ?? CHAT_DEFAULT);
     const share = width === null ? null : width / view;
     setChatShare(share);
     saveShare(CHAT_KEY, share);
@@ -633,7 +665,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         const panel = chatPanel();
         if (!panel) return;
         dragged.current = clampChat(view, panel.getBoundingClientRect().right - x - BAR_WIDTH / 2);
-        panel.style.width = `${dragged.current}px`;
+        setChatColumn(dragged.current);
       }}
       onEnd={() => {
         keepChat(dragged.current);
@@ -645,7 +677,11 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   );
 
   return (
-    <div className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'} ref={layout}>
+    <div
+      className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}
+      ref={layout}
+      style={{ '--chat-w': `${chatPx}px` } as CSSProperties}
+    >
       {sidebar &&
         createPortal(
           <PageIndex
@@ -923,7 +959,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           onOpenPage={(page) => dispatch({ type: 'open-page', page })}
           onClose={() => setChatOpen(false)}
           sheet={sheet}
-          width={chatPx}
+          attach={attach}
         />
       )}
     </div>
