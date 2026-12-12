@@ -33,7 +33,6 @@ import (
 // Bounds of transcripts.
 const (
 	MaxTranscriptBytes = MaxTextBytes
-	MaxOffMaterial     = 1000 // characters of a course's note on off-material questions
 
 	transcriptBatch     = 20   // paragraphs per model run at most
 	transcriptPages     = 12   // pages shown in one run at most
@@ -58,7 +57,9 @@ For every paragraph:
   - "extra": says something the material does not have: a fact, an example, a story or background that is not in the pages, or an announcement about the class.
   - "exam": says anything about the exam or a quiz: that something will or will not be asked, what to memorize, the form or scope of the questions. This comes before the other two.
 
-The transcript was made by speech recognition: expect misheard words, missing punctuation and odd spacing, and judge by meaning. Names of people were replaced by ○○○.`,
+The transcript was made by speech recognition: expect misheard words, missing punctuation and odd spacing, and judge by meaning. Names of people were replaced by ○○○.
+
+` + memoryRule + ` Use it in telling the kinds apart: where it says the exam also asks what the material does not have, mark as "extra" every fact, example or explanation the professor adds beyond the pages rather than filing it under "explain"; where it says how the professor announces what will be asked, mark such paragraphs "exam".`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"placed"},
@@ -72,6 +73,7 @@ The transcript was made by speech recognition: expect misheard words, missing pu
 					"kind":      {Type: "string", Enum: []string{string(transcript.Explain), string(transcript.Extra), string(transcript.Exam)}},
 				},
 			}, MaxItems: 100},
+			"memory": {Type: "string", Description: "Only if a paragraph of this run says whether or how the exam asks what the material does not have (for example that what was said in class will be asked too) and the student's memory does not say it yet: that, as one short sentence for the student to keep in mind, in the language of the transcript. Otherwise empty or left out.", MaxLength: 1000},
 		},
 	},
 	Limits: agent.Limits{
@@ -89,16 +91,7 @@ type placedResult struct {
 		Page      int    `json:"page"`
 		Kind      string `json:"kind"`
 	} `json:"placed"`
-}
-
-// SetOffMaterial stores the student's note on whether the course's exam asks
-// what the materials do not have.
-func (s *Service) SetOffMaterial(ctx context.Context, us *store.UserStore, courseID int64, note string) error {
-	note = strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(note, "\r\n", "\n"), ""))
-	if utf8.RuneCountInString(note) > MaxOffMaterial {
-		return problem(http.StatusBadRequest, "off_material_too_long", "The note may be at most %d characters.", MaxOffMaterial)
-	}
-	return storeError(us.SetOffMaterial(ctx, courseID, note))
+	Memory string `json:"memory"`
 }
 
 // AddTranscript reads a transcript, takes the roll call out, and keeps its
@@ -155,7 +148,17 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 		}
 	}
 	t, err := us.AddTranscript(ctx, materialID, keep)
-	return t, storeError(err)
+	if err != nil {
+		return store.Transcript{}, storeError(err)
+	}
+	said := make([]string, len(paragraphs))
+	for i, p := range paragraphs {
+		said[i] = p.Text
+	}
+	for _, remark := range offMaterialRemarks(said, transcriptSuggestion) {
+		s.suggest(ctx, us, store.MemorySuggestion{CourseID: m.CourseID, Kind: "exam", Text: remark, Source: "transcript", Origin: t.Name})
+	}
+	return t, nil
 }
 
 // StartTranscriptJob starts a job that places the open paragraphs of the
@@ -254,6 +257,14 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 	batches := planTranscript(paragraphs, pages, budget)
 	out.Parts = len(batches)
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": materials[0].Name, "pages": len(pages)})
+	memory, err := s.memory(ctx, us, in.CourseID, "exam")
+	if err != nil {
+		return nil, err
+	}
+	if memory != "" {
+		memory += "\n\n"
+	}
+	suggested := false
 
 	for i, batch := range batches {
 		k := TranscriptMap
@@ -263,7 +274,7 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		}
 		res, err := agent.Run(ctx, m.input(agent.Input{
 			Kind:  k,
-			Task:  fmt.Sprintf("%s\nThis run places %d paragraphs (part %d of %d still to place).\n\n%s", heading, len(batch), i+1, len(batches), transcriptTask(paragraphs, batch, pages)),
+			Task:  fmt.Sprintf("%s\nThis run places %d paragraphs (part %d of %d still to place).\n\n%s%s", heading, len(batch), i+1, len(batches), memory, transcriptTask(paragraphs, batch, pages)),
 			Check: func(raw json.RawMessage) error { return checkPlaced(raw, paragraphs, batch) },
 		}))
 		if res != nil {
@@ -290,6 +301,10 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		}
 		if err != nil {
 			return nil, err
+		}
+		if !suggested && strings.TrimSpace(result.Memory) != "" {
+			suggested = true
+			s.suggest(ctx, us, store.MemorySuggestion{CourseID: in.CourseID, Kind: "exam", Text: result.Memory, Source: "transcript", Origin: t.Name})
 		}
 	}
 	return json.Marshal(out)

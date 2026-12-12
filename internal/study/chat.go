@@ -46,7 +46,9 @@ Pages of the lecture material are below, each between "=== page N ===" and "=== 
 
 - Answer from those pages. Right after something that comes from a page, cite it as [p.N], N being the number in its page marker; one page per mark ([p.3][p.4]). Cite only pages given below. If the pages do not answer the question, say so, and say which part of your answer is general knowledge.
 - A question may come with text the student selected (in the original PDF, the lecture note or a class transcript) or a picture cut out of a page, with its page number. The question is about that.
-- Answer in the language of the question, clearly and briefly. Use Markdown (lists, tables, formulas between $ signs) where it helps. No HTML, no images.`
+- Answer in the language of the question, clearly and briefly. Use Markdown (lists, tables, formulas between $ signs) where it helps. No HTML, no images.
+
+` + memoryRule + ` Follow it where it bears on the question.`
 
 // ChatAnswer is an answer handed whole to an AI CLI on the student's computer
 // (a local provider): the CLI writes it as one task and its result is the
@@ -89,6 +91,9 @@ type ChatStream struct {
 	Question func(store.ChatMessage)
 	// Text gets each piece of the answer's text.
 	Text func(string)
+	// Suggestion gets a memory proposed from the question, before the answer
+	// starts: the student asked to keep something in mind.
+	Suggestion func(store.MemorySuggestion)
 }
 
 // chatRuns are the answers being written, by session, so a second question
@@ -228,6 +233,12 @@ func (s *Service) Ask(ctx context.Context, us *store.UserStore, sessionID int64,
 		return store.ChatMessage{}, storeError(err)
 	}
 	out.Question(saved)
+	if said, ok := chatRemember(question.Text); ok {
+		sg, added := s.suggest(ctx, us, store.MemorySuggestion{CourseID: session.CourseID, Kind: memoryKind(said), Text: said, Source: "chat", Origin: m.Name})
+		if added && out.Suggestion != nil {
+			out.Suggestion(sg)
+		}
+	}
 	return s.answer(ctx, runCtx, us, session, m, cm, in.Page, out.Text)
 }
 
@@ -397,10 +408,17 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 			focus = append(focus, a.Page)
 		}
 	}
+	memory, err := s.memory(ctx, us, session.CourseID, memoryKinds...)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
 	pagesBlock, read := chatPages(texts[0].Text, focus, chatPageTokens)
 	images := cm.info.Images(cm.model)
 	system := fmt.Sprintf("%s\n\nCourse: %s\nMaterial: %s (%d pages). The student is on page %d.\n\n%s",
 		ChatSystem, course.Name, m.Name, m.Pages, page, pagesBlock)
+	if memory != "" {
+		system += "\n\n" + memory
+	}
 
 	var written strings.Builder
 	var usage llm.Usage

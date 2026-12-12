@@ -145,7 +145,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/materials/{id}/notes", s.authed(s.startNote))
 	mux.HandleFunc("GET /api/notes/{id}", s.authed(s.getNote))
 	mux.HandleFunc("POST /api/notes/{id}/resume", s.authed(s.resumeNote))
-	mux.HandleFunc("PUT /api/courses/{id}/note-rules", s.authed(s.putNoteRules))
 	s.chatRoutes(mux)
 
 	mux.HandleFunc("POST /api/materials/{id}/transcripts", s.authed(s.uploadTranscript))
@@ -153,7 +152,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/transcripts/{id}/place", s.authed(s.placeTranscript))
 	mux.HandleFunc("DELETE /api/transcripts/{id}", s.authed(s.deleteTranscript))
 	mux.HandleFunc("GET /api/courses/{id}/remarks", s.authed(s.getRemarks))
-	mux.HandleFunc("PUT /api/courses/{id}/off-material", s.authed(s.putOffMaterial))
+
+	mux.HandleFunc("GET /api/memories", s.authed(s.listMemories))
+	mux.HandleFunc("POST /api/memories", s.authed(s.addMemory))
+	mux.HandleFunc("PUT /api/memories/{id}", s.authed(s.updateMemory))
+	mux.HandleFunc("DELETE /api/memories/{id}", s.authed(s.deleteMemory))
+	mux.HandleFunc("POST /api/memory-suggestions/{id}/accept", s.authed(s.acceptSuggestion))
+	mux.HandleFunc("DELETE /api/memory-suggestions/{id}", s.authed(s.dismissSuggestion))
 
 	mux.HandleFunc("PUT /api/courses/{id}/info", s.authed(s.saveCourseInfo))
 	mux.HandleFunc("PUT /api/courses/{id}/goal", s.authed(s.setGoal))

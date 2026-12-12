@@ -234,7 +234,6 @@ export function CourseTranscripts({
   courseId,
   materials,
   transcripts,
-  offMaterial,
   keys,
   providerLabel,
   refresh,
@@ -242,7 +241,6 @@ export function CourseTranscripts({
   courseId: number;
   materials: Material[];
   transcripts: Transcript[];
-  offMaterial: string;
   keys: StoredKey[];
   providerLabel: (name: string) => string;
   refresh: () => Promise<void>;
@@ -254,125 +252,61 @@ export function CourseTranscripts({
   const actions = useTranscriptActions(provider || keys[0]?.provider || '', refresh);
 
   return (
-    <>
-      <section className="card">
-        <div className="title-row">
-          <h2>수업 녹취</h2>
-          <a className="button button-quiet" href={`#/courses/${courseId}/remarks`}>
-            교수님 말씀 모아 보기
-          </a>
-        </div>
-        <p className="muted">{howItWorks}</p>
-        {pdfs.length === 0 ? (
-          <p className="muted">녹취는 PDF 강의자료와 짝지어 올립니다. 먼저 PDF 자료를 올려 주세요.</p>
-        ) : (
-          <UploadForm label="녹취 파일 (txt, srt, vtt)" onUpload={(file) => actions.upload(chosen, file)}>
-            <label className="field">
-              <span>짝지을 강의자료</span>
-              <select value={chosen} onChange={(e) => setMaterialId(Number(e.target.value))}>
-                {pdfs.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </UploadForm>
-        )}
-        {transcripts.some((t) => t.pending > 0) && (
-          <ProviderField
-            keys={keys}
-            provider={provider || keys[0]?.provider || ''}
-            providerLabel={providerLabel}
-            onProvider={setProvider}
-          />
-        )}
-        {actions.error && <p className="error">{actions.error}</p>}
-        {transcripts.length === 0 ? (
-          <p className="muted">아직 올린 녹취가 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {transcripts.map((t) => (
-              <TranscriptRow
-                key={t.id}
-                transcript={t}
-                title={
-                  <a className="row-title" href={`#/materials/${t.material_id}`}>
-                    {t.name} · {t.material_name}
-                  </a>
-                }
-                canPlace={keys.length > 0}
-                busy={actions.busy}
-                onPlace={() => actions.place(t)}
-                onCancel={() => actions.cancel(t)}
-                onDelete={() => actions.remove(t)}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
-      <OffMaterialNote courseId={courseId} saved={offMaterial} onSaved={refresh} />
-    </>
-  );
-}
-
-/** The course setting: does the exam ask what the materials do not have? Courses differ, so the student writes it down. */
-function OffMaterialNote({
-  courseId,
-  saved,
-  onSaved,
-}: {
-  courseId: number;
-  saved: string;
-  onSaved: () => Promise<void>;
-}) {
-  const [text, setText] = useState(saved);
-  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [error, setError] = useState('');
-
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    setState('saving');
-    setError('');
-    try {
-      await api.setOffMaterial(courseId, text);
-      await onSaved();
-      setState('saved');
-    } catch (failure) {
-      setError(problemText(failure));
-      setState('idle');
-    }
-  };
-
-  return (
     <section className="card">
-      <h2>자료 밖 내용 출제 여부</h2>
-      <p className="muted">
-        이 과목 시험에 강의자료에 없는 내용(수업 중 말로만 한 것)이 나오는지 메모해 두세요. 교수님 말씀 모아 보기에 함께
-        보입니다. 예: 작년 후기로는 자료 밖 내용도 한두 문제 나옴.
-      </p>
-      <form onSubmit={save}>
-        <label className="field">
-          <span>메모</span>
-          <textarea
-            name="off_material"
-            rows={3}
-            maxLength={1000}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setState('idle');
-            }}
-          />
-        </label>
-        <div className="actions">
-          <button type="submit" className="button" disabled={state === 'saving' || text === saved}>
-            {state === 'saving' ? '저장 중…' : '메모 저장'}
-          </button>
-          {state === 'saved' && <span className="muted">저장했습니다.</span>}
-        </div>
-      </form>
-      {error && <p className="error">{error}</p>}
+      <div className="title-row">
+        <h2>수업 녹취</h2>
+        <a className="button button-quiet" href={`#/courses/${courseId}/remarks`}>
+          교수님 말씀 모아 보기
+        </a>
+      </div>
+      <p className="muted">{howItWorks}</p>
+      {pdfs.length === 0 ? (
+        <p className="muted">녹취는 PDF 강의자료와 짝지어 올립니다. 먼저 PDF 자료를 올려 주세요.</p>
+      ) : (
+        <UploadForm label="녹취 파일 (txt, srt, vtt)" onUpload={(file) => actions.upload(chosen, file)}>
+          <label className="field">
+            <span>짝지을 강의자료</span>
+            <select value={chosen} onChange={(e) => setMaterialId(Number(e.target.value))}>
+              {pdfs.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </UploadForm>
+      )}
+      {transcripts.some((t) => t.pending > 0) && (
+        <ProviderField
+          keys={keys}
+          provider={provider || keys[0]?.provider || ''}
+          providerLabel={providerLabel}
+          onProvider={setProvider}
+        />
+      )}
+      {actions.error && <p className="error">{actions.error}</p>}
+      {transcripts.length === 0 ? (
+        <p className="muted">아직 올린 녹취가 없습니다.</p>
+      ) : (
+        <ul className="list">
+          {transcripts.map((t) => (
+            <TranscriptRow
+              key={t.id}
+              transcript={t}
+              title={
+                <a className="row-title" href={`#/materials/${t.material_id}`}>
+                  {t.name} · {t.material_name}
+                </a>
+              }
+              canPlace={keys.length > 0}
+              busy={actions.busy}
+              onPlace={() => actions.place(t)}
+              onCancel={() => actions.cancel(t)}
+              onDelete={() => actions.remove(t)}
+            />
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
@@ -432,12 +366,20 @@ export function RemarksPage({ id }: { id: number }) {
       </p>
 
       <section className="card">
-        <h2>자료 밖 내용 출제 여부</h2>
-        {remarks.off_material ? (
-          <p className="remark-text">{remarks.off_material}</p>
+        <h2>출제 경향 메모리</h2>
+        {remarks.memories.length > 0 ? (
+          <ul className="list">
+            {remarks.memories.map((m) => (
+              <li key={m.id} className="remark-text">
+                {m.text}
+                {m.course_id === 0 && <span className="muted"> · 모든 과목</span>}
+              </li>
+            ))}
+          </ul>
         ) : (
           <p className="muted">
-            메모가 없습니다. <a href={`#/courses/${remarks.course_id}`}>과목 화면</a>에서 적어 둘 수 있습니다.
+            자료 밖 내용이 시험에 나오는지 같은 출제 경향 메모리가 없습니다.{' '}
+            <a href={`#/courses/${remarks.course_id}`}>과목 화면</a>의 "이 과목 메모리"에 적어 둘 수 있습니다.
           </p>
         )}
       </section>

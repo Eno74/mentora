@@ -9,8 +9,10 @@ import type {
   ChatSession,
   DraftAttachment,
   MaterialDetail,
+  MemorySuggestion,
   StoredKey,
 } from './model.ts';
+import { SuggestionCard } from './Memory.tsx';
 import { Notes } from './Notes.tsx';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
@@ -66,6 +68,8 @@ export function ChatPanel({
   const [streaming, setStreaming] = useState<{ sessionId: number; text: string } | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  // Memories proposed from the student's questions, until saved or declined.
+  const [suggestions, setSuggestions] = useState<MemorySuggestion[]>([]);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -161,6 +165,9 @@ export function ChatPanel({
     switch (event.type) {
       case 'question':
         update((d) => ({ ...d, messages: [...d.messages, event.message] }));
+        break;
+      case 'suggestion':
+        setSuggestions((list) => [...list, event.suggestion]);
         break;
       case 'text':
         setStreaming((s) => (s && s.sessionId === id ? { ...s, text: s.text + event.text } : s));
@@ -366,6 +373,14 @@ export function ChatPanel({
                 )}
               </div>
             )}
+            {suggestions.map((s) => (
+              <SuggestionCard
+                key={s.id}
+                suggestion={s}
+                courseId={material.course_id}
+                onDone={() => setSuggestions((list) => list.filter((x) => x.id !== s.id))}
+              />
+            ))}
             {unanswered && (
               <p className="notice">
                 {last.role === 'user' ? '이 질문의 답을 받지 못했습니다. ' : ''}

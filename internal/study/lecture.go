@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"harness/internal/agent"
 	"harness/internal/extract"
@@ -34,8 +33,6 @@ import (
 
 // Bounds of a lecture note job.
 const (
-	MaxNoteRules = 4000 // characters of a course's note rules
-
 	notePartPages  = 10     // pages per run at most
 	notePartTokens = 12_000 // estimated tokens of page text per run at most
 	notePartImages = 20     // pictures per run at most
@@ -69,8 +66,9 @@ Format:
 - Write in the main language of the pages. Formulas between $ signs ($x^2$; $$…$$ for a formula on its own line), exact as in the page.
 - No HTML. No images. No page numbers in the markdown: the blocks carry them.
 - title: a short title for the whole lecture, from its first pages.
+- memory: usually empty; see its description.
 
-The student may add rules for this course after "Rules of the course". Follow them where they do not contradict the rules above; the rules on bold, covered text, blanks, pictures and blocks always hold.`,
+` + memoryRule + ` Follow it where it does not contradict the rules above; the rules on bold, covered text, blanks, pictures and blocks always hold.`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"title", "blocks", "skipped"},
@@ -93,6 +91,7 @@ The student may add rules for this course after "Rules of the course". Follow th
 					"reason": {Type: "string", MaxLength: 200},
 				},
 			}, MaxItems: 50},
+			"memory": {Type: "string", Description: "Only if these pages say how the course's exam is made (what it covers, whether it asks what the handout does not have, the form of its questions) and the student's memory does not say it yet: that, as one short sentence for the student to keep in mind, in the language of the pages. Never about the content of a page. Otherwise empty or left out.", MaxLength: 1000},
 		},
 	},
 	Limits: agent.Limits{
@@ -118,15 +117,7 @@ type noteResult struct {
 		Page   int    `json:"page"`
 		Reason string `json:"reason"`
 	} `json:"skipped"`
-}
-
-// SetNoteRules stores the note rules of the user's course.
-func (s *Service) SetNoteRules(ctx context.Context, us *store.UserStore, courseID int64, rules string) error {
-	rules = strings.TrimSpace(strings.ToValidUTF8(strings.ReplaceAll(rules, "\r\n", "\n"), ""))
-	if utf8.RuneCountInString(rules) > MaxNoteRules {
-		return problem(http.StatusBadRequest, "rules_too_long", "Note rules may be at most %d characters.", MaxNoteRules)
-	}
-	return storeError(us.SetNoteRules(ctx, courseID, rules))
+	Memory string `json:"memory"`
 }
 
 // StartLectureNote starts a new version of the lecture note of the user's PDF
@@ -142,7 +133,8 @@ func (s *Service) StartLectureNote(ctx context.Context, us *store.UserStore, mat
 	if err := s.checkProvider(ctx, us, provider); err != nil {
 		return store.LectureNote{}, err
 	}
-	rules, err := us.NoteRules(ctx, m.CourseID)
+	// The memory is kept with the version, so a resumed one goes on with it.
+	rules, err := s.memory(ctx, us, m.CourseID, memoryKinds...)
 	if err != nil {
 		return store.LectureNote{}, storeError(err)
 	}
@@ -275,6 +267,7 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 	parts := planNote(lecture.Pages, note.PagesDone+1, budget, images)
 	out := JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model, Parts: len(parts)}
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": m.Name, "pages": note.Pages})
+	suggested := false
 
 	for i, part := range parts {
 		k := LectureNote
@@ -314,6 +307,10 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 			return nil, err
 		}
 		out.Title = saved.Title
+		if !suggested && strings.TrimSpace(result.Memory) != "" {
+			suggested = true
+			s.suggest(ctx, us, store.MemorySuggestion{CourseID: in.CourseID, Kind: "exam", Text: result.Memory, Source: "note", Origin: m.Name})
+		}
 	}
 	return json.Marshal(out)
 }
@@ -357,7 +354,7 @@ func planNote(pages []extract.LecturePage, from, budget int, images bool) []note
 func noteTask(heading, rules string, pages []extract.LecturePage, part notePart, images bool) (string, []llm.Image) {
 	var b strings.Builder
 	if rules != "" {
-		fmt.Fprintf(&b, "Rules of the course, written by the student:\n<<<\n%s\n>>>\n\n", rules)
+		b.WriteString(rules + "\n\n")
 	}
 	var pictures []llm.Image
 	for n := part.from; n <= part.to; n++ {

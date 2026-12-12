@@ -78,11 +78,11 @@ INSERT OR IGNORE INTO desktop_sync (id) VALUES (1);
 // in importData must follow store/schema.sql and queue/schema.sql.
 var syncedTables = []string{"courses", "materials", "jobs",
 	"course_info", "course_weeks", "course_events", "course_changes", "blocked_times", "planner_settings", "plan_items",
-	"course_settings", "lecture_notes", "lecture_note_blocks", "transcripts", "transcript_paragraphs",
-	"chat_sessions", "chat_messages", "chat_attachments"}
+	"lecture_notes", "lecture_note_blocks", "transcripts", "transcript_paragraphs",
+	"chat_sessions", "chat_messages", "chat_attachments", "memories", "memory_suggestions"}
 
 // migratedTables are the synced tables of store/migrations (002_planner.sql,
-// 003_lecture_notes.sql, 005_transcripts.sql, 006_chat.sql, and the columns
+// 003_lecture_notes.sql, 005_transcripts.sql, 006_chat.sql, 007_memory.sql, and the columns
 // later migrations added to them) in the order a pull inserts them (a row
 // before the rows that refer to it), with their columns besides user_id.
 // Uploads waiting to be read (course_imports) stay on the device.
@@ -94,7 +94,6 @@ var migratedTables = []struct{ name, columns string }{
 	{"plan_items", "id, course_id, event_id, task, kind, title, date, start_min, end_min, done, done_at"},
 	{"blocked_times", "id, label, kind, days, start_min, end_min, created_at"},
 	{"planner_settings", "day_start, day_end, daily_max, unplaced, built_on, updated_at"},
-	{"course_settings", "course_id, note_rules, off_material, updated_at"},
 	{"lecture_notes", "id, material_id, version, job_id, pages, pages_done, title, provider, model, rules, input_tokens, output_tokens, created_at, finished_at"},
 	{"lecture_note_blocks", "note_id, seq, page_from, page_to, markdown, skipped"},
 	{"transcripts", "id, material_id, name, format, roll_calls, names, masked, job_id, provider, model, input_tokens, output_tokens, created_at, finished_at"},
@@ -102,7 +101,25 @@ var migratedTables = []struct{ name, columns string }{
 	{"chat_sessions", "id, course_id, material_id, page, title, named, parent_id, branch_message_id, collapsed, deleted_at, created_at, updated_at"},
 	{"chat_messages", "id, session_id, role, text, page, status, error, read_pages, cites, provider, model, input_tokens, output_tokens, created_at"},
 	{"chat_attachments", "id, message_id, kind, source, page, text, media_type, data, size"},
+	{"memories", "id, course_id, kind, text, source, enabled, created_at, updated_at"},
+	{"memory_suggestions", "id, course_id, kind, text, source, origin, created_at"},
 }
+
+// oldNoteSettings turns the course settings of a copy made before memories
+// (the note rules and the note on off-material questions) into memories of
+// their course, one per line, as 007_memory.sql does. %s is the settings, as
+// rows of (course_id, kind, value, updated_at).
+const oldNoteSettings = `WITH RECURSIVE lines (course_id, kind, line, rest, at) AS (
+    SELECT course_id, kind, '', value || char(10), updated_at FROM (%s)
+    UNION ALL
+    SELECT course_id, kind, substr(rest, 1, instr(rest, char(10)) - 1), substr(rest, instr(rest, char(10)) + 1), at
+    FROM lines WHERE rest != ''
+)
+INSERT INTO memories (user_id, course_id, kind, text, source, created_at, updated_at)
+SELECT ?1, course_id, kind,
+       CASE WHEN substr(trim(line), 1, 2) IN ('- ', '* ', '• ') THEN trim(substr(trim(line), 3)) ELSE trim(line) END,
+       'user', at, at
+FROM lines WHERE trim(line) NOT IN ('', '-', '*', '•')`
 
 // PrepareSync adds the sync's state and triggers to the app's database. It
 // runs after the store and the queue created their tables.
@@ -823,6 +840,11 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 			return err
 		}
 		if columns == "" {
+			if t.name == "memories" {
+				if err := s.importOldNoteSettings(ctx, tx); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		for _, stmt := range []string{
@@ -839,6 +861,25 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 		return err
 	}
 	return tx.Commit()
+}
+
+// importOldNoteSettings makes memories of the course settings of a copy made
+// before memories, which has course_settings in their place. The copy's
+// courses replaced this device's, and the memories of the courses with them;
+// those for every course stay.
+func (s *Syncer) importOldNoteSettings(ctx context.Context, tx *sql.Tx) error {
+	columns, err := remoteColumns(ctx, tx, "course_settings", "course_id, note_rules, off_material, updated_at")
+	if err != nil || columns == "" {
+		return err
+	}
+	settings := []string{`SELECT course_id, 'note_rule' AS kind, note_rules AS value, updated_at FROM remote.course_settings WHERE note_rules != ''`}
+	if strings.Contains(columns, "off_material") { // a copy from before transcripts has none
+		settings = append(settings, `SELECT course_id, 'exam', off_material, updated_at FROM remote.course_settings WHERE off_material != ''`)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf(oldNoteSettings, strings.Join(settings, " UNION ALL ")), s.UserID); err != nil {
+		return fmt.Errorf("desktop: import the Drive copy: %w", err)
+	}
+	return nil
 }
 
 // pruneMaterials removes originals no material refers to any more.

@@ -21,6 +21,9 @@ import type {
   PlannerSettings,
   PlanProposal,
   MaterialDetail,
+  Memory,
+  MemoryInput,
+  MemoryList,
   Remarks,
   StoredKey,
   Syllabus,
@@ -177,8 +180,6 @@ export const api = {
     if (!response.ok) throw new ApiError(response.status, response.status === 404 ? 'not_found' : 'unknown');
     return response.arrayBuffer();
   },
-  setNoteRules: (courseId: number, noteRules: string) =>
-    json<void>('PUT', `/api/courses/${courseId}/note-rules`, { note_rules: noteRules }),
   startNote: (materialId: number, provider: string) =>
     json<LectureNote>('POST', `/api/materials/${materialId}/notes`, { provider }),
   resumeNote: (noteId: number, provider: string) =>
@@ -196,8 +197,16 @@ export const api = {
     json<Transcript>('POST', `/api/transcripts/${id}/place`, { provider }),
   deleteTranscript: (id: number) => send<void>('DELETE', `/api/transcripts/${id}`),
   remarks: (courseId: number) => send<Remarks>('GET', `/api/courses/${courseId}/remarks`),
-  setOffMaterial: (courseId: number, offMaterial: string) =>
-    json<void>('PUT', `/api/courses/${courseId}/off-material`, { off_material: offMaterial }),
+
+  /** The memories and suggestions of a course, or those for every course. */
+  memories: (courseId?: number) => send<MemoryList>('GET', `/api/memories${courseId ? `?course=${courseId}` : ''}`),
+  addMemory: (memory: MemoryInput) => json<Memory>('POST', '/api/memories', memory),
+  updateMemory: (id: number, memory: MemoryInput) => json<Memory>('PUT', `/api/memories/${id}`, memory),
+  deleteMemory: (id: number) => send<void>('DELETE', `/api/memories/${id}`),
+  /** Keeps a suggestion as a memory, with the course, kind and text the student settled on. */
+  acceptSuggestion: (id: number, memory: Omit<MemoryInput, 'enabled'>) =>
+    json<Memory>('POST', `/api/memory-suggestions/${id}/accept`, memory),
+  dismissSuggestion: (id: number) => send<void>('DELETE', `/api/memory-suggestions/${id}`),
 
   saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
   setGoal: (id: number, goal: Goal) => json<void>('PUT', `/api/courses/${id}/goal`, { goal }),

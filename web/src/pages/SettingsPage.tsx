@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { MemorySection } from '../lib/Memory.tsx';
 import { dateTime, problemText } from '../lib/messages.ts';
 import type { Config, Provider, StoredKey, WidgetToken } from '../lib/model.ts';
 import { DriveSection } from './DriveSection.tsx';
@@ -53,6 +54,7 @@ export function SettingsPage({ config }: { config: Config }) {
           ))
         )}
       </section>
+      <MemorySection />
       {config.desktop && localProviders.length > 0 && keys !== null && (
         <LocalCliSection providers={localProviders} keys={keys} onChanged={refresh} />
       )}

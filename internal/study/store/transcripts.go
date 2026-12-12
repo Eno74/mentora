@@ -11,34 +11,6 @@ import (
 // MaxTranscriptsPerMaterial caps the transcripts paired with one material.
 const MaxTranscriptsPerMaterial = 20
 
-// OffMaterial returns what the student noted about whether the course's exam
-// asks what the materials do not have, "" when nothing. ErrNotFound when the
-// course is not the user's.
-func (u *UserStore) OffMaterial(ctx context.Context, courseID int64) (string, error) {
-	var note string
-	err := u.db.QueryRow(ctx, `SELECT COALESCE((SELECT s.off_material FROM course_settings s WHERE s.user_id = c.user_id AND s.course_id = c.id), '')
-		FROM courses c WHERE c.user_id = ?1 AND c.id = ?2`, courseID).Scan(&note)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return note, err
-}
-
-// SetOffMaterial stores that note.
-func (u *UserStore) SetOffMaterial(ctx context.Context, courseID int64, note string) error {
-	res, err := u.db.Exec(ctx, `INSERT INTO course_settings (user_id, course_id, off_material, updated_at)
-		SELECT ?1, c.id, ?3, ?4 FROM courses c WHERE c.user_id = ?1 AND c.id = ?2
-		ON CONFLICT (user_id, course_id) DO UPDATE SET off_material = excluded.off_material, updated_at = excluded.updated_at`,
-		courseID, note, now())
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // Transcript is a class transcript paired with a material.
 type Transcript struct {
 	ID           int64

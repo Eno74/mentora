@@ -99,10 +99,6 @@ export interface Job {
 }
 
 export interface CourseDetail extends Course {
-  /** The student's rules for this course's lecture notes. */
-  note_rules: string;
-  /** The student's note on whether the exam asks what the materials do not have. */
-  off_material: string;
   material_list: Material[];
   /** Class transcripts of every material of the course. */
   transcripts: Transcript[];
@@ -425,7 +421,8 @@ export interface Remark extends TranscriptParagraph {
 export interface Remarks {
   course_id: number;
   course_name: string;
-  off_material: string;
+  /** The course's memories about the exam that are on, its own and those for every course. */
+  memories: Memory[];
   extra: Remark[];
   exam: Remark[];
 }
@@ -497,9 +494,54 @@ export interface DraftAttachment {
   data?: string;
 }
 
+/** What a memory is about: how lecture notes are written, how the exam is made, any other preference. */
+export type MemoryKind = 'note_rule' | 'exam' | 'other';
+
+/** Where a memory came from: the student wrote it, or accepted a suggestion found in a chat, a transcript or a note job. */
+export type MemorySource = 'user' | 'chat' | 'transcript' | 'note';
+
+/** One short sentence the models keep in mind, for every course (course_id 0) or for one. */
+export interface Memory {
+  id: number;
+  course_id: number;
+  kind: MemoryKind;
+  text: string;
+  source: MemorySource;
+  /** Off: kept, but given to no model. */
+  enabled: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+/** A memory the app proposes; nothing is remembered until the student accepts it. */
+export interface MemorySuggestion {
+  id: number;
+  course_id: number;
+  kind: MemoryKind;
+  text: string;
+  source: Exclude<MemorySource, 'user'>;
+  /** Where it was found: the transcript, material or lecture it came from. */
+  origin: string;
+  created_at: number;
+}
+
+export interface MemoryList {
+  memories: Memory[];
+  suggestions: MemorySuggestion[];
+}
+
+/** A memory as the page sends it. */
+export interface MemoryInput {
+  course_id: number;
+  kind: MemoryKind;
+  text: string;
+  enabled: boolean;
+}
+
 /** One line of an answer's stream. */
 export type ChatEvent =
   | { type: 'question'; message: ChatMessage }
+  | { type: 'suggestion'; suggestion: MemorySuggestion }
   | { type: 'text'; text: string }
   | { type: 'answer'; message: ChatMessage }
   | { type: 'error'; code: string };

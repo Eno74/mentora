@@ -79,10 +79,11 @@ func turns(req llm.Request) []string {
 }
 
 type streamed struct {
-	question *chatMessageView
-	text     string
-	answer   *chatMessageView
-	code     string
+	question   *chatMessageView
+	suggestion *memorySuggestionView
+	text       string
+	answer     *chatMessageView
+	code       string
 }
 
 func readStream(t *testing.T, rec *httptest.ResponseRecorder) streamed {
@@ -100,6 +101,8 @@ func readStream(t *testing.T, rec *httptest.ResponseRecorder) streamed {
 		switch e.Type {
 		case "question":
 			out.question = e.Message
+		case "suggestion":
+			out.suggestion = e.Suggestion
 		case "text":
 			out.text += e.Text
 		case "answer":

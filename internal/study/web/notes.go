@@ -242,21 +242,3 @@ func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
 	}
 	writeJSON(w, http.StatusOK, v)
 }
-
-func (s *Server) putNoteRules(w http.ResponseWriter, r *http.Request, a account) {
-	id, ok := pathID(w, r, "id")
-	if !ok {
-		return
-	}
-	var in struct {
-		NoteRules string `json:"note_rules"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	if err := s.svc.SetNoteRules(r.Context(), a.us, id, in.NoteRules); err != nil {
-		fail(w, "save note rules", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
