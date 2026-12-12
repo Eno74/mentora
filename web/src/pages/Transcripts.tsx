@@ -140,6 +140,7 @@ function TranscriptRow({
         <span className="muted">
           {t.format.toUpperCase()} · 문단 {t.paragraphs}개
           {t.pending > 0 ? ` · AI가 정할 문단 ${t.pending}개` : ' · 모든 문단을 쪽에 붙임'}
+          {t.failed > 0 && ` (그중 AI가 정하지 못한 문단 ${t.failed}개)`}
           {t.model && ` · ${t.model}`}
           {t.input_tokens + t.output_tokens > 0 &&
             ` · 토큰 ${(t.input_tokens + t.output_tokens).toLocaleString('ko-KR')}개`}
@@ -149,6 +150,12 @@ function TranscriptRow({
         {t.status === 'failed' && (
           <span className="error">
             {failureText({ error: t.error })} 정한 문단은 저장돼 있어 이어서 정리할 수 있습니다.
+          </span>
+        )}
+        {t.status === 'done' && t.failed > 0 && (
+          <span className="error">
+            모델의 답이 한 번에 쓸 수 있는 길이를 넘어, 한 문단씩 나눠서도 정하지 못한 문단이 {t.failed}개 있습니다.
+            나머지는 모두 정했습니다.
           </span>
         )}
         {estimate && !isPlacing(t) && (
@@ -177,7 +184,11 @@ function TranscriptRow({
           t.pending > 0 &&
           canPlace && (
             <button type="button" className="button button-primary" disabled={busy} onClick={onEstimate}>
-              {t.status === 'failed' ? `남은 ${t.pending}개 이어서 정리` : `남은 ${t.pending}개 AI로 정리`}
+              {t.status === 'failed'
+                ? `남은 ${t.pending}개 이어서 정리`
+                : t.failed === t.pending
+                  ? `문단 ${t.failed}개 다시 시도`
+                  : `남은 ${t.pending}개 AI로 정리`}
             </button>
           )
         )}

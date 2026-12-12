@@ -90,6 +90,46 @@ func TestPlanCoversEveryCharacterOnceWithinTheBudget(t *testing.T) {
 	}
 }
 
+// A part whose notes do not fit one answer is read again as smaller parts:
+// they hold the same stretches of the same materials, at the same places.
+func TestHalveCutsAPartIntoSmallerOnesAtTheSamePlaces(t *testing.T) {
+	materials := []store.MaterialText{
+		material(1, "week1.pdf", pagedText(10, "A process is a program in execution with its own address space.")),
+		material(2, "week2.pdf", pagedText(10, "스레드는 같은 주소 공간을 공유하는 실행 흐름이다.")),
+	}
+	// The end of the first material and the start of the second.
+	first, second := []rune(materials[0].Text), []rune(materials[1].Text)
+	part := Part{Segments: []Segment{
+		{Material: materials[0].Material, From: 1000, To: len(first), Text: string(first[1000:])},
+		{Material: materials[1].Material, From: 0, To: 3000, Text: string(second[:3000])},
+	}}
+	part.Tokens = estimate(first[1000:]) + estimate(second[:3000])
+	halves := halve(part)
+	if len(halves) < 2 {
+		t.Fatalf("halve gave %d parts", len(halves))
+	}
+	next := map[int64]int{1: part.Segments[0].From, 2: 0}
+	texts := map[int64]string{}
+	for i, h := range halves {
+		if h.Tokens > part.Tokens/2+len(h.Segments) {
+			t.Errorf("half %d holds %d of %d tokens", i, h.Tokens, part.Tokens)
+		}
+		for _, s := range h.Segments {
+			m := materials[s.Material.ID-1]
+			if s.From != next[s.Material.ID] || string([]rune(m.Text)[s.From:s.To]) != s.Text {
+				t.Fatalf("half %d: material %d at %d to %d, expected from %d", i, s.Material.ID, s.From, s.To, next[s.Material.ID])
+			}
+			next[s.Material.ID] = s.To
+			texts[s.Material.ID] += s.Text
+		}
+	}
+	for _, s := range part.Segments {
+		if texts[s.Material.ID] != s.Text || next[s.Material.ID] != s.To {
+			t.Errorf("material %d: the halves end at %d, the part at %d", s.Material.ID, next[s.Material.ID], s.To)
+		}
+	}
+}
+
 func TestPlanCutsAtPageBoundariesWhenItCan(t *testing.T) {
 	parts := Plan([]store.MaterialText{material(1, "week1.pdf", pagedText(40, "A process is a program in execution with its own address space."))}, 3000)
 	if len(parts) < 3 {

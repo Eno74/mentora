@@ -30,6 +30,8 @@ type JobInput struct {
 	Today string `json:"today,omitempty"`
 	// NoteID is the lecture note a LectureNote job writes.
 	NoteID int64 `json:"note_id,omitempty"`
+	// Page is a failed page of that note the job writes again first.
+	Page int `json:"page,omitempty"`
 	// TranscriptID is the transcript a TranscriptMap job places.
 	TranscriptID int64 `json:"transcript_id,omitempty"`
 	// InboxIDs are the waiting uploads an InboxSort job asks about.
@@ -131,11 +133,17 @@ type jobModel struct {
 	delegate agent.Delegate
 }
 
-// input sends a run to the job's model.
+// input sends a run to the job's model, which may write as much in one answer
+// as the model allows: what a run is given is sized by the answer it is
+// expected to take, and the limit is only for an answer that runs away.
 func (m jobModel) input(in agent.Input) agent.Input {
 	in.Provider, in.Model, in.Delegate = m.provider, m.model, m.delegate
+	in.Kind.Limits.MaxOutputTokens = m.maxOutput()
 	return in
 }
+
+// maxOutput is the most a model call of the job may write.
+func (m jobModel) maxOutput() int { return m.info.MaxOutput(m.model) }
 
 // jobModel opens the owner's key for the provider called name and builds the
 // provider with it. A local CLI has no key: its row only says the owner turned
@@ -218,12 +226,12 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 		return nil, err
 	}
 
-	budget := partBudget(m.info.ContextWindow(m.model), kind.Limits.MaxOutputTokens)
+	budget := partBudget(m.info.ContextWindow(m.model), m.maxOutput())
 	if budget < 2_000 {
 		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
 	}
 	parts := Plan(materials, budget)
-	out := JobOutput{Provider: in.Provider, Model: m.model, Parts: len(parts)}
+	out := JobOutput{Provider: in.Provider, Model: m.model}
 	spend := func(res *agent.Result) {
 		if res != nil {
 			out.InputTokens += res.Usage.InputTokens
@@ -236,16 +244,20 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 		k.Limits.MaxTokens = min(k.Limits.MaxTokens, jobTokenLimit-out.InputTokens-out.OutputTokens)
 		return k
 	}
-	heading, _ := json.Marshal(map[string]any{"course": course.Name, "job": kind.Name, "parts": len(parts)})
+	heading, _ := json.Marshal(map[string]any{"course": course.Name, "job": kind.Name})
 
+	// A part whose notes do not fit one answer is read again as two smaller
+	// parts, in its place; the merge takes them like any other.
 	results := make([]agent.Part, 0, len(parts))
-	for i, part := range parts {
+	for len(parts) > 0 {
+		part := parts[0]
 		k := left()
 		if k.Limits.MaxTokens <= 0 {
 			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
 		}
-		task := fmt.Sprintf("%s\nThis run covers part %d of %d.", heading, i+1, len(parts))
-		tools := partTools(part, i, len(parts))
+		i, n := len(results), len(results)+len(parts)
+		task := fmt.Sprintf("%s\nThis run covers part %d of %d.", heading, i+1, n)
+		tools := partTools(part, i, n)
 		if m.delegate != nil {
 			// A local CLI cannot call these tools: it gets what they hold.
 			task += "\n\n" + toolOutputs(ctx, tools, part)
@@ -253,11 +265,19 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 		}
 		res, err := agent.Run(ctx, m.input(agent.Input{Kind: k, Toolbox: tools, Task: task}))
 		spend(res)
+		if agent.TooLong(err) {
+			if halves := halve(part); len(halves) > 1 {
+				parts = append(halves, parts[1:]...)
+				continue
+			}
+		}
 		if err != nil {
 			return nil, failure(job, err)
 		}
-		results = append(results, agent.Part{Label: fmt.Sprintf("part %d of %d: %s", i+1, len(parts), part.Label()), Value: res.Value})
+		results = append(results, agent.Part{Label: fmt.Sprintf("part %d of %d: %s", i+1, n, part.Label()), Value: res.Value})
+		parts = parts[1:]
 	}
+	out.Parts = len(results)
 	final := results[0].Value
 	if len(results) > 1 {
 		k := left()
@@ -266,7 +286,7 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 		}
 		// A merge call holds the partial results once and reads no tools, so it
 		// may use the window up to the same safety margin without the part cap.
-		mergeBudget := (m.info.ContextWindow(m.model) - kind.Limits.MaxOutputTokens - overheadTokens) / 2
+		mergeBudget := (m.info.ContextWindow(m.model) - m.maxOutput() - overheadTokens) / 2
 		res, err := agent.Merge(ctx, m.input(agent.Input{Kind: k, Task: string(heading)}), results, mergeBudget)
 		spend(res)
 		if err != nil {

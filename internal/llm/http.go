@@ -11,7 +11,10 @@ import (
 
 const (
 	// CallTimeout bounds one model call. Non-streaming calls with long outputs
-	// take minutes; past this the provider or the network is treated as down.
+	// take minutes; a call still not answered past this is a KindTimeout
+	// failure. A model that writes 50 tokens a second fills some 30,000 tokens
+	// in this time, less than most models may write in one answer, so a long
+	// answer may end here rather than at its output limit.
 	CallTimeout = 10 * time.Minute
 	// maxResponseBody is far above any real completion and stops a broken or
 	// hostile endpoint from filling memory.
@@ -69,7 +72,7 @@ func send(ctx context.Context, client *http.Client, provider, method, url string
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
-		return 0, nil, &Error{Provider: provider, Kind: KindNetwork, Cause: err}
+		return 0, nil, &Error{Provider: provider, Kind: callFailure(callCtx), Cause: err}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
@@ -77,10 +80,19 @@ func send(ctx context.Context, client *http.Client, provider, method, url string
 		if ctx.Err() != nil {
 			return 0, nil, ctx.Err()
 		}
-		return 0, nil, &Error{Provider: provider, Kind: KindNetwork, Status: resp.StatusCode, Cause: err}
+		return 0, nil, &Error{Provider: provider, Kind: callFailure(callCtx), Status: resp.StatusCode, Cause: err}
 	}
 	if len(data) > maxResponseBody {
 		return 0, nil, &Error{Provider: provider, Kind: KindProtocol, Status: resp.StatusCode, Code: "response_too_large"}
 	}
 	return resp.StatusCode, data, nil
+}
+
+// callFailure is the kind of a transport failure of a call whose caller is
+// still waiting: the call's own time ran out, or the network failed.
+func callFailure(callCtx context.Context) ErrorKind {
+	if callCtx.Err() != nil {
+		return KindTimeout
+	}
+	return KindNetwork
 }

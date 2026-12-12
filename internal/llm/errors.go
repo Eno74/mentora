@@ -18,6 +18,7 @@ const (
 	KindTooLarge    ErrorKind = "too_large"       // request or context larger than the model takes
 	KindInvalid     ErrorKind = "invalid_request" // the provider rejected the request shape
 	KindNetwork     ErrorKind = "network"         // no usable HTTP response
+	KindTimeout     ErrorKind = "timeout"         // the answer did not come within CallTimeout
 	KindProtocol    ErrorKind = "protocol"        // a response this code does not understand
 )
 

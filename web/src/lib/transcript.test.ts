@@ -31,6 +31,7 @@ const transcript = (id: number, name: string, items: TranscriptParagraph[]): Tra
   masked: 0,
   paragraphs: items.length,
   pending: 0,
+  failed: 0,
   job_id: 0,
   status: 'done',
   provider: '',

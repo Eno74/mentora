@@ -56,7 +56,9 @@ type cli struct {
 	readStatus func(exit int, out []byte) Login
 	loginArgs  []string // the CLI's own sign-in, run in a window
 
-	args  func(j job) []string
+	args func(j job) []string
+	// env is added to the environment of a run.
+	env   []string
 	stdin func(prompt string) []byte
 	event func(line []byte, o *outcome)
 	// answerFile names a file in the work folder the CLI writes its final

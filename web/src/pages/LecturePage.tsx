@@ -807,7 +807,27 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                   >
                     원문 {pageLabel(block)}
                   </button>
-                  {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
+                  {block.failed ? (
+                    <div className="note-failed">
+                      <p className="error">
+                        모델의 답이 한 번에 쓸 수 있는 길이를 넘어, 이 쪽을 문단으로 나눠서도 정리하지 못했습니다.
+                      </p>
+                      {note && keys.length > 0 && (
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={busy || active}
+                          onClick={() => act(() => api.retryNotePage(note.id, block.from, provider))}
+                        >
+                          {block.from}쪽 다시 시도
+                        </button>
+                      )}
+                    </div>
+                  ) : block.skipped ? (
+                    <p className="muted">생략: {block.skipped}</p>
+                  ) : (
+                    <Notes markdown={block.markdown} />
+                  )}
                   <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
                 </div>
               ))}
@@ -876,7 +896,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
 /** The first heading of a note block (or its first line), as a short label for its pages in the page list. */
 function blockLabel(block: NoteBlock): string {
-  if (block.skipped) return '';
+  if (block.skipped || block.failed) return '';
   const lines = block.markdown.split('\n').map((line) => line.trim());
   const line = lines.find((l) => /^#{1,6}\s/.test(l)) ?? lines.find((l) => l !== '') ?? '';
   return line
@@ -987,9 +1007,109 @@ function NoteControls({
   onResume: () => void;
   onCancel: () => void;
 }) {
-  const active = note?.status === 'queued' || note?.status === 'running';
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open && !dialog.current?.open) dialog.current?.showModal();
+  }, [open]);
+  const close = () => dialog.current?.close();
+  // An action started from the dialog closes it: the header shows how it goes.
+  const then = (action: () => void) => () => {
+    close();
+    action();
+  };
+
+  const details = (
+    <NoteDetails
+      material={material}
+      note={note}
+      keys={keys}
+      provider={provider}
+      busy={busy}
+      providerLabel={providerLabel}
+      onProvider={onProvider}
+      onChoose={onChoose}
+      onStart={then(onStart)}
+      onResume={then(onResume)}
+      onCancel={then(onCancel)}
+    />
+  );
+  // Before the first note there is nothing to fold away: the start button and what it does stay in sight.
+  if (material.notes.length === 0 || !note) return <div className="note-controls">{details}</div>;
+
+  const active = note.status === 'queued' || note.status === 'running';
   return (
     <div className="note-controls">
+      <div className="note-head">
+        <span className="note-head-version">{note.version}판</span>
+        {active && (
+          <span className="muted note-head-progress">
+            {statusText(note.status)} {note.pages_done}/{note.pages}쪽
+          </span>
+        )}
+        {note.status === 'failed' && <span className="badge badge-failed">{statusText(note.status)}</span>}
+        <button
+          type="button"
+          className="button button-quiet note-head-edit"
+          aria-label="노트 판·제공자 바꾸기"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          ✎ 수정
+        </button>
+      </div>
+      {open && (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: the keyboard closes a modal dialog with Escape natively.
+        <dialog
+          ref={dialog}
+          className="material-menu note-menu"
+          aria-label="정리 노트 설정"
+          onClose={() => setOpen(false)}
+          // A press on the backdrop lands on the dialog itself, never on its content.
+          onClick={(e) => e.target === e.currentTarget && close()}
+        >
+          <div className="note-menu-top">
+            <p className="material-menu-title">정리 노트</p>
+            <button type="button" className="button button-quiet" aria-label="닫기" onClick={close}>
+              ✕
+            </button>
+          </div>
+          {details}
+        </dialog>
+      )}
+    </div>
+  );
+}
+
+function NoteDetails({
+  material,
+  note,
+  keys,
+  provider,
+  busy,
+  providerLabel,
+  onProvider,
+  onChoose,
+  onStart,
+  onResume,
+  onCancel,
+}: {
+  material: MaterialDetail;
+  note: LectureNote | null;
+  keys: StoredKey[];
+  provider: string;
+  busy: boolean;
+  providerLabel: (name: string) => string;
+  onProvider: (name: string) => void;
+  onChoose: (id: number) => void;
+  onStart: () => void;
+  onResume: () => void;
+  onCancel: () => void;
+}) {
+  const active = note?.status === 'queued' || note?.status === 'running';
+  const failedPages = note?.blocks?.filter((b) => b.failed).length ?? 0;
+  return (
+    <>
       {material.notes.length > 0 && (
         <label className="field">
           <span>판</span>
@@ -1005,7 +1125,8 @@ function NoteControls({
       {note && (
         <p className="muted">
           <span className={`badge badge-${note.status}`}>{statusText(note.status)}</span> {note.pages_done} /{' '}
-          {note.pages}쪽 작성{note.model && ` · ${note.model}`}
+          {note.pages}쪽 작성{failedPages > 0 && ` · 정리하지 못한 쪽 ${failedPages}개`}
+          {note.model && ` · ${note.model}`}
           {note.input_tokens + note.output_tokens > 0 &&
             ` · 토큰 ${(note.input_tokens + note.output_tokens).toLocaleString('ko-KR')}개`}
         </p>
@@ -1014,6 +1135,9 @@ function NoteControls({
         <p className="error">
           {failureText({ error: note.error })} {note.pages_done}쪽까지는 저장돼 있어 이어서 만들 수 있습니다.
         </p>
+      )}
+      {note?.status === 'done' && note.error && (
+        <p className="error">쪽을 다시 쓰지 못했습니다. {failureText({ error: note.error })}</p>
       )}
       {material.kind !== 'pdf' ? null : keys.length === 0 ? (
         <p className="notice">
@@ -1055,6 +1179,6 @@ function NoteControls({
           모델을 부르므로 시작 버튼을 눌러야 만들어집니다.
         </p>
       )}
-    </div>
+    </>
   );
 }

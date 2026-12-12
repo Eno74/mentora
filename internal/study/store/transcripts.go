@@ -35,6 +35,7 @@ type Transcript struct {
 	FinishedAt   int64
 	Paragraphs   int
 	Pending      int // paragraphs left for a model
+	Failed       int // of those, the ones a model could not place (TranscriptParagraph.Failed)
 }
 
 // TranscriptMaterial is a PDF a transcript covers.
@@ -74,6 +75,9 @@ type TranscriptParagraph struct {
 	Kind       string // explain, extra, exam
 	Decided    string // text, order, model, pending
 	From, To   int    // the pages a model chooses from while pending
+	// Failed marks a pending paragraph a model could not place: its answer
+	// was too long even for this paragraph alone.
+	Failed bool
 }
 
 // NewTranscript is a transcript read, filtered and placed, ready to keep.
@@ -95,7 +99,8 @@ const transcriptColumns = `t.id, m.course_id, t.material_id,
 	t.name, t.format, t.roll_calls, t.names, t.masked, t.job_id, t.provider, t.model,
 	t.input_tokens, t.output_tokens, t.created_at, t.finished_at,
 	(SELECT COUNT(*) FROM transcript_paragraphs p WHERE p.user_id = t.user_id AND p.transcript_id = t.id),
-	(SELECT COUNT(*) FROM transcript_paragraphs p WHERE p.user_id = t.user_id AND p.transcript_id = t.id AND p.decided = 'pending')`
+	(SELECT COUNT(*) FROM transcript_paragraphs p WHERE p.user_id = t.user_id AND p.transcript_id = t.id AND p.decided = 'pending'),
+	(SELECT COUNT(*) FROM transcript_paragraphs p WHERE p.user_id = t.user_id AND p.transcript_id = t.id AND p.decided = 'pending' AND p.failed = 1)`
 
 const transcriptFrom = ` FROM transcripts t JOIN materials m ON m.user_id = t.user_id AND m.id = t.material_id`
 
@@ -103,7 +108,7 @@ func scanTranscript(row interface{ Scan(...any) error }) (Transcript, error) {
 	var t Transcript
 	var materials string
 	err := row.Scan(&t.ID, &t.CourseID, &t.MaterialID, &materials, &t.Name, &t.Format, &t.RollCalls, &t.Names, &t.Masked, &t.JobID, &t.Provider, &t.Model,
-		&t.InputTokens, &t.OutputTokens, &t.CreatedAt, &t.FinishedAt, &t.Paragraphs, &t.Pending)
+		&t.InputTokens, &t.OutputTokens, &t.CreatedAt, &t.FinishedAt, &t.Paragraphs, &t.Pending, &t.Failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Transcript{}, ErrNotFound
 	}
@@ -210,7 +215,7 @@ func (u *UserStore) CourseTranscripts(ctx context.Context, courseID int64) ([]Tr
 // TranscriptParagraphs returns the paragraphs of a transcript in order; only
 // the pending ones when pending is set.
 func (u *UserStore) TranscriptParagraphs(ctx context.Context, id int64, pending bool) ([]TranscriptParagraph, error) {
-	query := `SELECT seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to FROM transcript_paragraphs WHERE user_id = ?1 AND transcript_id = ?2`
+	query := `SELECT seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to, failed FROM transcript_paragraphs WHERE user_id = ?1 AND transcript_id = ?2`
 	if pending {
 		query += ` AND decided = 'pending'`
 	}
@@ -222,7 +227,7 @@ func (u *UserStore) TranscriptParagraphs(ctx context.Context, id int64, pending 
 	var out []TranscriptParagraph
 	for rows.Next() {
 		var p TranscriptParagraph
-		if err := rows.Scan(&p.Seq, &p.Start, &p.End, &p.Text, &p.Page, &p.Kind, &p.Decided, &p.From, &p.To); err != nil {
+		if err := rows.Scan(&p.Seq, &p.Start, &p.End, &p.Text, &p.Page, &p.Kind, &p.Decided, &p.From, &p.To, &p.Failed); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -231,9 +236,10 @@ func (u *UserStore) TranscriptParagraphs(ctx context.Context, id int64, pending 
 }
 
 // StartTranscriptJob hands the pending paragraphs of a transcript to a new
-// job. ErrConflict when nothing is pending or the current job still runs
-// (running says which).
-func (u *UserStore) StartTranscriptJob(ctx context.Context, id int64, provider string, running func(tx tenant.DB, jobID int64) (bool, error),
+// job. again clears the failed marks, so the job tries those paragraphs too;
+// a job taking over the rest of another's work leaves them. ErrConflict when
+// nothing is pending or the current job still runs (running says which).
+func (u *UserStore) StartTranscriptJob(ctx context.Context, id int64, provider string, again bool, running func(tx tenant.DB, jobID int64) (bool, error),
 	enqueue func(tx tenant.DB) (int64, error)) (Transcript, error) {
 	var out Transcript
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
@@ -260,6 +266,11 @@ func (u *UserStore) StartTranscriptJob(ctx context.Context, id int64, provider s
 		if _, err := tx.Exec(ctx, `UPDATE transcripts SET job_id = ?3, provider = ?4 WHERE user_id = ?1 AND id = ?2`, id, jobID, provider); err != nil {
 			return err
 		}
+		if again {
+			if _, err := tx.Exec(ctx, `UPDATE transcript_paragraphs SET failed = 0 WHERE user_id = ?1 AND transcript_id = ?2 AND failed = 1`, id); err != nil {
+				return err
+			}
+		}
 		out, err = scanTranscript(tx.QueryRow(ctx, `SELECT `+transcriptColumns+transcriptFrom+` WHERE t.user_id = ?1 AND t.id = ?2`, id))
 		return err
 	})
@@ -278,6 +289,7 @@ type TranscriptPart struct {
 	JobID        int64 // the job that ran it; a part of a job that was replaced is refused
 	Model        string
 	Placed       []Placed
+	Failed       []int // paragraphs (Seq) it could not place; they stay pending, marked failed
 	InputTokens  int
 	OutputTokens int
 }
@@ -303,6 +315,12 @@ func (u *UserStore) PlaceParagraphs(ctx context.Context, id int64, part Transcri
 		for _, p := range part.Placed {
 			if _, err := tx.Exec(ctx, `UPDATE transcript_paragraphs SET page = ?4, kind = ?5, decided = 'model'
 				WHERE user_id = ?1 AND transcript_id = ?2 AND seq = ?3 AND decided = 'pending'`, id, p.Seq, p.Page, p.Kind); err != nil {
+				return err
+			}
+		}
+		for _, seq := range part.Failed {
+			if _, err := tx.Exec(ctx, `UPDATE transcript_paragraphs SET failed = 1
+				WHERE user_id = ?1 AND transcript_id = ?2 AND seq = ?3 AND decided = 'pending'`, id, seq); err != nil {
 				return err
 			}
 		}
