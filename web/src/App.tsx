@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
-import type { Account, Config } from './lib/model.ts';
+import type { Account, Config, Course, CourseHomeDetail } from './lib/model.ts';
+import { Channels, Rail } from './lib/Navigation.tsx';
 import { parseRoute, type Route } from './lib/route.ts';
-import {
-  CoursesIcon,
-  InboxIcon,
-  LogoMark,
-  PanelIcon,
-  PlannerIcon,
-  SettingsIcon,
-  SidebarFold,
-  SidebarSlot,
-} from './lib/shell.tsx';
+import { Glyph, LogoMark, ShellCourse, SidebarFold } from './lib/shell.tsx';
 import { ImportanceNotice } from './lib/ImportanceNotice.tsx';
 import { UndoDeletes } from './lib/MaterialMenu.tsx';
 import { DropOverlay, UploadPanel } from './lib/Uploads.tsx';
@@ -31,23 +23,6 @@ import { SignInPage } from './pages/SignInPage.tsx';
 import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
 import { RemarksPage } from './pages/Transcripts.tsx';
 
-const COURSE_PAGES: Route['page'][] = [
-  'courses',
-  'course',
-  'course-edit',
-  'course-import',
-  'timetable',
-  'job',
-  'material',
-  'remarks',
-  'course-exam',
-  'course-notices',
-  'course-memory',
-  'course-settings',
-  'course-progress',
-  'organize',
-];
-const PLANNER_PAGES: Route['page'][] = ['planner', 'replan', 'calendar', 'time'];
 /** Pages laid out in two columns on a wide screen get more room than a form. */
 const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan', 'inbox', 'organize'];
 /** A course's own pages: files dropped on them are taken as that course's. */
@@ -67,9 +42,14 @@ export default function App() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [unreachable, setUnreachable] = useState(false);
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
-  // The lecture opens with the sidebar folded away; it stays open once opened, until the next address.
+  // The lecture opens with the channel list folded away; it stays open once opened, until the next address.
   const [sideOpen, setSideOpen] = useState(false);
+  // On a phone the rail and the channels are a drawer over the page.
+  const [drawer, setDrawer] = useState(false);
+  const [courses, setCourses] = useState<Course[] | null>(null);
+  // The course of the lecture on screen, which its address does not say.
+  const [lectureCourse, setLectureCourse] = useState(0);
+  const [course, setCourse] = useState<CourseHomeDetail | null>(null);
 
   const loadAccount = useCallback(async () => {
     try {
@@ -95,6 +75,7 @@ export default function App() {
     const onHash = () => {
       setRoute(parseRoute(window.location.hash));
       setSideOpen(false);
+      setDrawer(false);
     };
     // Any request answered 401 means the session ended (expired, or signed out in another tab).
     const onSignedOut = () => {
@@ -108,6 +89,45 @@ export default function App() {
       window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
     };
   }, []);
+
+  const courseId = COURSE_ID_PAGES.includes(route.page) && 'id' in route ? (route.id ?? 0) : 0;
+  const shownCourse = route.page === 'material' ? lectureCourse : courseId;
+  const signedIn = account !== null && account !== undefined;
+
+  // The rail's courses: read once signed in, and again on coming to or leaving the course list, where courses are
+  // added and removed.
+  const onList = route.page === 'courses';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: onList is when to read again
+  useEffect(() => {
+    if (signedIn) api.courses().then(setCourses, () => {});
+  }, [signedIn, onList]);
+
+  // The open course's channels: its pages and its materials by week; read again on another of its pages, as a
+  // material added or removed on one shows in the list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: route.page is when to read again
+  useEffect(() => {
+    if (!signedIn || shownCourse === 0) return;
+    let current = true;
+    api.course(shownCourse).then(
+      (detail) => {
+        if (current) setCourse(detail);
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [signedIn, shownCourse, route.page]);
+
+  // Esc closes the drawer.
+  useEffect(() => {
+    if (!drawer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawer(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer]);
 
   const signOut = async () => {
     try {
@@ -150,52 +170,47 @@ export default function App() {
   const folded = lecture && !sideOpen;
   const pageClass =
     route.page === 'material' ? 'page page-wide' : BROAD_PAGES.includes(route.page) ? 'page page-broad' : 'page';
+  const openCourse = shownCourse !== 0 && course?.id === shownCourse ? course : null;
+  const courseName = openCourse?.name ?? courses?.find((c) => c.id === shownCourse)?.name ?? '';
+  const appClass = ['app', folded && 'side-folded', drawer && 'drawer-open'].filter(Boolean).join(' ');
 
   return (
-    <div className={folded ? 'app side-folded' : 'app'}>
-      {/* A sidebar on a wide screen, a bar over the page on a narrow one. */}
-      <header className="sidebar">
+    <div className={appClass}>
+      {/* A phone: a bar over the page whose button opens the rail and the channels as a drawer. */}
+      <header className="topbar">
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="메뉴 열기"
+          aria-expanded={drawer}
+          aria-controls="app-nav"
+          onClick={() => setDrawer(true)}
+        >
+          <Glyph name="menu" size={22} />
+        </button>
         <a className="brand" href="#/">
           <LogoMark />
-          Mentora
+          <span className="topbar-title">{courseName || 'Mentora'}</span>
         </a>
-        <nav className="side-nav" aria-label="메뉴">
-          <a href="#/" aria-current={COURSE_PAGES.includes(route.page) ? 'page' : undefined}>
-            <CoursesIcon />
-            <span>과목</span>
-          </a>
-          <a href="#/inbox" aria-current={route.page === 'inbox' ? 'page' : undefined}>
-            <InboxIcon />
-            <span>올린 파일</span>
-          </a>
-          <a href="#/planner" aria-current={PLANNER_PAGES.includes(route.page) ? 'page' : undefined}>
-            <PlannerIcon />
-            <span>플래너</span>
-          </a>
-          <a href="#/settings" aria-current={route.page === 'settings' ? 'page' : undefined}>
-            <SettingsIcon />
-            <span>설정</span>
-          </a>
-        </nav>
-        {lecture && (
-          <button type="button" className="button button-quiet side-fold" onClick={() => setSideOpen(false)}>
-            <PanelIcon />
-            사이드바 접기
-          </button>
-        )}
-        <div className="side-slot" ref={setSlot} />
-        {!config.desktop && (
-          <div className="side-account">
-            <span className="account" title={account.email}>
-              {account.email}
-            </span>
-            <button type="button" className="button button-quiet" onClick={signOut}>
-              로그아웃
-            </button>
-          </div>
-        )}
       </header>
-      <SidebarSlot.Provider value={slot}>
+      {drawer && (
+        <button type="button" className="nav-backdrop" aria-label="메뉴 닫기" onClick={() => setDrawer(false)} />
+      )}
+      {/* A wide screen: the rail of courses and the open course's channels beside the page. */}
+      <div className="app-nav" id="app-nav">
+        <Rail courses={courses} courseId={shownCourse} />
+        <Channels
+          route={route}
+          courseId={shownCourse}
+          course={openCourse}
+          courseName={courseName}
+          account={account}
+          desktop={config.desktop}
+          onSignOut={signOut}
+          onFold={lecture ? () => setSideOpen(false) : undefined}
+        />
+      </div>
+      <ShellCourse.Provider value={setLectureCourse}>
         <SidebarFold.Provider value={lecture ? { folded, open: () => setSideOpen(true) } : null}>
           <main className={pageClass}>
             {route.page === 'courses' && <CoursesPage config={config} />}
@@ -227,12 +242,9 @@ export default function App() {
             )}
           </main>
         </SidebarFold.Provider>
-      </SidebarSlot.Provider>
+      </ShellCourse.Provider>
       {/* Files dropped on a course's page are taken as that course's. */}
-      <DropOverlay
-        config={config}
-        courseId={COURSE_ID_PAGES.includes(route.page) && 'id' in route ? (route.id ?? 0) : 0}
-      />
+      <DropOverlay config={config} courseId={courseId} />
       <UploadPanel onInbox={route.page === 'inbox'} />
       <UndoDeletes />
       <ImportanceNotice />
