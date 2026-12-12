@@ -2,7 +2,7 @@ import { type DragEvent, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { today } from '../lib/dates.ts';
 import { dateTime, failureText, isActive, modelText, problemText, statusText } from '../lib/messages.ts';
-import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
+import { type Config, type CourseHomeDetail, type Job, paged, type StoredKey } from '../lib/model.ts';
 import { Dialog } from '../lib/popup.tsx';
 import { Glyph } from '../lib/shell.tsx';
 import { UploadZone } from '../lib/Uploads.tsx';
@@ -153,7 +153,7 @@ export function AddDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState('');
-  const pdfs = course.material_list.filter((m) => m.kind === 'pdf');
+  const pdfs = course.material_list.filter(paged);
   const guess = useTranscriptGuess(course.id, course.weeks, pdfs);
   const [provider, setProvider] = useState('');
   const chosen = provider || keys[0]?.provider || '';
@@ -270,10 +270,10 @@ export function AddDialog({
       {tab === 'material' && (
         <>
           <p className="muted help">
-            PDF(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)·텍스트·Markdown. 스캔한 PDF는 글자가 없어 받지
+            PDF·한글(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)·텍스트·Markdown. 스캔한 PDF는 글자가 없어 받지
             않습니다.
           </p>
-          {upload('.pdf,.txt,.md,application/pdf,text/plain', '올리기')}
+          {upload('.pdf,.hwp,.hwpx,.txt,.md,application/pdf,text/plain', '올리기')}
         </>
       )}
       {tab === 'transcript' && (
@@ -291,14 +291,16 @@ export function AddDialog({
       )}
       {tab === 'syllabus' && (
         <>
-          <p className="muted help">PDF·텍스트·시간표 캡처. 내 API 키로 읽고, 확인 화면에서 고친 뒤에 저장됩니다.</p>
+          <p className="muted help">
+            PDF·한글·텍스트·시간표 캡처. 내 API 키로 읽고, 확인 화면에서 고친 뒤에 저장됩니다.
+          </p>
           {keys.length === 0 ? (
             <p className="notice">
               저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
             </p>
           ) : (
             upload(
-              '.pdf,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/png,image/jpeg,image/webp',
+              '.pdf,.hwp,.hwpx,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/png,image/jpeg,image/webp',
               '올리고 읽기 시작',
             )
           )}

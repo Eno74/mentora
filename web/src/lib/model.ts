@@ -95,6 +95,14 @@ export interface Material {
 
 export type MaterialCategory = 'lecture' | 'transcript' | 'syllabus' | 'other';
 
+/**
+ * Whether a material has pages: a PDF, or an HWP document, which is kept as its text in pages (kind "text"). Lecture
+ * notes, transcripts and the lecture screen go by pages; a plain text file has none.
+ */
+export function paged(material: Pick<Material, 'pages'>): boolean {
+  return material.pages > 0;
+}
+
 /** What deleting a material deletes with it. */
 export interface MaterialDependents {
   notes: number;
@@ -615,6 +623,8 @@ export interface MaterialDetail extends Material {
   transcripts: Transcript[];
   /** Where the student left it; null before any reading. */
   place: ReadingPlace | null;
+  /** The text of each page of an HWP document, which has no PDF to show; absent for the others. */
+  page_texts?: string[];
 }
 
 /** What a paragraph of a class transcript is to the material: it explains the page, says what is not in the material, or is about the exam. */
@@ -824,7 +834,7 @@ export interface InboxUpload {
 export interface InboxItem {
   id: number;
   name: string;
-  format: 'pdf' | 'text' | 'srt' | 'vtt' | 'image';
+  format: 'pdf' | 'hwp' | 'text' | 'srt' | 'vtt' | 'image';
   size: number;
   pages: number;
   /** The kinds the file may be, for the student to choose from. */

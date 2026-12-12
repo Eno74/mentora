@@ -25,16 +25,17 @@ import {
   type View,
 } from '../lib/lecture.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
-import type {
-  ChatSource,
-  Config,
-  DraftAttachment,
-  LectureNote,
-  MaterialDetail,
-  NoteBlock,
-  PlaceView,
-  StoredKey,
-  Transcript,
+import {
+  type ChatSource,
+  type Config,
+  type DraftAttachment,
+  type LectureNote,
+  type MaterialDetail,
+  type NoteBlock,
+  type PlaceView,
+  paged,
+  type StoredKey,
+  type Transcript,
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
@@ -555,6 +556,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const onPage = blocksOfPage(blocks, state.page);
   const onPageRemarks = pageRemarks(transcripts, id, state.page, state.page);
   const showPdf = split || state.view === 'pdf';
+  // An HWP document has no PDF: its pages are shown as their text.
+  const original = material.kind === 'pdf' ? '원문 PDF' : '원문';
   const showNote = split || state.view === 'note';
 
   // The bar between the PDF and the note. While it is dragged the columns are set here directly, not re-rendered.
@@ -669,7 +672,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               className="button button-primary"
               onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
             >
-              {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `원문 PDF ${state.page}쪽 보기`}
+              {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
             </button>
             {/* Hidden, not removed, while the chat is open: closing the chat gives the focus back to it. */}
             <button type="button" className="button" hidden={chatOpen} onClick={() => setChatOpen(true)}>
@@ -688,7 +691,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               aria-selected={state.view === 'pdf'}
               onClick={() => switchTo('pdf')}
             >
-              원문 PDF
+              {original}
             </button>
             <button
               type="button"
@@ -720,7 +723,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             id="lecture-pdf"
             className="card lecture-side lecture-pdf"
             hidden={!showPdf}
-            aria-label="원문 PDF"
+            aria-label={original}
             ref={pdfSide}
             tabIndex={-1}
             onPointerDown={() => dispatch({ type: 'lead', view: 'pdf' })}
@@ -728,7 +731,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onFocus={() => dispatch({ type: 'lead', view: 'pdf' })}
           >
             <div className="title-row">
-              <h2>원문 PDF</h2>
+              <h2>{original}</h2>
               {material.kind === 'pdf' && (
                 <button
                   type="button"
@@ -760,6 +763,30 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                 mark={pending?.mark}
                 hold={resizing}
               />
+            ) : paged(material) ? (
+              <>
+                <div className="page-text" data-ask-source="pdf" data-ask-page={state.page}>
+                  {material.page_texts?.[state.page - 1] || '이 쪽에는 글이 없습니다.'}
+                </div>
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    disabled={state.page <= 1}
+                    onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
+                  >
+                    이전 쪽
+                  </button>
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    disabled={state.page >= material.pages}
+                    onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
+                  >
+                    다음 쪽
+                  </button>
+                </div>
+              </>
             ) : (
               <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
             )}
@@ -836,7 +863,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           </section>
         </div>
 
-        {material.kind === 'pdf' && (
+        {paged(material) && (
           <section className="card lecture-remarks" aria-label="교수님 말씀">
             <h2>교수님 말씀 · {state.page}쪽</h2>
             {transcripts.length === 0 ? (
@@ -1123,7 +1150,7 @@ function NoteDetails({
       {note?.status === 'done' && note.error && (
         <p className="error">쪽을 다시 쓰지 못했습니다. {failureText({ error: note.error })}</p>
       )}
-      {material.kind !== 'pdf' ? null : keys.length === 0 ? (
+      {!paged(material) ? null : keys.length === 0 ? (
         <p className="notice">
           저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
         </p>
@@ -1161,6 +1188,12 @@ function NoteDetails({
         <p className="muted">
           모든 쪽을 빠짐없이 옮기고, 가려진 빈칸은 원문에서 되살리고, 볼드는 원본 볼드만 남긴 노트를 만듭니다. 쪽마다
           모델을 부르므로 시작 버튼을 눌러야 만들어집니다.
+        </p>
+      )}
+      {material.notes.length === 0 && material.kind !== 'pdf' && paged(material) && (
+        <p className="muted">
+          한글 문서의 쪽은 한글이 저장한 쪽 나눔을 따르고, 없으면 문단을 묶어 나눕니다. 모든 쪽을 빠짐없이 옮긴 노트를
+          만듭니다. 쪽마다 모델을 부르므로 시작 버튼을 눌러야 만들어집니다.
         </p>
       )}
     </>

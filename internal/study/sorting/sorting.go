@@ -85,8 +85,8 @@ type Guess struct {
 // Sure is the score from which a guess is taken without a model.
 const Sure = 0.5
 
-// DetectKind decides what a file is from its name, its format ("pdf", "text",
-// "srt", "vtt" or "image") and its first pages.
+// DetectKind decides what a file is from its name, its format ("pdf", "hwp",
+// "text", "srt", "vtt" or "image") and its first pages.
 func DetectKind(name, format, text string) Kind {
 	ext := strings.ToLower(path.Ext(name))
 	switch {
@@ -105,7 +105,7 @@ func DetectKind(name, format, text string) Kind {
 // Kinds returns what a file of the format may be, for the student to choose from.
 func Kinds(format string) []Kind {
 	switch format {
-	case "pdf":
+	case "pdf", "hwp":
 		return []Kind{Material, Syllabus}
 	case "text":
 		return []Kind{Material, Transcript, Syllabus}

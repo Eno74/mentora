@@ -26,7 +26,7 @@ const problems: Record<string, string> = {
     '공개 인터넷 주소가 아니어서 연결하지 않았습니다. 이 서버 안이나 내 PC·사설망의 주소는 쓸 수 없습니다.',
   too_large: '파일이 너무 큽니다.',
   unsupported_type:
-    '올릴 수 없는 파일 형식입니다. 자료는 PDF와 텍스트(.txt, .md), 강의계획서는 PDF·텍스트와 그림(PNG, JPEG, WebP)을 받습니다.',
+    '올릴 수 없는 파일 형식입니다. 자료는 PDF·한글(.hwp, .hwpx)과 텍스트(.txt, .md), 강의계획서는 PDF·한글·텍스트와 그림(PNG, JPEG, WebP)을 받습니다.',
   syllabus_too_long: '강의계획서로 읽기에는 너무 깁니다. 강의 자료라면 자료로 올리세요.',
   invalid_syllabus: '입력한 값 중 형식이 맞지 않는 것이 있습니다. 날짜, 시각, 주 번호, 비율을 확인하세요.',
   invalid_timetable_link:
@@ -41,9 +41,13 @@ const problems: Record<string, string> = {
     '시간 설정을 확인하세요. 하루는 1시간 이상, 하루 공부는 30분에서 16시간 사이이고, 막힌 시간에는 요일을 하나 이상 골라야 합니다.',
   invalid_request: '요청 형식이 맞지 않습니다. 페이지를 새로 고친 뒤 다시 시도하세요.',
   no_text:
-    '이 파일에서 텍스트를 꺼낼 수 없습니다. 스캔한 이미지로 된 PDF에는 텍스트가 없어 요약할 수 없습니다. 텍스트가 들어 있는 PDF로 다시 올려 주세요.',
+    '이 파일에서 텍스트를 꺼낼 수 없습니다. 스캔한 이미지로 된 PDF나 그림만 있는 한글 문서에는 텍스트가 없어 요약할 수 없습니다. 텍스트가 들어 있는 파일로 다시 올려 주세요.',
   unreadable: '파일을 읽을 수 없습니다. 손상됐거나 암호가 걸린 PDF일 수 있습니다.',
-  too_many_pages: 'PDF 쪽수가 너무 많습니다. 나눠서 올려 주세요.',
+  too_many_pages: '문서 쪽수가 너무 많습니다. 나눠서 올려 주세요.',
+  hwp_password: '암호가 걸린 한글 문서는 읽을 수 없습니다. 한글에서 암호를 풀고 저장한 뒤 다시 올려 주세요.',
+  hwp_distribution:
+    '배포용(읽기 전용) 한글 문서라 글을 가져올 수 없습니다. 편집할 수 있는 원본 파일을 받아 올려 주세요.',
+  hwp_old: '한글 97(HWP 3.0) 형식의 문서입니다. 한글에서 .hwp나 .hwpx로 다시 저장해 올려 주세요.',
   too_much_text: '파일의 글자 수가 너무 많습니다. 나눠서 올려 주세요.',
   not_utf8: '텍스트 파일이 UTF-8이 아닙니다. UTF-8로 저장한 뒤 다시 올려 주세요.',
   upload_failed: '파일이 끝까지 올라오지 않았습니다. 다시 시도하세요.',
@@ -57,7 +61,7 @@ const problems: Record<string, string> = {
   drive_busy: '동기화가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.',
   drive_connected: 'Google 드라이브가 이미 연결되어 있습니다. 다른 계정을 쓰려면 먼저 연결을 끊으세요.',
   jobs_active: '진행 중인 요약 작업이 있습니다. 작업이 끝난 뒤 동기화하세요.',
-  not_pdf: '강의 노트와 수업 녹취는 PDF 자료에만 붙일 수 있습니다.',
+  not_pdf: '강의 노트와 수업 녹취는 PDF·한글 자료에만 붙일 수 있습니다.',
   transcript_empty: '이 파일에서 녹취 글을 읽지 못했습니다. txt, srt, vtt 파일인지 확인하세요.',
   transcript_too_long: '녹취가 너무 깁니다. 수업 하나씩 나눠서 올려 주세요.',
   invalid_transcript_materials: '짝지을 PDF 강의자료를 하나 이상, 같은 자료는 한 번씩만 고르세요.',
@@ -97,12 +101,12 @@ const problems: Record<string, string> = {
   lms_not_synced: '이 과목을 먼저 동기화하세요. 아직 Mentora 과목과 이어지지 않았습니다.',
   lms_invalid_schedule: '동기화 일정은 매일 또는 요일 하나와 00:00~23:59 사이 시각으로 정하세요.',
   audio_not_supported: '녹음 파일은 아직 글로 바꾸지 못합니다. 녹음은 글로 바꾼 파일(txt·srt·vtt)로 올려 주세요.',
-  office_file: 'PPT·워드·한글 파일은 PDF로 저장해서 올려 주세요.',
+  office_file: 'PPT·워드·엑셀 파일은 PDF로 저장해서 올려 주세요.',
   duplicate: '이미 올린 파일입니다. 건너뜁니다.',
   too_many_files: '한 번에 올릴 수 있는 개수를 넘었습니다. 나눠서 올려 주세요.',
   invalid_choice: '이 파일에는 고를 수 없는 값입니다.',
   course_needed: '과목을 먼저 고르세요.',
-  pair_needed: '녹취와 같이 볼 강의 PDF를 고르세요.',
+  pair_needed: '녹취와 같이 볼 강의 자료(PDF·한글)를 고르세요.',
   nothing_to_sort: 'AI에게 물을 파일이 없습니다. 모두 과목과 주차가 정해졌습니다.',
   sort_busy: '이미 AI가 정리하는 중입니다.',
 };
@@ -134,15 +138,19 @@ export function lmsProblemText(code: string | undefined): string {
 
 const lmsReasons: Record<string, string> = {
   view_only: '열람 전용',
-  unsupported: 'PDF·텍스트가 아님',
+  unsupported: 'PDF·한글·텍스트가 아님',
+  office_file: 'PPT·워드·엑셀 파일',
+  hwp_password: '암호 걸린 한글 문서',
+  hwp_distribution: '배포용 한글 문서',
+  hwp_old: '옛 한글(HWP 3) 문서',
   too_large: '파일이 너무 큼',
   not_downloadable: '내려받기 막힘',
-  no_text: '텍스트 없는 PDF',
+  no_text: '텍스트 없음',
   unreadable: '읽을 수 없는 파일',
   too_many_pages: '쪽수가 너무 많음',
   too_much_text: '글자가 너무 많음',
   not_utf8: 'UTF-8이 아님',
-  unsupported_type: 'PDF·텍스트가 아님',
+  unsupported_type: 'PDF·한글·텍스트가 아님',
 };
 
 /** Why a file of the LMS stayed a link, in a few words. */
@@ -265,7 +273,8 @@ export function loginResultText(result: string | null): string {
 /** One line about how much of a material could be read. */
 export function materialSummary(material: Material): string {
   const chars = `${material.chars.toLocaleString('ko-KR')}자`;
-  if (material.kind === 'text') return `텍스트 · ${chars}`;
+  if (material.kind === 'text')
+    return material.pages > 0 ? `한글 문서 · ${material.pages}쪽 · ${chars}` : `텍스트 · ${chars}`;
   if (material.text_pages < material.pages) {
     return `PDF · ${material.pages}쪽 중 ${material.text_pages}쪽에만 텍스트 · ${chars}`;
   }

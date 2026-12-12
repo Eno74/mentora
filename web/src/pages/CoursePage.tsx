@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { today } from '../lib/dates.ts';
 import { problemText } from '../lib/messages.ts';
-import type { ChatSession, Config, PlanItem } from '../lib/model.ts';
+import { type ChatSession, type Config, type PlanItem, paged } from '../lib/model.ts';
 import { Glyph } from '../lib/shell.tsx';
 import { AddDialog, type AddTab } from './AddDialog.tsx';
 import { CourseLoading, CourseNav, useCourseDetail } from './CourseFrame.tsx';
@@ -44,7 +44,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
 
   // The conversations of the newest lectures; one request per lecture, so only so many.
   const pdfs = (course?.material_list ?? [])
-    .filter((m) => m.kind === 'pdf')
+    .filter(paged)
     .slice(-CHAT_MATERIALS)
     .map((m) => m.id)
     .join(',');

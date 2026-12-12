@@ -21,6 +21,9 @@ const FINAL = [
   'too_many_files',
   'audio_not_supported',
   'office_file',
+  'hwp_password',
+  'hwp_distribution',
+  'hwp_old',
   'too_large',
   'unsupported_type',
   'no_text',
@@ -40,7 +43,7 @@ export function retryable(entry: UploadEntry): boolean {
 export type Limits = Pick<Config, 'upload_mb' | 'text_mb' | 'transcript_mb' | 'inbox_files'>;
 
 const AUDIO = ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wma', 'amr', '3gp', 'webm', 'mp4', 'mov'];
-const OFFICE = ['ppt', 'pptx', 'doc', 'docx', 'hwp', 'hwpx', 'key', 'xls', 'xlsx', 'odp', 'odt'];
+const OFFICE = ['ppt', 'pptx', 'doc', 'docx', 'key', 'xls', 'xlsx', 'odp', 'odt'];
 /** A transcript may be longer than a text material. */
 const TRANSCRIPT = ['txt', 'srt', 'vtt'];
 /** Files a folder holds that nobody means to upload. */

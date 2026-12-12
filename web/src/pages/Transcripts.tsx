@@ -1,16 +1,17 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
-import type {
-  Config,
-  Material,
-  Remark,
-  Remarks,
-  StoredKey,
-  Transcript,
-  TranscriptEstimate,
-  TranscriptGuess,
-  Week,
+import {
+  type Config,
+  type Material,
+  paged,
+  type Remark,
+  type Remarks,
+  type StoredKey,
+  type Transcript,
+  type TranscriptEstimate,
+  type TranscriptGuess,
+  type Week,
 } from '../lib/model.ts';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import { guessText, isPlacing, privacyText, weekPdfs } from '../lib/transcript.ts';
@@ -505,7 +506,7 @@ export function CourseTranscripts({
   providerLabel: (name: string) => string;
   refresh: () => Promise<void>;
 }) {
-  const pdfs = materials.filter((m) => m.kind === 'pdf');
+  const pdfs = materials.filter(paged);
   const guess = useTranscriptGuess(courseId, weeks, pdfs);
   const [provider, setProvider] = useState('');
   const actions = useTranscriptActions(provider || keys[0]?.provider || '', config, refresh);

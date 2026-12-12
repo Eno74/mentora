@@ -12,7 +12,7 @@ import {
   problemText,
   statusText,
 } from '../lib/messages.ts';
-import type { Config, Job, Remarks } from '../lib/model.ts';
+import { type Config, type Job, paged, type Remarks } from '../lib/model.ts';
 import { RemarkList } from '../lib/Remarks.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { eventTitle, scopeText, when } from './CourseHome.tsx';
@@ -247,7 +247,7 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
                     </span>
                   </label>
                   <span className="actions">
-                    {m.kind === 'pdf' && (
+                    {paged(m) && (
                       <a className="button button-quiet" href={`#/materials/${m.id}`}>
                         강의 보기
                       </a>

@@ -17,7 +17,16 @@ import {
 import { clock, dayOf, dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
 import { CATEGORY_TEXT, HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
 import { isActive, problemText } from '../lib/messages.ts';
-import type { ChatSession, CourseEvent, CourseHomeDetail, DateChange, Job, Meeting, PlanItem } from '../lib/model.ts';
+import {
+  type ChatSession,
+  type CourseEvent,
+  type CourseHomeDetail,
+  type DateChange,
+  type Job,
+  type Meeting,
+  type PlanItem,
+  paged,
+} from '../lib/model.ts';
 import { Glyph, type GlyphName } from '../lib/shell.tsx';
 import type { AddTab } from './AddDialog.tsx';
 import { replanQuietly } from './CourseInfoPages.tsx';
@@ -72,7 +81,7 @@ export function CourseHero({ course }: { course: CourseHomeDetail }) {
       .flatMap((s) => s.items)
       .find(
         (i): i is Extract<BoardItem, { kind: 'material' }> =>
-          i.kind === 'material' && i.material.kind === 'pdf' && !studied.has(i.material.id),
+          i.kind === 'material' && paged(i.material) && !studied.has(i.material.id),
       )?.material;
   const resume = lastMaterial && last ? `#/materials/${last.material_id}` : target ? `#/materials/${target.id}` : '';
 
@@ -158,8 +167,8 @@ function ItemRow({
   if (item.kind === 'material') {
     const m = item.material;
     const meta = [
-      m.kind === 'pdf' ? `PDF ${m.pages}쪽` : '텍스트',
-      m.kind === 'pdf' ? noteText(item.note) : '',
+      m.kind === 'pdf' ? `PDF ${m.pages}쪽` : paged(m) ? `한글 ${m.pages}쪽` : '텍스트',
+      paged(m) ? noteText(item.note) : '',
       item.transcripts.length > 0 ? `녹취 ${item.transcripts.length}개` : '',
       m.category !== 'lecture' ? CATEGORY_TEXT[m.category] : '',
     ].filter(Boolean);
@@ -169,7 +178,7 @@ function ItemRow({
           <Glyph name="file" />
         </span>
         <span className="item-body">
-          {m.kind === 'pdf' ? (
+          {paged(m) ? (
             <a className="row-title" href={`#/materials/${m.id}`}>
               {m.name}
             </a>
@@ -712,7 +721,7 @@ export function recentEntries(
         key: `m${m.id}`,
         glyph: 'file' as const,
         title: `새 자료 · ${m.name}`,
-        href: m.kind === 'pdf' ? `#/materials/${m.id}` : `#/courses/${course.id}/settings`,
+        href: paged(m) ? `#/materials/${m.id}` : `#/courses/${course.id}/settings`,
         at: m.created_at,
       })),
     ...chats.map((c) => ({

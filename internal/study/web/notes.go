@@ -10,6 +10,7 @@ import (
 
 	"harness/internal/queue"
 	"harness/internal/study/store"
+	"harness/internal/study/transcript"
 )
 
 // noteView is one version of a lecture note. Blocks are there only when one
@@ -142,7 +143,18 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		Transcripts []transcriptView `json:"transcripts"`
 		// Place is where the student left the material; null before any reading.
 		Place *store.ReadingPlace `json:"place"`
+		// PageTexts are the pages of a material kept as text with pages (an
+		// HWP document), which has no PDF to show; absent for the others.
+		PageTexts []string `json:"page_texts,omitempty"`
 	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name}
+	if m.Kind != "pdf" && m.Pages > 0 {
+		texts, err := a.us.MaterialTexts(r.Context(), m.CourseID, []int64{m.ID})
+		if err != nil {
+			fail(w, "read material text", err)
+			return
+		}
+		out.PageTexts = transcript.SplitPages(texts[0].Text, m.Pages)
+	}
 	err = s.snapshot(r.Context(), a, func(us *store.UserStore, jobs *queue.UserQueue) error {
 		var err error
 		if out.Place, err = us.Place(r.Context(), id); err != nil {

@@ -129,7 +129,7 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 		for _, m := range texts {
 			at := placeOf[m.ID]
 			text := m.Text
-			if m.Kind == "pdf" {
+			if m.Pages > 0 {
 				pages := transcript.SplitPages(m.Text, m.Pages)
 				text = strings.Join(pages[:min(len(pages), inboxPages)], "\n")
 			}

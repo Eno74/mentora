@@ -2762,6 +2762,12 @@ html.resizing * {
   white-space: pre-wrap;
 }
 
+/* The text of a page of an HWP document, in place of the PDF. */
+.page-text {
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
 .remarks summary {
   padding: 0.25rem 0;
   cursor: pointer;

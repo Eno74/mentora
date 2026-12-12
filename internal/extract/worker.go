@@ -41,6 +41,10 @@ func workerMain(args []string) int {
 	if len(args) > 0 && args[0] == lectureMode {
 		return lectureMain(args[1:])
 	}
+	parse := readPDF
+	if len(args) > 0 && args[0] == hwpMode {
+		parse, args = readHWP, args[1:]
+	}
 	if len(args) != 2 {
 		return 2
 	}
@@ -53,7 +57,7 @@ func workerMain(args []string) int {
 	if err != nil || len(data) > maxWorkerInput {
 		return 2
 	}
-	out := read(data, maxPages, maxChars)
+	out := read(data, maxPages, maxChars, parse)
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		return 1
 	}
@@ -65,26 +69,37 @@ var (
 	errTooMuchText  = errors.New("too much text")
 )
 
-// read parses one document. The parsers report malformed input by panicking
-// or by error; either way the outcome is an error code, never a crash.
-func read(data []byte, maxPages, maxChars int) (out workerOutput) {
-	fail := func(err error) workerOutput {
-		switch {
-		case errors.Is(err, errTooManyPages):
-			return workerOutput{Error: "too_many_pages"}
-		case errors.Is(err, errTooMuchText):
-			return workerOutput{Error: "too_much_text"}
-		}
-		return workerOutput{Error: "unreadable"}
-	}
+// read parses one document with parse. The parsers report malformed input by
+// panicking or by error; either way the outcome is an error code, never a
+// crash.
+func read(data []byte, maxPages, maxChars int, parse func([]byte, int, *textWriter) workerOutput) (out workerOutput) {
 	defer func() {
 		if r := recover(); r != nil {
 			err, _ := r.(error)
-			out = fail(err)
+			out = failure(err)
 		}
 	}()
 	text := &textWriter{left: maxChars}
-	return readPDF(data, maxPages, text)
+	return parse(data, maxPages, text)
+}
+
+// failure is the error code of err.
+func failure(err error) workerOutput {
+	switch {
+	case errors.Is(err, errTooManyPages):
+		return workerOutput{Error: "too_many_pages"}
+	case errors.Is(err, errTooMuchText):
+		return workerOutput{Error: "too_much_text"}
+	case errors.Is(err, errNotHWP):
+		return workerOutput{Error: "not_hwp"}
+	case errors.Is(err, errPassword):
+		return workerOutput{Error: "password"}
+	case errors.Is(err, errDistribution):
+		return workerOutput{Error: "distribution"}
+	case errors.Is(err, errOldHWP):
+		return workerOutput{Error: "old_hwp"}
+	}
+	return workerOutput{Error: "unreadable"}
 }
 
 func readPDF(data []byte, maxPages int, text *textWriter) workerOutput {
