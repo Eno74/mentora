@@ -9,6 +9,7 @@ import {
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api.ts';
+import { dragBox, type PageBox } from './ask.ts';
 import { problemText } from './messages.ts';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -28,15 +29,22 @@ export interface Region {
   mediaType: 'image/png' | 'image/jpeg';
   /** Base64, without the data: prefix. */
   data: string;
-  /** Where it is on screen. */
-  rect: DOMRect;
+  /** Where it is on the page. */
+  box: PageBox;
+}
+
+/** A cut-out region kept marked on its page until it is asked about or let go. */
+export interface RegionMark {
+  page: number;
+  box: PageBox;
 }
 
 /**
  * The original PDF of a material, drawn by pdf.js in this page, one canvas per page in a scrolling column. Pages are
  * drawn when they come near the screen. The file is parsed in pdf.js's worker and never opened by the browser as a
  * document of its own. Each page has pdf.js's text layer over it, so its text can be selected; in region mode a drag
- * cuts a rectangle out of the drawn page instead. A page that changes width is drawn again at its new width, after the
+ * cuts a rectangle out of the drawn page instead, and the region picked (`mark`) stays marked on its page after the
+ * drag, whether region mode is still on or not. A page that changes width is drawn again at its new width, after the
  * width settles, or (`hold`) once a drag of the column's width is over; meanwhile the old drawing is stretched and the
  * text layer follows at once. The page at the top stays at the top while the pages change size.
  */
@@ -48,6 +56,7 @@ export function PdfView({
   onPage,
   regionMode = false,
   onRegion,
+  mark = null,
   hold = false,
 }: {
   materialId: number;
@@ -61,6 +70,8 @@ export function PdfView({
   /** A drag cuts out a region instead of selecting text. */
   regionMode?: boolean;
   onRegion?: (region: Region) => void;
+  /** The region picked, marked on its page. */
+  mark?: RegionMark | null;
   /** The column's width is being dragged: pages are drawn again only once it ends. */
   hold?: boolean;
 }) {
@@ -172,6 +183,7 @@ export function PdfView({
           ratio={ratio}
           regionMode={regionMode}
           onRegion={onRegion}
+          mark={mark?.page === i + 1 ? mark.box : null}
           hold={hold}
         />
       ))}
@@ -185,6 +197,7 @@ function PdfPage({
   ratio,
   regionMode,
   onRegion,
+  mark,
   hold,
 }: {
   doc: PDFDocumentProxy | null;
@@ -192,6 +205,7 @@ function PdfPage({
   ratio: number;
   regionMode: boolean;
   onRegion?: (region: Region) => void;
+  mark: PageBox | null;
   hold: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -307,19 +321,18 @@ function PdfPage({
   };
 
   // Cuts the dragged rectangle out of the drawn page.
-  const cut = (event: PointerEvent<HTMLDivElement>) => {
+  const cut = () => {
     const d = drag;
     setDrag(null);
     const source = canvas.current;
-    if (!d || !source || !box.current || source.width === 0 || !onRegion) return;
-    const left = Math.min(d.x0, d.x1);
-    const top = Math.min(d.y0, d.y1);
-    const w = Math.abs(d.x1 - d.x0);
-    const h = Math.abs(d.y1 - d.y0);
-    if (w < 8 || h < 8) return;
-    const scale = source.width / box.current.clientWidth;
-    const sw = Math.round(w * scale);
-    const sh = Math.round(h * scale);
+    const page = box.current;
+    if (!d || !source || !page || source.width === 0 || !onRegion) return;
+    const picked = dragBox(d, page.clientWidth, page.clientHeight);
+    if (!picked) return;
+    const sx = Math.round(picked.x * source.width);
+    const sy = Math.round(picked.y * source.height);
+    const sw = Math.max(1, Math.round(picked.width * source.width));
+    const sh = Math.max(1, Math.round(picked.height * source.height));
     const shrink = Math.min(1, REGION_MAX_WIDTH / sw);
     const out = document.createElement('canvas');
     out.width = Math.max(1, Math.round(sw * shrink));
@@ -328,20 +341,14 @@ function PdfPage({
     if (!context) return;
     context.fillStyle = '#ffffff';
     context.fillRect(0, 0, out.width, out.height);
-    context.drawImage(source, Math.round(left * scale), Math.round(top * scale), sw, sh, 0, 0, out.width, out.height);
+    context.drawImage(source, sx, sy, sw, sh, 0, 0, out.width, out.height);
     let url = out.toDataURL('image/png');
     let mediaType: Region['mediaType'] = 'image/png';
     if (url.length > REGION_PNG_LIMIT) {
       url = out.toDataURL('image/jpeg', 0.85);
       mediaType = 'image/jpeg';
     }
-    const frame = event.currentTarget.getBoundingClientRect();
-    onRegion({
-      page: number,
-      mediaType,
-      data: url.slice(url.indexOf(',') + 1),
-      rect: new DOMRect(frame.left + left, frame.top + top, w, h),
-    });
+    onRegion({ page: number, mediaType, data: url.slice(url.indexOf(',') + 1), box: picked });
   };
 
   return (
@@ -355,11 +362,24 @@ function PdfPage({
     >
       <canvas ref={canvas} aria-label={`${number}쪽`} />
       <div className="textLayer" ref={text} />
+      {mark && !drag && (
+        <div
+          className="pdf-region pdf-region-marked"
+          style={{
+            left: `${mark.x * 100}%`,
+            top: `${mark.y * 100}%`,
+            width: `${mark.width * 100}%`,
+            height: `${mark.height * 100}%`,
+          }}
+        />
+      )}
       {regionMode && (
         <div
           className="pdf-region-layer"
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
+            // A text selection left from before would be taken for what the region is cut for.
+            window.getSelection()?.removeAllRanges();
             const p = at(e);
             setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
           }}
