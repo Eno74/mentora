@@ -53,7 +53,7 @@ func TestCourseTermKeepsTheStrongerSource(t *testing.T) {
 // the exams. A course with none of these is left for the list's estimate.
 func TestMigrationFillsCourseTerms(t *testing.T) {
 	ctx := context.Background()
-	db := databaseBefore(t, "019")
+	db := databaseBefore(t, "020")
 	old := &Store{db: db}
 	alice := account(t, old, "alice@example.com")
 	course := func(name string) int64 {
