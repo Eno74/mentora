@@ -41,8 +41,13 @@ func TestParseTime(t *testing.T) {
 	}
 }
 
+// newClient is a client of a stand-in on loopback, which the default
+// transport refuses.
 func newClient(t *testing.T, base string, s lms.Session, transport http.RoundTripper) *lms.Client {
 	t.Helper()
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
 	c, err := lms.NewClient(base, s, lms.Options{Interval: -1, Transport: transport})
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +108,7 @@ func TestClientSendsOnlyReadingGETsToTheSchool(t *testing.T) {
 func TestClientWaitsBetweenRequests(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
-	c, err := lms.NewClient(srv.URL, lms.Session{}, lms.Options{Interval: 60 * time.Millisecond})
+	c, err := lms.NewClient(srv.URL, lms.Session{}, lms.Options{Interval: 60 * time.Millisecond, Transport: http.DefaultTransport})
 	if err != nil {
 		t.Fatal(err)
 	}

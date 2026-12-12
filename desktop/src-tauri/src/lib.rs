@@ -6,13 +6,6 @@
 //! address it serves on; the window then opens that address with the token,
 //! which gives it its session. Links to anywhere else open in the default
 //! browser. Closing the backend's standard input stops it.
-//!
-//! The backend may then ask for a second window, in which the student signs
-//! in to their school's LMS on the school's own pages (MENTORA_LMS_LOGIN).
-//! The window keeps nothing (a private profile); after each page it loads,
-//! the cookies of the LMS's address go to the backend on its standard input,
-//! which keeps them once they open the LMS and closes the window
-//! (MENTORA_LMS_CLOSE). The app never sees a password.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -21,12 +14,11 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::NewWindowResponse;
+use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 const MAIN_WINDOW: &str = "main";
-const LOGIN_WINDOW: &str = "lms-login";
 /// How long the backend may take to open its database and listen.
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long the backend gets to finish its answers after its input closed.
@@ -41,8 +33,6 @@ struct Core {
     /// The bundled splash page, where the window goes when the backend fails.
     splash: OnceLock<Url>,
     exiting: AtomicBool,
-    /// The LMS whose cookies the sign-in window hands over.
-    lms: Mutex<Option<Url>>,
 }
 
 pub fn run() {
@@ -191,11 +181,8 @@ fn start_core(app: &AppHandle) -> Result<String, String> {
     thread::spawn(move || {
         let mut lines = BufReader::new(stdout).lines();
         let _ = ready.send(lines.next().and_then(Result::ok));
-        // Then only the LMS sign-in window's lines; the end comes when the
-        // backend exits.
-        for line in lines.map_while(Result::ok) {
-            command(&watcher, &line);
-        }
+        // Nothing else is written; the end comes when the backend exits.
+        for _ in lines {}
         stopped(&watcher);
     });
     let origin = match first_line.recv_timeout(READY_TIMEOUT) {
@@ -213,133 +200,6 @@ fn start_core(app: &AppHandle) -> Result<String, String> {
     *state.process.lock().unwrap_or_else(|e| e.into_inner()) = Some((child, stdin));
     let _ = state.origin.set(origin);
     Ok(token)
-}
-
-/// Does what a line of the backend asks.
-fn command(app: &AppHandle, line: &str) {
-    if let Some(address) = line.strip_prefix("MENTORA_LMS_LOGIN ") {
-        match Url::parse(address) {
-            Ok(url) if matches!(url.scheme(), "http" | "https") => open_login(app, url),
-            _ => send(app, "LMS_LOGIN_CLOSED"),
-        }
-    } else if line == "MENTORA_LMS_CLOSE" {
-        if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
-            let _ = window.destroy();
-        }
-        show(app);
-    }
-}
-
-/// Shows the school's LMS in the sign-in window, opening it if needed.
-fn open_login(app: &AppHandle, url: Url) {
-    *app.state::<Core>().lms.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.clone());
-    if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
-        let _ = window.navigate(url);
-        let _ = window.set_focus();
-        return;
-    }
-    let loads = app.clone();
-    let popups = app.clone();
-    let built = WebviewWindowBuilder::new(app, LOGIN_WINDOW, WebviewUrl::External(url))
-        .title("학교 LMS 로그인 · Mentora")
-        .inner_size(960.0, 760.0)
-        .min_inner_size(480.0, 480.0)
-        // A private profile: nothing of the sign-in stays in the webview.
-        .incognito(true)
-        .on_navigation(|url| matches!(url.scheme(), "http" | "https"))
-        // A sign-in that opens a pop-up goes on in this window.
-        .on_new_window(move |url, _features| {
-            if matches!(url.scheme(), "http" | "https") {
-                let app = popups.clone();
-                thread::spawn(move || {
-                    if let Some(window) = app.get_webview_window(LOGIN_WINDOW) {
-                        let _ = window.navigate(url);
-                    }
-                });
-            }
-            NewWindowResponse::Deny
-        })
-        .on_page_load(move |window, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                // Reading cookies inside the handler deadlocks on Windows.
-                let app = loads.clone();
-                thread::spawn(move || send_cookies(&app, &window));
-            }
-        })
-        .build();
-    match built {
-        Ok(window) => {
-            let closes = app.clone();
-            let this = window.clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    // The last page's cookies go first: the student may close
-                    // the window as soon as the LMS shows.
-                    api.prevent_close();
-                    let app = closes.clone();
-                    let window = this.clone();
-                    thread::spawn(move || {
-                        send_cookies(&app, &window);
-                        send(&app, "LMS_LOGIN_CLOSED");
-                        let _ = window.destroy();
-                    });
-                }
-            });
-        }
-        Err(err) => {
-            eprintln!("mentora: sign-in window: {err}");
-            send(app, "LMS_LOGIN_CLOSED");
-        }
-    }
-}
-
-/// Hands the cookies of the LMS's address to the backend, hex-encoded JSON.
-fn send_cookies(app: &AppHandle, window: &WebviewWindow) {
-    let Some(lms) = app
-        .state::<Core>()
-        .lms
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-    else {
-        return;
-    };
-    let Ok(cookies) = window.cookies_for_url(lms) else {
-        return;
-    };
-    let list: Vec<serde_json::Value> = cookies
-        .iter()
-        .map(|c| {
-            serde_json::json!({
-                "name": c.name(),
-                "value": c.value(),
-                "domain": c.domain().unwrap_or(""),
-                "path": c.path().unwrap_or("/"),
-                "secure": c.secure().unwrap_or(false),
-                "http_only": c.http_only().unwrap_or(false),
-                "expires": c.expires_datetime().map(|t| t.unix_timestamp()).unwrap_or(0),
-            })
-        })
-        .collect();
-    if list.is_empty() {
-        return;
-    }
-    let Ok(json) = serde_json::to_vec(&list) else {
-        return;
-    };
-    let hex: String = json.iter().map(|b| format!("{b:02x}")).collect();
-    send(app, &format!("LMS_COOKIES {hex}"));
-}
-
-/// Writes a line to the backend's standard input.
-fn send(app: &AppHandle, line: &str) {
-    let state = app.state::<Core>();
-    let mut process = state.process.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, stdin)) = process.as_mut() {
-        if let Err(err) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
-            eprintln!("mentora: write to the backend: {err}");
-        }
-    }
 }
 
 /// The backend exited. Unless the app is quitting, the window says so.

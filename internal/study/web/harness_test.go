@@ -24,6 +24,7 @@ import (
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/llm/providers"
+	"harness/internal/lms"
 	"harness/internal/queue"
 	"harness/internal/secretbox"
 	"harness/internal/sqlitedb"
@@ -78,6 +79,8 @@ type options struct {
 	// local are local CLI providers, run by delegate.
 	local    []providers.Info
 	delegate func(provider, model string) agent.Delegate
+	// lms reaches the LMS stand-ins: http on loopback, no wait between requests.
+	lms study.LMSConfig
 }
 
 // testDesktopOrigin is where the desktop backend of a test listens.
@@ -92,6 +95,7 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 		allowed:  "alice@example.com, bob@example.com",
 		provider: (&reader{}).provider,
 		queue:    queue.Options{Global: 2, PerUser: 1, MaxPending: 3, MaxAttempts: 2, JobTimeout: time.Minute, Poll: 10 * time.Millisecond},
+		lms:      study.LMSConfig{AllowPrivate: true, Client: lms.Options{Transport: http.DefaultTransport, Interval: -1}},
 	}
 	for _, mod := range mods {
 		mod(&opts)
@@ -125,7 +129,7 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: append(providers.List(), opts.local...), NewProvider: opts.provider, Everytime: opts.everytime, Delegate: opts.delegate}
+	e.svc = &study.Service{Store: st, Queue: q, Box: box, Vault: opts.vault, Files: files, Providers: append(providers.List(), opts.local...), NewProvider: opts.provider, Everytime: opts.everytime, Delegate: opts.delegate, LMS: opts.lms}
 	e.origin = testOrigin
 	if opts.desktop != nil {
 		user, err := st.SignIn(context.Background(), "desktop", "local@desktop")

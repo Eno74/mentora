@@ -59,7 +59,7 @@ export function SettingsPage({ config }: { config: Config }) {
       {config.desktop && localProviders.length > 0 && keys !== null && (
         <LocalCliSection providers={localProviders} keys={keys} onChanged={refresh} />
       )}
-      {config.desktop && keys !== null && <LmsSection config={config} keys={keys} />}
+      {!config.desktop && keys !== null && <LmsSection config={config} keys={keys} />}
       {config.desktop && <DriveSection />}
       {!config.desktop && (
         <section className="card">

@@ -22,6 +22,8 @@ import (
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/llm/providers"
+	"harness/internal/lms"
+	"harness/internal/study"
 	"harness/internal/study/web"
 )
 
@@ -335,6 +337,12 @@ func syllabusFrom(text string) map[string]any {
 		"meetings": []map[string]any{{"weekday": 2, "start": "10:30", "end": "11:45", "place": ""}},
 		"weeks":    weeks, "events": events,
 	}
+}
+
+// lmsConfig lets the dev build connect a stand-in LMS on this computer
+// (internal/lms/lmstest) at an http address.
+func lmsConfig() study.LMSConfig {
+	return study.LMSConfig{AllowPrivate: true, Client: lms.Options{Transport: http.DefaultTransport}}
 }
 
 // everytimeClient answers every Everytime link with a made-up timetable,

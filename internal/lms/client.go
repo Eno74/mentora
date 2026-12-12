@@ -33,8 +33,7 @@ const (
 	userAgent       = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Mentora"
 )
 
-// Cookie is a cookie of the student's sign-in, as the app's login window
-// hands it over.
+// Cookie is a cookie of the student's sign-in.
 type Cookie struct {
 	Name     string `json:"name"`
 	Value    string `json:"value"`
@@ -54,11 +53,14 @@ type Session struct {
 
 // Options of a client.
 type Options struct {
-	// Transport sends the requests; nil is http.DefaultTransport.
+	// Transport sends the requests; nil is PublicTransport.
 	Transport http.RoundTripper
-	// Interval is the least time between two requests; 0 is DefaultInterval,
-	// negative is none (tests).
+	// Interval is the least time between two requests of the client; 0 is
+	// DefaultInterval, negative is none (tests).
 	Interval time.Duration
+	// Limiter, when set, spaces the requests of every client sharing it per
+	// host as well.
+	Limiter *HostLimiter
 }
 
 // Client sends the requests of one session to one LMS. It refuses anything
@@ -69,7 +71,12 @@ type Client struct {
 	http      *http.Client
 	token     string
 	interval  time.Duration
+	limiter   *HostLimiter
+	jar       http.CookieJar
 	readPosts map[string]bool // paths an adapter POSTs to read a list
+	// loginPath is the one path a sign-in may POST the student's account
+	// to; set only by Login, on a client of its own.
+	loginPath string
 	// anyDownloadHost lets a download follow a redirect to another host (a
 	// Canvas file is served from a storage host). Cookies never go there:
 	// the jar holds the LMS's only, and the token is not forwarded.
@@ -114,11 +121,30 @@ func NewClient(base string, s Session, o Options) (*Client, error) {
 	}
 	transport := o.Transport
 	if transport == nil {
-		transport = http.DefaultTransport
+		transport = publicTransport
 	}
-	c := &Client{base: u, token: s.Token, interval: interval}
+	c := &Client{base: u, token: s.Token, interval: interval, limiter: o.Limiter, jar: jar}
 	c.http = &http.Client{Transport: transport, Jar: jar, CheckRedirect: c.redirect}
 	return c, nil
+}
+
+// Session returns the client's session as it is now: the cookies the LMS set
+// for its host (a sign-in's among them), or the token.
+func (c *Client) Session() Session {
+	s := Session{Token: c.token}
+	seen := map[string]bool{}
+	// A cookie of a path below the root (/ilos) is only in the jar's answer
+	// for an address under it; the start page is one.
+	for _, at := range []*url.URL{{Scheme: c.base.Scheme, Host: c.base.Host, Path: "/"}, c.base} {
+		for _, hc := range c.jar.Cookies(at) {
+			if seen[hc.Name] {
+				continue
+			}
+			seen[hc.Name] = true
+			s.Cookies = append(s.Cookies, Cookie{Name: hc.Name, Value: hc.Value, Domain: c.base.Hostname(), Path: "/", Secure: c.base.Scheme == "https", HTTPOnly: true})
+		}
+	}
+	return s
 }
 
 // ParseBase checks the address of an LMS: http or https with a host, no user
@@ -129,6 +155,10 @@ func ParseBase(base string) (*url.URL, error) {
 		return nil, fmt.Errorf("%w: not an http(s) address of a host", ErrBlocked)
 	}
 	u.Fragment = ""
+	// The scheme's own port is the same address without it, as links write it.
+	if p := u.Port(); u.Scheme == "https" && p == "443" || u.Scheme == "http" && p == "80" {
+		u.Host = strings.TrimSuffix(u.Host, ":"+p)
+	}
 	return u, nil
 }
 
@@ -230,17 +260,23 @@ func words(s string) []string {
 	return out
 }
 
-// allowed says why u may not be requested, or nil. host is the host the
-// request may go to; "" means the LMS's.
-func (c *Client) allowed(u *url.URL, download bool) error {
+// onLMS says whether u is on the LMS's own scheme, host and port.
+func (c *Client) onLMS(u *url.URL) bool {
+	return u.Scheme == c.base.Scheme && strings.EqualFold(u.Hostname(), c.base.Hostname()) && u.Port() == c.base.Port()
+}
+
+// allowed says why u may not be requested, or nil. Only the LMS's own
+// scheme, host and port are, but for a download the LMS redirected to
+// another https host (redirected), where the client lets one.
+func (c *Client) allowed(u *url.URL, download, redirected bool) error {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return fmt.Errorf("%w: only http(s)", ErrBlocked)
 	}
 	if u.User != nil {
 		return fmt.Errorf("%w: an address with a user part", ErrBlocked)
 	}
-	if !strings.EqualFold(u.Hostname(), c.base.Hostname()) || u.Port() != c.base.Port() {
-		if !(download && c.anyDownloadHost && u.Scheme == "https") {
+	if !c.onLMS(u) {
+		if !(download && redirected && c.anyDownloadHost && u.Scheme == "https") {
 			return fmt.Errorf("%w: %s is not the school's LMS (%s)", ErrBlocked, u.Hostname(), c.base.Hostname())
 		}
 	}
@@ -266,24 +302,34 @@ func (c *Client) redirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("%w: too many redirects", ErrBlocked)
 	}
 	download, _ := req.Context().Value(downloadKey{}).(bool)
-	if err := c.allowed(req.URL, download); err != nil {
+	if err := c.allowed(req.URL, download, true); err != nil {
 		return err
 	}
 	// A redirect is a GET (303, or 301/302 after a POST); a 307/308 would
 	// send a POST again, which only an adapter's own list request may be.
 	if req.Method != http.MethodGet {
-		if req.Method != http.MethodPost || !c.readPosts[req.URL.Path] {
+		if req.Method != http.MethodPost || !c.mayPost(req.URL.Path) {
 			return fmt.Errorf("%w: a redirect that repeats a %s", ErrBlocked, req.Method)
 		}
 	}
-	if c.token != "" && !strings.EqualFold(req.URL.Host, c.base.Host) {
+	if !c.onLMS(req.URL) {
 		req.Header.Del("Authorization")
 	}
 	return nil
 }
 
-// wait keeps the requests at least the interval apart.
+// mayPost says whether path is one the client POSTs to: an adapter's list,
+// or the sign-in form of a Login.
+func (c *Client) mayPost(path string) bool {
+	return c.readPosts[path] || c.loginPath != "" && path == c.loginPath
+}
+
+// wait keeps the requests at least the interval apart, and as far apart as
+// the shared limiter wants.
 func (c *Client) wait(ctx context.Context) error {
+	if err := c.limiter.Wait(ctx, c.base.Hostname()); err != nil {
+		return err
+	}
 	if c.interval < 0 {
 		return ctx.Err()
 	}
@@ -312,10 +358,10 @@ func (c *Client) do(ctx context.Context, method, ref string, form url.Values, do
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := c.allowed(u, download); err != nil {
+	if err := c.allowed(u, download, false); err != nil {
 		return nil, nil, err
 	}
-	if method == http.MethodPost && !c.readPosts[u.Path] {
+	if method == http.MethodPost && !c.mayPost(u.Path) {
 		return nil, nil, fmt.Errorf("%w: POST %s", ErrBlocked, u.Path)
 	}
 	if method != http.MethodGet && method != http.MethodPost {
@@ -342,9 +388,11 @@ func (c *Client) do(ctx context.Context, method, ref string, form url.Values, do
 	req.Header.Set("Accept-Language", "ko-KR,ko;q=0.9,en;q=0.8")
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		if u.Path != c.loginPath {
+			req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		}
 	}
-	if c.token != "" {
+	if c.token != "" && c.onLMS(u) {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.http.Do(req)

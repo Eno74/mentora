@@ -109,6 +109,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	}
 	handlers[LectureNote.Name] = s.runLectureNote
 	handlers[TranscriptMap.Name] = s.runTranscriptMap
+	s.lmsHandlers(handlers)
 	return handlers
 }
 

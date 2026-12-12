@@ -1,9 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, lmsProblemText, lmsReasonText, modelText, problemText } from '../lib/messages.ts';
-import type { Config, Course, LmsCourse, LmsItem, LmsStatus, Material, StoredKey } from '../lib/model.ts';
+import type { Config, Course, LmsAccount, LmsCourse, LmsItem, LmsStatus, Material, StoredKey } from '../lib/model.ts';
 
-/** How often the status is read while a sign-in, a read or a learning run is under way. */
+/** How often the status is read while a read or a learning run is under way. */
 const POLL_MS = 1500;
 
 const kindLabels: Record<string, string> = {
@@ -15,8 +15,9 @@ const kindLabels: Record<string, string> = {
 const deadlineKinds: Record<string, string> = { assignment: '과제', exam: '시험', quiz: '퀴즈', other: '일정' };
 
 /**
- * The desktop app's connection to the student's school LMS. The student signs in on the school's own page in a
- * window of the app; the app keeps only the session, reads without writing anything, and takes files into courses.
+ * The connection to the student's school LMS. The student types the school account here; the server signs in once,
+ * keeps the session (and the account only when asked to) encrypted, reads without writing anything, and takes files
+ * into courses.
  */
 export function LmsSection({ config, keys }: { config: Config; keys: StoredKey[] }) {
   const [status, setStatus] = useState<LmsStatus | null>(null);
@@ -63,18 +64,17 @@ export function LmsSection({ config, keys }: { config: Config; keys: StoredKey[]
     <section className="card">
       <h2>학교 LMS</h2>
       <p className="muted">
-        학교 LMS(e-Class 등)에 올라온 강의 자료를 과목별로 가져오고, 과제·시험 마감과 공지를 알려 줍니다. 로그인은 앱이
-        띄운 창의 학교 로그인 화면에서 직접 하고, 앱은 비밀번호를 보지 않습니다. 로그인 뒤의 세션만 이 PC에 암호화해
-        두며, LMS에서는 읽기만 하고 글쓰기·제출·삭제는 하지 않습니다.
+        학교 LMS(e-Class 등)에 올라온 강의 자료를 과목별로 가져오고, 과제·시험 마감과 공지를 알려 줍니다. LMS에서는
+        읽기만 하고 글쓰기·제출·삭제·출석 기록은 하지 않습니다.
       </p>
+      <PrivacyNote />
       {error && <p className="error">{error}</p>}
       {status === null ? (
         <p className="muted">불러오는 중…</p>
+      ) : !status.available ? (
+        <p className="muted">이 서버에서는 학교 LMS 연결을 쓸 수 없습니다.</p>
       ) : !status.connected ? (
-        <ConnectForm
-          disabled={busy}
-          onConnect={(name, url, kind, token) => act(() => api.connectLms(name, url, kind, token))}
-        />
+        <ConnectForm disabled={busy} onConnect={(connect) => act(() => api.connectLms(connect))} />
       ) : (
         <Connected status={status} config={config} keys={keys} courses={courses} disabled={busy} act={act} />
       )}
@@ -82,22 +82,96 @@ export function LmsSection({ config, keys }: { config: Config; keys: StoredKey[]
   );
 }
 
+/** What is kept, and how to remove it: shown where the account is typed. */
+function PrivacyNote() {
+  return (
+    <details className="muted">
+      <summary>무엇을 저장하나요?</summary>
+      <ul>
+        <li>
+          학교 아이디·비밀번호는 Mentora 서버가 학교 LMS에 로그인할 때 한 번만 쓰고 버립니다. 로그에도, AI에게도 넘기지
+          않습니다.
+        </li>
+        <li>
+          저장하는 것은 로그인 뒤 학교가 준 세션(쿠키)뿐이며, 사용자마다 다른 키로 암호화합니다. 세션이 끝나면 다시
+          로그인해 달라고 표시합니다.
+        </li>
+        <li>
+          “자동으로 다시 로그인”을 켜면 아이디·비밀번호도 같은 방식으로 암호화해 두고, 세션이 끝났을 때만 씁니다. 끄려면
+          다시 로그인하면서 체크를 풀면 됩니다.
+        </li>
+        <li>가져온 강의 자료·마감·공지는 내 Mentora 계정에만 보입니다.</li>
+        <li>
+          “연결 해제”를 누르면 세션·저장한 비밀번호·읽는 방법(레시피)을 바로 지웁니다. 이미 가져온 자료는 남습니다.
+        </li>
+      </ul>
+    </details>
+  );
+}
+
+/** The school account fields, for connecting and for signing in again. */
+function AccountFields({ account, onChange }: { account: LmsAccount; onChange: (next: LmsAccount) => void }) {
+  return (
+    <>
+      <label className="field">
+        <span>학교 아이디 (학번)</span>
+        <input
+          required
+          value={account.username}
+          onChange={(e) => onChange({ ...account, username: e.target.value })}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </label>
+      <label className="field">
+        <span>비밀번호</span>
+        <input
+          type="password"
+          required
+          value={account.password}
+          onChange={(e) => onChange({ ...account, password: e.target.value })}
+          autoComplete="off"
+        />
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={account.remember}
+          onChange={(e) => onChange({ ...account, remember: e.target.checked })}
+        />
+        <span>세션이 끝나면 자동으로 다시 로그인 (아이디·비밀번호를 암호화해 저장)</span>
+      </label>
+    </>
+  );
+}
+
+const emptyAccount: LmsAccount = { username: '', password: '', remember: false };
+
 function ConnectForm({
   disabled,
   onConnect,
 }: {
   disabled: boolean;
-  onConnect: (name: string, url: string, kind: string, token: string) => Promise<void>;
+  onConnect: (connect: Parameters<typeof api.connectLms>[0]) => Promise<void>;
 }) {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [kind, setKind] = useState('');
   const [token, setToken] = useState('');
+  const [account, setAccount] = useState<LmsAccount>(emptyAccount);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void onConnect(name, url, kind, kind === 'canvas' ? token : '');
+    const canvas = kind === 'canvas';
+    void onConnect({
+      name,
+      url,
+      kind,
+      token: canvas ? token : '',
+      ...(canvas ? emptyAccount : account),
+    });
     setToken('');
+    setAccount({ ...account, password: '' });
   };
 
   return (
@@ -132,17 +206,20 @@ function ConnectForm({
           <option value="other">그 밖의 LMS (AI가 읽는 방법을 배움)</option>
         </select>
       </label>
-      {kind === 'canvas' && (
+      {kind === 'canvas' ? (
         <label className="field">
-          <span>액세스 토큰 (선택: 비우면 로그인 창으로 로그인)</span>
+          <span>액세스 토큰 (Canvas 계정 설정 → 새 액세스 토큰)</span>
           <input
             type="password"
+            required
             value={token}
             onChange={(e) => setToken(e.target.value)}
             autoComplete="off"
             spellCheck={false}
           />
         </label>
+      ) : (
+        <AccountFields account={account} onChange={setAccount} />
       )}
       <div className="actions">
         <button type="submit" className="button button-primary" disabled={disabled}>
@@ -153,11 +230,39 @@ function ConnectForm({
   );
 }
 
+/** Signing in again, when the session ended. */
+function LoginForm({
+  status,
+  disabled,
+  act,
+}: {
+  status: LmsStatus;
+  disabled: boolean;
+  act: (action: () => Promise<LmsStatus | undefined>) => Promise<void>;
+}) {
+  const [account, setAccount] = useState<LmsAccount>({ ...emptyAccount, remember: status.auto_login });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const sent = account;
+    setAccount({ ...account, password: '' });
+    void act(() => api.lmsLogin(sent));
+  };
+  return (
+    <form className="key-form" onSubmit={submit}>
+      <p className="muted">학교 세션이 끝났습니다. 다시 로그인하면 이어서 가져옵니다.</p>
+      <AccountFields account={account} onChange={setAccount} />
+      <div className="actions">
+        <button type="submit" className="button button-primary" disabled={disabled}>
+          다시 로그인
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function progressText(status: LmsStatus): string {
   const count = status.total > 0 ? ` (${status.done}/${status.total})` : '';
   switch (status.busy) {
-    case 'login':
-      return '열린 창에서 학교 계정으로 로그인하세요. 인증 코드나 승인 단계도 그 창에서 하면 됩니다. 로그인되면 창이 저절로 닫힙니다.';
     case 'scan':
       return `수강 과목과 자료를 불러오는 중…${count}`;
     case 'sync':
@@ -190,7 +295,9 @@ function Connected({
 
   const disconnect = () => {
     if (
-      !window.confirm('학교 LMS 연결을 해제할까요? 로그인 세션과 읽는 방법을 지웁니다. 가져온 자료는 그대로 남습니다.')
+      !window.confirm(
+        '학교 LMS 연결을 해제할까요? 로그인 세션, 저장한 비밀번호, 읽는 방법을 바로 지웁니다. 가져온 자료는 그대로 남습니다.',
+      )
     )
       return;
     return act(api.disconnectLms);
@@ -212,14 +319,9 @@ function Connected({
         </p>
       )}
       <div className="actions">
-        {status.busy === 'login' || (working && status.busy !== 'sync') ? (
+        {working && (
           <button type="button" className="button" disabled={disabled} onClick={() => act(api.lmsCancel)}>
             취소
-          </button>
-        ) : null}
-        {!working && !status.signed_in && (
-          <button type="button" className="button button-primary" disabled={disabled} onClick={() => act(api.lmsLogin)}>
-            다시 로그인
           </button>
         )}
         {!working && status.signed_in && !needsRecipe && (
@@ -242,6 +344,12 @@ function Connected({
         </button>
       </div>
 
+      {!working && !status.signed_in && status.kind !== 'canvas' && (
+        <LoginForm status={status} disabled={disabled} act={act} />
+      )}
+      {!working && !status.signed_in && status.kind === 'canvas' && (
+        <p className="muted">액세스 토큰이 더 이상 통하지 않습니다. 연결을 해제한 뒤 새 토큰으로 다시 연결하세요.</p>
+      )}
       {offerLearning && !working && (
         <LearnForm status={status} config={config} keys={keys} disabled={disabled} act={act} />
       )}
@@ -403,8 +511,8 @@ function CourseChoices({
     <>
       <h3>동기화할 과목</h3>
       <p className="muted">
-        고른 과목의 새 자료를 앱을 켤 때와 정해진 간격마다 가져옵니다. 같은 학수번호나 이름의 Mentora 과목이 있으면 그
-        과목에 넣고, 없으면 새 과목을 만듭니다.
+        고른 과목의 새 자료를 서버가 정해진 간격(아래, 기본 6시간)마다 가져옵니다. 같은 학수번호나 이름의 Mentora 과목이
+        있으면 그 과목에 넣고, 없으면 새 과목을 만듭니다.
       </p>
       {status.courses.map((c) => {
         const choice = choices[c.id] ?? { selected: c.selected, link: linkValue(c) };

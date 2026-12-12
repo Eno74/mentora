@@ -1,0 +1,731 @@
+package study
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+	"unicode"
+
+	"harness/internal/lms"
+	"harness/internal/study/store"
+)
+
+// LMSStatus is what the settings screen shows of the connection.
+type LMSStatus struct {
+	Available     bool   `json:"available"`
+	Connected     bool   `json:"connected"`
+	Name          string `json:"name,omitempty"`
+	URL           string `json:"url,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	SignedIn      bool   `json:"signed_in"`
+	AutoLogin     bool   `json:"auto_login"`
+	Recipe        bool   `json:"recipe"`
+	Busy          string `json:"busy"` // "", "scan", "sync" or "learn"
+	Done          int    `json:"done"`
+	Total         int    `json:"total"`
+	Problem       string `json:"problem,omitempty"`
+	IntervalHours int    `json:"interval_hours"`
+	SyncedAt      int64  `json:"synced_at"`
+	// Learning is a learning run that stopped part way, to be resumed.
+	Learning *LMSLearning `json:"learning,omitempty"`
+	// Learned is what a recipe just learned read when it was tried.
+	Learned   *lms.Trial      `json:"learned,omitempty"`
+	Courses   []LMSCourseView `json:"courses"`
+	Deadlines []LMSItemView   `json:"deadlines"`
+	Notices   []LMSItemView   `json:"notices"`
+	Links     []LMSItemView   `json:"links"`
+	Captions  []LMSItemView   `json:"captions"`
+}
+
+type LMSLearning struct {
+	Rounds       int `json:"rounds"`
+	Pages        int `json:"pages"`
+	InputTokens  int `json:"input_tokens"`
+	OutputTokens int `json:"output_tokens"`
+}
+
+type LMSCourseView struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Code      string `json:"code,omitempty"`
+	Professor string `json:"professor,omitempty"`
+	Selected  bool   `json:"selected"`
+	// CourseID is the Mentora course: -1 a new one, 0 matched at the next
+	// sync (Suggested is the match it would make, 0 a new course).
+	CourseID  int64 `json:"course_id"`
+	Suggested int64 `json:"suggested"`
+	Files     int   `json:"files"`
+	Imported  int   `json:"imported"`
+}
+
+type LMSItemView struct {
+	ID       int64  `json:"id"`
+	Course   string `json:"course"` // the LMS course's name
+	Title    string `json:"title"`
+	Kind     string `json:"kind,omitempty"`   // a deadline's
+	At       string `json:"at,omitempty"`     // 'YYYY-MM-DD HH:MM'
+	Reason   string `json:"reason,omitempty"` // why a file is only a link
+	URL      string `json:"url,omitempty"`    // where a person opens it
+	CourseID int64  `json:"course_id,omitempty"`
+}
+
+// LMSStatusOf returns the user's connection as the screen shows it.
+func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStatus, error) {
+	st := LMSStatus{Available: s.Box != nil, IntervalHours: lmsDefaultHours,
+		Courses: []LMSCourseView{}, Deadlines: []LMSItemView{}, Notices: []LMSItemView{}, Links: []LMSItemView{}, Captions: []LMSItemView{}}
+	c, err := us.LMSConnection(ctx)
+	if errors.Is(err, store.ErrNotFound) {
+		return st, nil
+	}
+	if err != nil {
+		return st, err
+	}
+	st.Connected, st.Name, st.URL, st.Kind = true, c.Name, c.URL, c.Kind
+	st.SignedIn, st.AutoLogin, st.Recipe = len(c.Session) > 0, len(c.Account) > 0, c.Recipe != ""
+	st.IntervalHours, st.SyncedAt, st.Problem = c.IntervalHours, c.SyncedAt, c.Problem
+	if st.Problem == "canceled" {
+		st.Problem = ""
+	}
+	if job, busy, err := s.lmsRunning(ctx, us); err != nil {
+		return st, err
+	} else if busy {
+		st.Busy, st.Done, st.Total = strings.TrimPrefix(job.Kind, "lms_"), c.Done, c.Total
+		st.Problem = ""
+	}
+	if c.LearnState != "" {
+		var ls lms.LearnState
+		if json.Unmarshal([]byte(c.LearnState), &ls) == nil {
+			st.Learning = &LMSLearning{Rounds: ls.Rounds, Pages: len(ls.Pages), InputTokens: ls.InputTokens, OutputTokens: ls.OutputTokens}
+		}
+	}
+	if c.Learned != "" {
+		var t lms.Trial
+		if json.Unmarshal([]byte(c.Learned), &t) == nil {
+			st.Learned = &t
+		}
+	}
+	courses, err := us.LMSCourses(ctx, false)
+	if err != nil {
+		return st, err
+	}
+	matcher, err := newCourseMatcher(ctx, us)
+	if err != nil {
+		return st, err
+	}
+	names := map[string]string{}
+	for _, lc := range courses {
+		names[lc.ID] = lc.Name
+		view := LMSCourseView{ID: lc.ID, Name: lc.Name, Code: lc.Code, Professor: lc.Professor, Selected: lc.Selected, CourseID: lc.CourseID}
+		if lc.CourseID == 0 {
+			view.Suggested = matcher.match(lc)
+		}
+		if view.Files, view.Imported, err = us.LMSFileCounts(ctx, lc.ID); err != nil {
+			return st, err
+		}
+		st.Courses = append(st.Courses, view)
+	}
+	for what, into := range map[string]*[]LMSItemView{"deadlines": &st.Deadlines, "notices": &st.Notices, "links": &st.Links, "captions": &st.Captions} {
+		items, err := us.LMSItems(ctx, what)
+		if err != nil {
+			return st, err
+		}
+		for _, it := range items {
+			*into = append(*into, LMSItemView{ID: it.ID, Course: names[it.Course], Title: it.Title, Kind: it.DeadlineKind, At: it.At,
+				Reason: it.Reason, URL: webLink(it.ViewURL), CourseID: max(it.CourseID, 0)})
+		}
+	}
+	return st, nil
+}
+
+// webLink is an address a page an LMS served may be linked to from Mentora:
+// http(s) only, so a javascript: or data: address a page wrote is dropped.
+func webLink(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return u.String()
+}
+
+// progress keeps how far a job got, for the screen.
+func progress(ctx context.Context, us *store.UserStore, done, total int) {
+	if err := us.SetLMSProgress(ctx, done, total); err != nil && ctx.Err() == nil {
+		log.Printf("study: lms: keep the progress: %s", LMSCode(err))
+	}
+}
+
+// lmsScan reads the LMS's course list and what each course holds, so the
+// student can pick the courses to sync by their files.
+func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) error {
+	r, err := s.lmsReader(ctx, us, true)
+	if err != nil {
+		return err
+	}
+	list, err := r.adapter.Courses(ctx)
+	if err != nil {
+		return err
+	}
+	rows := make([]store.LMSCourse, len(list))
+	for i, c := range list {
+		rows[i] = store.LMSCourse{ID: c.ID, Name: c.Name, Code: c.Code, Professor: c.Professor}
+	}
+	if err := us.ListLMSCourses(ctx, rows); err != nil {
+		return err
+	}
+	var first error
+	for i, c := range list {
+		progress(ctx, us, i, len(list))
+		read, err := us.LMSReadKeys(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		content, err := r.adapter.Content(ctx, c, func(k string) bool { return read[k] })
+		if err != nil {
+			if lmsStops(ctx, err) {
+				return err
+			}
+			first = cmp.Or(first, err)
+			continue
+		}
+		if err := recordLMSFiles(ctx, us, c.ID, content); err != nil {
+			return err
+		}
+	}
+	progress(ctx, us, len(list), len(list))
+	return first
+}
+
+// lmsStops says whether a failure ends a read of the LMS; any other leaves
+// the one course for next time and goes on with the rest.
+func lmsStops(ctx context.Context, err error) bool {
+	var p *Problem
+	return ctx.Err() != nil || errors.Is(err, lms.ErrSession) || errors.As(err, &p) && (p.Code == "storage_full" || p.Code == "limit_reached")
+}
+
+// recordLMSFiles keeps the files found and the containers read.
+func recordLMSFiles(ctx context.Context, us *store.UserStore, course string, content lms.Content) error {
+	for _, f := range content.Files {
+		if err := us.AddLMSFile(ctx, course, store.LMSItem{LMSID: f.ID, Title: f.Name, URL: f.URL, ViewURL: f.ViewURL, Week: f.Week}); err != nil {
+			return err
+		}
+	}
+	for _, k := range content.Read {
+		if err := us.AddLMSRead(ctx, course, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lmsSync reads the chosen courses and takes what is new.
+func (s *Service) lmsSync(ctx context.Context, us *store.UserStore, _ lmsJob) error {
+	r, err := s.lmsReader(ctx, us, true)
+	if err != nil {
+		return err
+	}
+	// Marked at the start: a sync that fails waits for the next interval
+	// like the rest, so the school's server is not asked again every few
+	// minutes.
+	if err := us.SetLMS(ctx, "synced_at", time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	courses, err := us.LMSCourses(ctx, true)
+	if err != nil {
+		return err
+	}
+	budget := lmsFilesPerSync
+	var first error
+	for i, c := range courses {
+		progress(ctx, us, i, len(courses))
+		if err := s.syncLMSCourse(ctx, us, r, c, &budget); err != nil {
+			if lmsStops(ctx, err) {
+				return err
+			}
+			first = cmp.Or(first, err)
+		}
+	}
+	progress(ctx, us, len(courses), len(courses))
+	return first
+}
+
+// syncLMSCourse reads one course and takes what is new.
+func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lmsReader, c store.LMSCourse, budget *int) error {
+	courseID, err := s.linkLMSCourse(ctx, us, c)
+	if err != nil {
+		return err
+	}
+	read, err := us.LMSReadKeys(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	content, err := r.adapter.Content(ctx, lms.Course{ID: c.ID, Name: c.Name, Code: c.Code, Professor: c.Professor}, func(k string) bool { return read[k] })
+	if err != nil {
+		return err
+	}
+	if err := recordLMSFiles(ctx, us, c.ID, content); err != nil {
+		return err
+	}
+	if err := s.importLMSFiles(ctx, us, r.client, c.ID, courseID, budget); err != nil {
+		return err
+	}
+	if err := recordLMSDeadlines(ctx, us, c.ID, content.Deadlines); err != nil {
+		return err
+	}
+	for _, n := range content.Notices {
+		at := ""
+		if !n.Posted.IsZero() {
+			at = dueText(n.Posted)
+		}
+		if err := us.AddLMSNotice(ctx, c.ID, store.LMSItem{LMSID: n.ID, Title: n.Title, ViewURL: n.URL, At: at}); err != nil {
+			return err
+		}
+	}
+	return s.takeLMSCaptions(ctx, us, r.client, c.ID, courseID, content.Captions)
+}
+
+// courseMatcher pairs LMS courses with Mentora courses: the same course
+// number first (as the timetable import keeps it), else the same name.
+type courseMatcher struct {
+	byCode map[string]int64
+	byName map[string]int64
+	taken  map[int64]bool
+}
+
+func newCourseMatcher(ctx context.Context, us *store.UserStore) (*courseMatcher, error) {
+	m := &courseMatcher{byCode: map[string]int64{}, byName: map[string]int64{}, taken: map[int64]bool{}}
+	courses, err := us.Courses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range courses {
+		key := nameKey(c.Name)
+		if _, dup := m.byName[key]; dup {
+			m.byName[key] = 0 // two of one name: neither is the match
+		} else {
+			m.byName[key] = c.ID
+		}
+	}
+	coded, err := us.CodedCourses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range coded {
+		for _, key := range codeKeys(c.Code) {
+			if _, ok := m.byCode[key]; !ok {
+				m.byCode[key] = c.ID
+			}
+		}
+	}
+	linked, err := us.LinkedCourseIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range linked {
+		m.taken[id] = true
+	}
+	return m, nil
+}
+
+// match returns the Mentora course of an LMS course, 0 for a new one.
+func (m *courseMatcher) match(c store.LMSCourse) int64 {
+	for _, key := range codeKeys(c.Code) {
+		if id := m.byCode[key]; id > 0 && !m.taken[id] {
+			return id
+		}
+	}
+	if id := m.byName[nameKey(c.Name)]; id > 0 && !m.taken[id] {
+		return id
+	}
+	return 0
+}
+
+// codeKeys are the forms a course number is compared in: as written
+// (upper case, no spaces) and its digits alone, when it has enough of them
+// (the LMS writes "109829-01" what the timetable writes "109829 01").
+func codeKeys(code string) []string {
+	plain := strings.ToUpper(strings.Join(strings.Fields(code), ""))
+	if plain == "" {
+		return nil
+	}
+	digits := strings.Map(func(r rune) rune {
+		if unicode.IsDigit(r) {
+			return r
+		}
+		return -1
+	}, plain)
+	if len(digits) >= 5 {
+		return []string{plain, "#" + digits}
+	}
+	return []string{plain}
+}
+
+// nameKey compares course names without spaces, punctuation and case.
+func nameKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, name)
+}
+
+// linkLMSCourse returns the Mentora course an LMS course fills, matching or
+// making it on its first sync.
+func (s *Service) linkLMSCourse(ctx context.Context, us *store.UserStore, c store.LMSCourse) (int64, error) {
+	if c.CourseID > 0 {
+		if _, err := us.Course(ctx, c.CourseID); err == nil {
+			return c.CourseID, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return 0, err
+		}
+		c.CourseID = 0 // the course was deleted: match again
+	}
+	var id int64
+	if c.CourseID == 0 {
+		m, err := newCourseMatcher(ctx, us)
+		if err != nil {
+			return 0, err
+		}
+		id = m.match(c)
+	}
+	if id == 0 {
+		created, err := s.CreateCourse(ctx, us, c.Name)
+		if err != nil {
+			return 0, err
+		}
+		id = created.ID
+	}
+	return id, us.LinkLMSCourse(ctx, c.ID, id)
+}
+
+// unsupportedLMSFile are kinds of file a material cannot be; they stay links
+// and are not downloaded.
+var unsupportedLMSFile = map[string]bool{
+	".ppt": true, ".pptx": true, ".doc": true, ".docx": true, ".hwp": true, ".hwpx": true, ".xls": true, ".xlsx": true,
+	".zip": true, ".rar": true, ".7z": true, ".alz": true, ".egg": true, ".mp4": true, ".mov": true, ".avi": true, ".mkv": true,
+	".mp3": true, ".wav": true, ".m4a": true, ".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".exe": true, ".ipynb": true,
+}
+
+// importLMSFiles takes the course's files not taken yet, while the budget
+// lasts.
+func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, client *lms.Client, course string, courseID int64, budget *int) error {
+	todo, err := us.PendingLMSFiles(ctx, course)
+	if err != nil {
+		return err
+	}
+	for _, p := range todo {
+		set := func(status, reason, sum string, material int64) error {
+			return us.SetLMSFile(ctx, p.ID, status, reason, sum, material)
+		}
+		if p.URL == "" {
+			if err := set("link", "view_only", "", 0); err != nil {
+				return err
+			}
+			continue
+		}
+		if unsupportedLMSFile[strings.ToLower(path.Ext(p.Title))] {
+			if err := set("link", "unsupported", "", 0); err != nil {
+				return err
+			}
+			continue
+		}
+		if *budget <= 0 {
+			return nil
+		}
+		*budget--
+		d, err := client.Download(ctx, p.URL, MaxUploadBytes)
+		switch {
+		case errors.Is(err, lms.ErrTooLarge):
+			if err := set("link", "too_large", "", 0); err != nil {
+				return err
+			}
+			continue
+		case errors.Is(err, lms.ErrBlocked) || errors.Is(err, lms.ErrPrivate) || lms.IsStatus(err, http.StatusForbidden, http.StatusNotFound, http.StatusGone):
+			if err := set("link", "not_downloadable", "", 0); err != nil {
+				return err
+			}
+			continue
+		case err != nil:
+			return err
+		}
+		if d.Type == "text/html" && lms.SignedOut(&lms.Page{URL: client.Base(), Type: d.Type, Body: d.Data}) {
+			return lms.ErrSession
+		}
+		sum := sha256.Sum256(d.Data)
+		hash := hex.EncodeToString(sum[:])
+		if same, err := us.LMSMaterialByHash(ctx, hash, courseID); err == nil {
+			if err := set("duplicate", "", hash, same); err != nil {
+				return err
+			}
+			continue
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		name := p.Title
+		if path.Ext(name) == "" && path.Ext(d.Name) != "" {
+			name += path.Ext(d.Name)
+		}
+		m, err := s.AddMaterial(ctx, us, courseID, name, bytes.NewReader(d.Data))
+		var prob *Problem
+		switch {
+		case err == nil:
+			if err := set("imported", "", hash, m.ID); err != nil {
+				return err
+			}
+		case errors.As(err, &prob) && (prob.Code == "storage_full" || prob.Code == "limit_reached" || prob.Code == "not_found"):
+			_ = set("failed", prob.Code, "", 0)
+			return err
+		case errors.As(err, &prob):
+			// Not a material (a scan without text, a type Mentora does not
+			// read): it stays a link to the LMS.
+			if err := set("link", prob.Code, hash, 0); err != nil {
+				return err
+			}
+		default:
+			_ = set("failed", "internal", "", 0)
+			return err
+		}
+	}
+	return nil
+}
+
+// dueText writes a time as the planner keeps dates: 'YYYY-MM-DD HH:MM'.
+func dueText(t time.Time) string { return t.In(lms.Seoul).Format("2006-01-02 15:04") }
+
+// splitDue is a due text as the planner's date and time ("" at midnight,
+// which a page writes for a date alone).
+func splitDue(at string) (date, clock string) {
+	date, clock, _ = strings.Cut(at, " ")
+	if clock == "00:00" {
+		clock = ""
+	}
+	return date, clock
+}
+
+// recordLMSDeadlines keeps the course's deadlines for the student to decide
+// on. A new date for one already in the planner waits there as a date change.
+func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string, deadlines []lms.Deadline) error {
+	now := time.Now()
+	for _, d := range deadlines {
+		at := dueText(d.Due)
+		it, err := us.LMSDeadline(ctx, course, d.ID)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			if d.Due.Before(now) {
+				continue // over already
+			}
+			if err := us.AddLMSDeadline(ctx, course, store.LMSItem{LMSID: d.ID, Title: d.Title, ViewURL: d.URL, At: at, DeadlineKind: d.Kind}); err != nil {
+				return err
+			}
+			continue
+		case err != nil:
+			return err
+		}
+		if at == it.At {
+			continue
+		}
+		switch it.Status {
+		case "pending":
+			err = us.SetLMSDeadline(ctx, it.ID, at, d.Title, "pending", 0)
+		case "rejected":
+			err = us.SetLMSDeadline(ctx, it.ID, at, d.Title, "pending", 0)
+		case "accepted":
+			date, clock := splitDue(at)
+			_, err = us.ProposeEventDate(ctx, it.EventID, date, clock, "LMS")
+			if errors.Is(err, store.ErrNotFound) {
+				// The student deleted the event: the deadline asks again.
+				err = us.SetLMSDeadline(ctx, it.ID, at, "", "pending", 0)
+				break
+			}
+			if err == nil {
+				err = us.SetLMSDeadline(ctx, it.ID, at, "", "accepted", it.EventID)
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// takeLMSCaptions downloads new caption tracks and makes each a transcript
+// of the lecture PDF of its week, when there is exactly one; the others wait
+// for the student to pick the PDF.
+func (s *Service) takeLMSCaptions(ctx context.Context, us *store.UserStore, client *lms.Client, course string, courseID int64, captions []lms.Caption) error {
+	for _, c := range captions {
+		if known, err := us.HasLMSCaption(ctx, course, c.ID); err != nil {
+			return err
+		} else if known {
+			continue
+		}
+		d, err := client.Download(ctx, c.URL, MaxTranscriptBytes)
+		if errors.Is(err, lms.ErrTooLarge) || errors.Is(err, lms.ErrBlocked) || errors.Is(err, lms.ErrPrivate) || lms.IsStatus(err, http.StatusForbidden, http.StatusNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		id, err := us.AddLMSCaption(ctx, course, store.LMSItem{LMSID: c.ID, Title: c.Title, URL: c.URL, Week: c.Week, Data: d.Data})
+		if err != nil {
+			return err
+		}
+		if c.Week == 0 {
+			continue
+		}
+		week, err := us.LMSWeekMaterials(ctx, course, c.Week)
+		if err != nil {
+			return err
+		}
+		var pdfs []int64
+		for _, m := range week {
+			if mat, _, err := us.MaterialFile(ctx, m); err == nil && mat.Kind == "pdf" && mat.CourseID == courseID {
+				pdfs = append(pdfs, m)
+			}
+		}
+		if len(pdfs) == 1 {
+			if err := s.AttachLMSCaption(ctx, us, id, pdfs[0]); err != nil {
+				var prob *Problem
+				if !errors.As(err, &prob) {
+					return err
+				}
+				log.Printf("study: lms: a caption: %s", prob.Code)
+			}
+		}
+	}
+	return nil
+}
+
+// AttachLMSCaption makes a waiting caption a transcript of the material.
+func (s *Service) AttachLMSCaption(ctx context.Context, us *store.UserStore, item, material int64) error {
+	it, err := us.PendingLMSCaption(ctx, item)
+	if errors.Is(err, store.ErrNotFound) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	name := it.Title
+	if path.Ext(name) == "" {
+		name += ".vtt"
+	}
+	if _, err := s.AddTranscript(ctx, us, material, name, bytes.NewReader(it.Data)); err != nil {
+		return err
+	}
+	return us.TookLMSCaption(ctx, item, material)
+}
+
+// DecideLMSDeadline adds a deadline to the planner (as an event of its
+// course) or dismisses it.
+func (s *Service) DecideLMSDeadline(ctx context.Context, us *store.UserStore, id int64, accept bool) error {
+	it, err := us.PendingLMSDeadline(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !accept {
+		return us.SetLMSDeadline(ctx, id, it.At, "", "rejected", 0)
+	}
+	if it.CourseID <= 0 {
+		return problem(http.StatusConflict, "lms_not_synced", "Sync the course first: it has no Mentora course yet.")
+	}
+	event, err := addLMSDeadline(ctx, us, it.CourseID, it.Title, it.At, it.DeadlineKind)
+	if err != nil {
+		return err
+	}
+	return us.SetLMSDeadline(ctx, id, it.At, "", "accepted", event)
+}
+
+// addLMSDeadline puts a deadline in the course's events, or finds the event
+// of that name it has already (from a syllabus); a different date of that
+// one waits as a date change.
+func addLMSDeadline(ctx context.Context, us *store.UserStore, courseID int64, title, at, kind string) (int64, error) {
+	date, clock := splitDue(at)
+	gone := problem(http.StatusConflict, "lms_not_synced", "The course is gone; sync again.")
+	events, err := us.Events(ctx, courseID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, gone
+	}
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range events {
+		if e.Kind == kind && nameKey(e.Title) == nameKey(title) {
+			if _, err := us.ProposeEventDate(ctx, e.ID, date, clock, "LMS"); err != nil {
+				return 0, err
+			}
+			return e.ID, nil
+		}
+	}
+	e, err := us.AddEvent(ctx, courseID, store.Event{Kind: kind, Title: cleanLine(title, 200), Date: date, Time: clock})
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, gone
+	}
+	return e.ID, err
+}
+
+// lmsLearn lets the student's model write a recipe, keeping each round, and
+// reads the courses with it once it works.
+func (s *Service) lmsLearn(ctx context.Context, us *store.UserStore, job lmsJob) error {
+	r, err := s.lmsReader(ctx, us, false)
+	if err != nil {
+		return err
+	}
+	model, err := s.AgentModel(ctx, us, job.Provider)
+	if err != nil {
+		return err
+	}
+	// A client of its own: GET only, no adapter's list requests.
+	sess := lms.Session{}
+	if err := openJSON(r.box, r.conn.Session, lmsContext("session", us.UserID()), &sess); err != nil {
+		return lms.ErrSession
+	}
+	client, err := lms.NewClient(r.conn.URL, sess, s.LMS.Client)
+	if err != nil {
+		return err
+	}
+	var st lms.LearnState
+	if r.conn.LearnState != "" {
+		_ = json.Unmarshal([]byte(r.conn.LearnState), &st)
+	}
+	learner := &lms.Learner{
+		Get:   client,
+		Base:  r.conn.URL,
+		Model: model,
+		Save: func(st lms.LearnState) {
+			progress(ctx, us, st.Rounds, lms.LearnRounds)
+			raw, _ := json.Marshal(st)
+			if err := us.SetLMS(context.WithoutCancel(ctx), "learn_state", string(raw)); err != nil {
+				log.Printf("study: lms: keep the learning state: %s", LMSCode(err))
+			}
+		},
+	}
+	progress(ctx, us, st.Rounds, lms.LearnRounds)
+	recipe, trial, err := learner.Learn(ctx, &st)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(recipe)
+	if err != nil {
+		return err
+	}
+	if err := us.SetLMSRecipe(ctx, string(raw)); err != nil {
+		return err
+	}
+	learned, _ := json.Marshal(trial)
+	if err := us.SetLMS(ctx, "learned", string(learned)); err != nil {
+		return err
+	}
+	return s.lmsScan(ctx, us, job)
+}

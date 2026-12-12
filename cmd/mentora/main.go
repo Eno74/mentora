@@ -6,9 +6,6 @@
 // answers on standard output with one line, "MENTORA_READY <origin>", and the
 // app opens <origin>/api/desktop/open?token=<token> in its window. When its
 // standard input closes, because the app quit or died, it stops.
-//
-// After that the two talk about the sign-in window for the school's LMS in
-// lines of their own (internal/desktop.ReadApp, AppWindow).
 package main
 
 import (
@@ -17,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net"
@@ -99,17 +97,20 @@ func run() error {
 	// The app gives this process no console; a crash is written to the log.
 	_ = debug.SetCrashOutput(logFile, debug.CrashOptions{})
 
-	// ReadSlice reads at most the buffer: a first line longer than that is
-	// not a launch token.
-	stdin := bufio.NewReaderSize(os.Stdin, 4096)
-	line, err := stdin.ReadSlice('\n')
-	token := strings.TrimRight(string(line), "\r\n")
+	stdin := bufio.NewReader(io.LimitReader(os.Stdin, 1<<20))
+	line, err := stdin.ReadString('\n')
+	token := strings.TrimRight(line, "\r\n")
 	if err != nil || !launchToken.MatchString(token) {
 		return errors.New("expected a launch token (64 hex digits) on the first line of standard input")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	// The app holds standard input open for as long as it runs.
+	go func() {
+		_, _ = io.Copy(io.Discard, stdin)
+		stop()
+	}()
 
 	db, err := sqlitedb.Open(filepath.Join(*dataDir, "mentora.db"))
 	if err != nil {
@@ -172,26 +173,8 @@ func run() error {
 		Sync:    &desktop.Syncer{DB: db, UserID: user.ID, Materials: materials, Temp: *dataDir, Device: device},
 		Ctx:     ctx,
 	}
-	if err := desktop.PrepareLMS(db); err != nil {
-		return err
-	}
-	school := &desktop.LMS{
-		DB: db, Study: svc, User: st.ForUser(user.ID), Secrets: vault,
-		Window: &desktop.AppWindow{Out: os.Stdout},
-		Ctx:    ctx,
-	}
-	// The app holds standard input open for as long as it runs, and writes
-	// on it what its sign-in window for the LMS sees.
-	go func() {
-		if err := desktop.ReadApp(stdin, school); err != nil {
-			log.Printf("standard input: %v", err)
-		}
-		stop()
-	}()
-	go school.Run(ctx)
 	routes := drive.Routes()
 	maps.Copy(routes, (&desktop.CLIs{Runner: clis}).Routes())
-	maps.Copy(routes, school.Routes())
 	server, err := web.New(web.Config{
 		PublicURL: origin,
 		WebDir:    *webDir,

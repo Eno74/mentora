@@ -68,28 +68,34 @@ const problems: Record<string, string> = {
   empty_question: '질문을 쓰세요.',
   not_an_answer: '갈래는 답변에서만 만들 수 있습니다.',
   nothing_to_answer: '마지막 질문에는 이미 답이 있습니다.',
-  lms_invalid_url: 'LMS 주소는 https:// 로 시작하는 주소여야 합니다.',
-  lms_invalid_token: '액세스 토큰은 Canvas에서만 쓰고, 공백 없이 그대로 붙여 넣어야 합니다.',
+  lms_invalid_url: 'LMS 주소는 https:// 로 시작하는 학교 사이트 주소여야 합니다.',
+  lms_invalid_token: 'Canvas 액세스 토큰을 공백 없이 그대로 붙여 넣으세요.',
+  lms_account_missing: '학교 아이디와 비밀번호를 입력하세요.',
+  lms_bad_login: '학교 LMS가 아이디나 비밀번호를 받아들이지 않았습니다. 학교 사이트에서 직접 로그인되는지 확인하세요.',
+  lms_verify_required:
+    '학교 LMS가 인증 코드 같은 추가 인증을 요구합니다. Mentora는 아직 이 단계를 지원하지 않습니다. 학교 사이트에서 추가 인증을 끌 수 있는지 확인하세요.',
+  lms_no_login_form:
+    '학교 사이트에서 로그인 양식을 찾지 못했습니다. 학교가 다른 사이트(통합 로그인)로 로그인한다면 아직 연결할 수 없습니다.',
+  lms_too_many_logins: '로그인을 너무 여러 번 시도했습니다. 15분쯤 뒤에 다시 하세요.',
+  lms_unavailable: '이 서버에서는 학교 LMS 연결을 쓸 수 없습니다.',
   lms_connected: '이미 연결된 LMS가 있습니다. 다른 학교를 연결하려면 먼저 연결을 해제하세요.',
   lms_not_connected: '학교 LMS를 먼저 연결하세요.',
   lms_signed_out: '학교 LMS 로그인이 끝났습니다. 다시 로그인하세요.',
   lms_no_recipe: '이 LMS는 아직 읽는 방법을 모릅니다. AI로 읽는 방법을 먼저 배우세요.',
   lms_busy_here: '학교 LMS에서 다른 작업을 하는 중입니다. 끝난 뒤 다시 시도하세요.',
-  lms_no_window: '로그인 창을 열지 못했습니다. 앱을 다시 시작한 뒤 시도하세요.',
   lms_not_synced: '이 과목을 먼저 동기화하세요. 아직 Mentora 과목과 이어지지 않았습니다.',
   lms_invalid_interval: '동기화 간격은 1시간에서 168시간 사이입니다.',
 };
 
 const lmsProblems: Record<string, string> = {
   lms_signed_out: '학교 LMS 로그인이 끝났습니다. 다시 로그인하세요.',
-  lms_login_closed: '로그인을 마치기 전에 창을 닫았습니다.',
   lms_changed:
     '학교 LMS 화면이 예상과 달라 읽지 못했습니다. LMS가 바뀌었을 수 있습니다. 아래에서 AI로 읽는 방법을 새로 배울 수 있습니다.',
   lms_blocked: '읽기 전용 규칙에 걸려 요청을 보내지 않았습니다.',
   lms_no_recipe: 'AI가 정해진 횟수 안에 이 LMS를 읽는 방법을 찾지 못했습니다. 다시 시도하면 읽은 데까지 이어서 합니다.',
   lms_busy: '학교 서버가 바빠 요청을 받지 않았습니다. 나중에 다시 동기화하세요.',
-  lms_unreachable: '학교 LMS에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
-  lms_no_window: '로그인 창을 열지 못했습니다.',
+  lms_unreachable: '학교 LMS에 연결하지 못했습니다. 학교 서버가 멈췄거나 주소가 바뀌었을 수 있습니다.',
+  lms_private_address: '학교 LMS 주소가 공개 인터넷 주소가 아니어서 연결하지 않았습니다.',
   storage_full: '저장 공간을 다 써서 자료를 더 가져오지 못했습니다.',
   limit_reached: '만들 수 있는 과목 수를 다 써서 과목을 만들지 못했습니다.',
 };

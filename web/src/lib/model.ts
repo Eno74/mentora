@@ -119,16 +119,20 @@ export interface DriveStatus {
   problem?: string;
 }
 
-/** The desktop app's connection to the student's school LMS (internal/desktop/lms.go). */
+/** The connection to the student's school LMS (internal/study/lms.go). */
 export interface LmsStatus {
+  /** The server can keep LMS sessions (it has a master key). */
+  available: boolean;
   connected: boolean;
   name?: string;
   url?: string;
   kind?: 'ilos' | 'canvas' | 'recipe';
   signed_in: boolean;
+  /** The account is kept (sealed) so the server signs in again by itself. */
+  auto_login: boolean;
   /** A recipe learned by an AI reads this LMS. */
   recipe: boolean;
-  busy: '' | 'login' | 'scan' | 'sync' | 'learn';
+  busy: '' | 'scan' | 'sync' | 'learn';
   /** Progress of the busy work: courses, or learning rounds. */
   done: number;
   total: number;
@@ -145,6 +149,21 @@ export interface LmsStatus {
   notices: LmsItem[];
   links: LmsItem[];
   captions: LmsItem[];
+}
+
+/** A school account for one sign-in. */
+export interface LmsAccount {
+  username: string;
+  password: string;
+  remember: boolean;
+}
+
+export interface LmsConnect extends LmsAccount {
+  name: string;
+  url: string;
+  kind: string;
+  /** A Canvas access token, instead of an account. */
+  token: string;
 }
 
 export interface LmsCourse {

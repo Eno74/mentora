@@ -1,5 +1,5 @@
 // Package lms reads a school's learning management system (LMS) for the
-// desktop app: the student's courses, the files of each course, deadlines,
+// study server: the student's courses, the files of each course, deadlines,
 // notices and lecture captions.
 //
 // It only reads. Every request goes through a Client, which sends GET
@@ -8,14 +8,18 @@
 // only served that way). A request whose address names a state-changing
 // action (logout, delete, submit, ...) is refused before it is sent, and the
 // client waits between requests so a sync never loads the school's server.
+// Without a transport of the caller's, a client connects only to public
+// addresses on ports 80 and 443 (the address is typed by a student).
 //
 // Known systems have an adapter (ILOS, Canvas). Any other LMS is read with a
 // Recipe: declarative rules, learned once by a model that browses the signed
 // in LMS through the same client (see Learn), then replayed without a model.
 //
-// The session (cookies of the student's own sign-in, or a Canvas access
-// token) is given to the client by the caller; this package never sees a
-// password and never logs a cookie, a token or a full address.
+// The session (cookies of a sign-in, or a Canvas access token) is given to
+// the client by the caller. Login signs in with a school account and returns
+// that session; the account goes only into the one POST to the sign-in form
+// on the LMS's host. Nothing here logs an account, a cookie, a token or a full
+// address, and no error holds one.
 package lms
 
 import (

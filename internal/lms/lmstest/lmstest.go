@@ -86,11 +86,15 @@ type ILOSTodo struct {
 }
 
 // ILOS is an ILOS site. A request carries its session in the cookie
-// LMS_SESSIONID; only the value Session is signed in.
+// LMS_SESSIONID; only the value Session is signed in. Its sign-in form takes
+// the account User / Password and sets that cookie; with Verify it asks for
+// a code instead.
 type ILOS struct {
 	*httptest.Server
 	Log
-	Session string
+	Session        string
+	User, Password string
+	Verify         bool
 
 	mu      sync.Mutex
 	courses []ILOSCourse
@@ -100,7 +104,7 @@ type ILOS struct {
 
 // NewILOS starts an ILOS site with the courses and deadlines.
 func NewILOS(courses []ILOSCourse, todos []ILOSTodo) *ILOS {
-	s := &ILOS{Session: "good-session", courses: courses, todos: todos}
+	s := &ILOS{Session: "good-session", User: "student", Password: "pa55word", courses: courses, todos: todos}
 	s.Server = httptest.NewServer(http.HandlerFunc(s.serve))
 	return s
 }
@@ -136,7 +140,19 @@ func (s *ILOS) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	switch r.URL.Path {
 	case "/ilos/main/member/login_form.acl":
+		http.SetCookie(w, &http.Cookie{Name: "LMS_SESSIONID", Value: "anonymous", Path: "/"})
 		fmt.Fprint(w, `<html><body><form action="/ilos/lo/login.acl" method="post"><input name="usr_id"><input type="password" name="usr_pwd"></form></body></html>`)
+		return
+	case "/ilos/lo/login.acl":
+		switch {
+		case r.Method != http.MethodPost || r.PostForm.Get("usr_id") != s.User || r.PostForm.Get("usr_pwd") != s.Password:
+			fmt.Fprint(w, `<script>alert("아이디 또는 비밀번호가 일치하지 않습니다."); parent.location.href="/ilos/main/member/login_form.acl";</script>`)
+		case s.Verify:
+			fmt.Fprint(w, `<script>parent.location.href="/ilos/main/member/login_verify_form.acl";</script><p>인증번호를 입력하세요</p>`)
+		default:
+			http.SetCookie(w, &http.Cookie{Name: "LMS_SESSIONID", Value: s.Session, Path: "/"})
+			fmt.Fprint(w, `<script>parent.location.href="/ilos/main/main_form.acl";</script>`)
+		}
 		return
 	}
 	if !signedIn {
@@ -568,7 +584,13 @@ func (s *School) serve(w http.ResponseWriter, r *http.Request) {
 	s.add(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.URL.Path == "/login" {
-		fmt.Fprint(w, `<html><body><form method="post"><input name="user"><input type="password" name="pw"></form></body></html>`)
+		_ = r.ParseForm()
+		if r.Method == http.MethodPost && r.PostForm.Get("user") == "student" && r.PostForm.Get("pw") == "pa55word" && r.PostForm.Get("token") == "t1" {
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: s.Session, Path: "/"})
+			http.Redirect(w, r, "/my", http.StatusSeeOther)
+			return
+		}
+		fmt.Fprint(w, `<html><body><form method="post" action="/login"><input type="hidden" name="token" value="t1"><input name="user"><input type="password" name="pw"></form></body></html>`)
 		return
 	}
 	if c, err := r.Cookie("sid"); err != nil || c.Value != s.Session {
