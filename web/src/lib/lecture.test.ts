@@ -130,3 +130,18 @@ describe('side by side', () => {
     expect(state.scroll).toBeNull();
   });
 });
+
+describe('opening where the lecture was left', () => {
+  it('moves both sides to the kept page and paragraph, in the kept view', () => {
+    const state = run(true, { type: 'restore', page: 5, place: { block: 4, paragraph: 2 }, view: 'note' });
+    expect(state).toMatchObject({ view: 'note', page: 5, place: { block: 4, paragraph: 2 }, scroll: { pane: 'both' } });
+  });
+
+  it("falls back to the page's own paragraph when the kept one is not in the note any more", () => {
+    expect(run(false, { type: 'restore', page: 4, place: { block: 9, paragraph: 0 }, view: 'pdf' }).place).toEqual({
+      block: 2,
+      paragraph: 0,
+    });
+    expect(run(false, { type: 'restore', page: 6, place: null, view: 'pdf' }).place).toEqual({ block: 5, paragraph: 0 });
+  });
+});

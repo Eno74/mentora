@@ -10,6 +10,11 @@ export type Route =
   /** `at`: the page of the PDF to open, from #/materials/7/12. */
   | { page: 'material'; id: number; at?: number }
   | { page: 'remarks'; id: number }
+  /** The course's exams with their scope, what the transcripts say about them, and its exam memories. */
+  | { page: 'course-exam'; id: number }
+  | { page: 'course-memory'; id: number }
+  /** The course's goal, its materials and notes, and the danger zone. */
+  | { page: 'course-settings'; id: number }
   | { page: 'planner' }
   | { page: 'replan' }
   | { page: 'calendar' }
@@ -46,6 +51,9 @@ export function parseRoute(hash: string): Route {
     if (rest.length === 0) return { page: head === 'courses' ? 'course' : 'job', id };
     if (head === 'courses' && rest.length === 1 && rest[0] === 'edit') return { page: 'course-edit', id };
     if (head === 'courses' && rest.length === 1 && rest[0] === 'remarks') return { page: 'remarks', id };
+    if (head === 'courses' && rest.length === 1 && rest[0] === 'exam') return { page: 'course-exam', id };
+    if (head === 'courses' && rest.length === 1 && rest[0] === 'memory') return { page: 'course-memory', id };
+    if (head === 'courses' && rest.length === 1 && rest[0] === 'settings') return { page: 'course-settings', id };
     const [sub, job] = rest;
     if (head === 'courses' && rest.length === 2 && sub === 'import' && job !== undefined && ID.test(job)) {
       return { page: 'course-import', id, job: Number(job) };

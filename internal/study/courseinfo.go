@@ -235,6 +235,9 @@ type CourseHome struct {
 	Weeks   []store.Week     `json:"weeks"`
 	Events  []store.Event    `json:"events"`
 	Changes []store.Change   `json:"changes"`
+	Marks   store.Marks      `json:"marks"`
+	// LastPlace is where the student read the course last; nil before any reading.
+	LastPlace *store.ReadingPlace `json:"last_place"`
 }
 
 // CourseHome reads the course's information. The caller checked the course.
@@ -250,8 +253,34 @@ func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID 
 	if h.Events, err = us.Events(ctx, courseID); err != nil {
 		return h, err
 	}
-	h.Changes, err = us.Changes(ctx, courseID)
+	if h.Changes, err = us.Changes(ctx, courseID); err != nil {
+		return h, err
+	}
+	if h.Marks, err = us.Marks(ctx, courseID); err != nil {
+		return h, err
+	}
+	h.LastPlace, err = us.LastPlace(ctx, courseID)
 	return h, err
+}
+
+// SetPlace keeps where the student is in a material: a page of the PDF, a
+// paragraph of its note, and the view.
+func (s *Service) SetPlace(ctx context.Context, us *store.UserStore, p store.ReadingPlace) error {
+	if p.Page < 1 || p.Page > 100_000 || p.Within < 0 || p.Within > 1 || p.Block < -1 || p.Block > 100_000 ||
+		p.Paragraph < 0 || p.Paragraph > 100_000 || (p.View != "pdf" && p.View != "note" && p.View != "split") {
+		return problem(http.StatusBadRequest, "invalid_place", "The reading place is not valid.")
+	}
+	return storeError(us.SetPlace(ctx, p))
+}
+
+// MarkMaterial checks a material of the user as studied, or takes the check off.
+func (s *Service) MarkMaterial(ctx context.Context, us *store.UserStore, id int64, done bool) error {
+	return storeError(us.MarkMaterial(ctx, id, done))
+}
+
+// MarkEvent checks an exam or assignment of the user as over, or takes the check off.
+func (s *Service) MarkEvent(ctx context.Context, us *store.UserStore, id int64, done bool) error {
+	return storeError(us.MarkEvent(ctx, id, done))
 }
 
 // SaveCourse stores what the student wrote in the course editor, as it is.

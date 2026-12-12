@@ -52,6 +52,7 @@ export function PdfView({
   materialId,
   pages,
   page,
+  within = 0,
   scroll,
   onPage,
   regionMode = false,
@@ -62,11 +63,15 @@ export function PdfView({
   materialId: number;
   /** Pages of the material, known before the file has loaded, so the column has its length at once. */
   pages: number;
-  /** The page to show when `scroll` changes. */
+  /** The page to show when `scroll` changes, and how far down it (0 to 1) the top of the pane goes. */
   page: number;
+  within?: number;
   scroll: number;
-  /** The reader scrolled to another page. */
-  onPage: (page: number) => void;
+  /**
+   * The reader scrolled: the page being read, and the page at the pane's top with how far down it the top is (what
+   * `page` and `within` bring back).
+   */
+  onPage: (page: number, top: { page: number; within: number }) => void;
   /** A drag cuts out a region instead of selecting text. */
   regionMode?: boolean;
   onRegion?: (region: Region) => void;
@@ -113,17 +118,19 @@ export function PdfView({
 
   // The page asked for stays at the top until the reader scrolls: the pages change size while the screen settles
   // (side by side or not, the real page shape once the file is read), and the page must not slip meanwhile.
-  const pinned = useRef<number | null>(null);
+  const pinned = useRef<{ page: number; within: number } | null>(null);
   // Otherwise the point the reader is at (a page, and how far down it the pane's top is) is kept when pages resize.
   const anchor = useRef<{ page: number; within: number } | null>(null);
   const place = useCallback(() => {
-    const target = pane.current?.querySelector<HTMLElement>(`[data-page="${pinned.current}"]`);
-    if (pane.current && target) pane.current.scrollTop = target.offsetTop;
+    const at = pinned.current;
+    const target = at && pane.current?.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
+    if (pane.current && at && target) pane.current.scrollTop = target.offsetTop + at.within * target.offsetHeight;
   }, []);
-  // Bring the wanted page to the top when asked to.
+  // Bring the wanted page to the top when asked to. 0 asks for nothing: the request went to the note.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when `scroll` changes, not on every page report
   useEffect(() => {
-    pinned.current = page;
+    if (scroll === 0) return;
+    pinned.current = { page, within };
     place();
   }, [scroll]);
 
@@ -167,7 +174,8 @@ export function PdfView({
       top && top.offsetHeight > 0
         ? { page: Number(top.dataset.page), within: (box.scrollTop - top.offsetTop) / top.offsetHeight }
         : null;
-    onPage(current);
+    const at = anchor.current ?? { page: current, within: 0 };
+    onPage(current, { page: at.page, within: Math.min(1, Math.max(0, at.within)) });
   };
 
   return (

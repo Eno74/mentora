@@ -10,6 +10,9 @@ describe('parseRoute', () => {
     expect(parseRoute('#/materials/7')).toEqual({ page: 'material', id: 7 });
     expect(parseRoute('#/materials/7/12')).toEqual({ page: 'material', id: 7, at: 12 });
     expect(parseRoute('#/courses/3/remarks')).toEqual({ page: 'remarks', id: 3 });
+    expect(parseRoute('#/courses/3/exam')).toEqual({ page: 'course-exam', id: 3 });
+    expect(parseRoute('#/courses/3/memory')).toEqual({ page: 'course-memory', id: 3 });
+    expect(parseRoute('#/courses/3/settings')).toEqual({ page: 'course-settings', id: 3 });
     expect(parseRoute('#/settings')).toEqual({ page: 'settings' });
     expect(parseRoute('#/courses/3/edit')).toEqual({ page: 'course-edit', id: 3 });
     expect(parseRoute('#/courses/3/import/12')).toEqual({ page: 'course-import', id: 3, job: 12 });
