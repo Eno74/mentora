@@ -61,7 +61,7 @@ export function CoursesPage() {
       {error && <p className="error">{error}</p>}
       {courses === null && !error && <p className="muted">불러오는 중…</p>}
       {courses !== null && courses.length === 0 && <p className="muted">아직 과목이 없습니다.</p>}
-      <ul className="list">
+      <ul className="list course-grid">
         {courses?.map((course) => (
           <li key={course.id}>
             <a className="row row-link" href={`#/courses/${course.id}`}>

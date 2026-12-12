@@ -1,36 +1,85 @@
-/* One column, readable on a phone first; wider screens only get more margin. */
+/* Mentora v2: a calm reading app. A sidebar on a wide screen and a bar on a phone; pages are cards on a quiet
+   background, the lecture is a viewer (pages on a desk, the note beside them, the chat at the right edge).
+   Light is the default; dark follows the system. The tokens are the Figma file's "v2 / tokens" variables. */
 :root {
   color-scheme: light dark;
-  --bg: #f6f7f9;
+
+  /* Colour */
+  --bg: #f4f5f2;
   --surface: #ffffff;
-  --text: #1c2026;
-  --muted: #5d6673;
-  --border: #d9dee5;
-  --accent: #1f5fd0;
+  --surface-2: #f7f8f5;
+  --sidebar: #eceee9;
+  --desk: #e4e7e1;
+  --text: #1c2420;
+  --muted: #5a645e;
+  --faint: #879089;
+  --border: #dde1db;
+  --border-strong: #c6cdc5;
+  --accent: #1f6450;
+  --accent-hover: #174d3d;
   --accent-text: #ffffff;
+  --accent-soft: #e1eee7;
+  --notice-bg: var(--accent-soft);
   --danger: #b3261e;
-  --notice-bg: #eef4ff;
-  --error-bg: #fdecea;
+  --error-bg: #fbeceb;
   --ok: #1b7a3d;
   --warn: #8a5a00;
-  font-family: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
-  line-height: 1.55;
+  --remark: #a5660c;
+  --remark-bg: #fbf3e4;
+  --selection: rgb(31 100 80 / 0.28);
+  --shadow-1: 0 1px 2px rgb(24 36 30 / 0.05);
+  --shadow-2: 0 1px 2px rgb(24 36 30 / 0.06), 0 8px 24px rgb(24 36 30 / 0.08);
+  --shadow-page: 0 1px 2px rgb(0 0 0 / 0.08), 0 4px 14px rgb(0 0 0 / 0.07);
+
+  /* Shape and size */
+  --radius-s: 6px;
+  --radius-m: 8px;
+  --radius-l: 12px;
+  --control-h: 2.5rem;
+  --sidebar-w: 232px;
+
+  /* Type */
+  font-family:
+    "Pretendard Variable", Pretendard, system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic",
+    "Noto Sans KR", sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  accent-color: var(--accent);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #14171c;
-    --surface: #1d2128;
-    --text: #e8ebf0;
-    --muted: #9aa4b2;
-    --border: #333a45;
-    --accent: #7aa7ff;
-    --accent-text: #0d1117;
+    --bg: #121614;
+    --surface: #1a1f1c;
+    --surface-2: #161b18;
+    --sidebar: #151917;
+    --desk: #0d100f;
+    --text: #e3e9e5;
+    --muted: #9ba69f;
+    --faint: #6f7a73;
+    --border: #2b332e;
+    --border-strong: #3b4640;
+    --accent: #7cc4a5;
+    --accent-hover: #9ad4bb;
+    --accent-text: #0b1410;
+    --accent-soft: #1c3028;
     --danger: #ff8a80;
-    --notice-bg: #1b2a44;
     --error-bg: #3a1f1d;
     --ok: #6fd08c;
     --warn: #e2b45a;
+    --remark: #e2b45a;
+    --remark-bg: #2a2416;
+    --selection: rgb(124 196 165 / 0.3);
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.3);
+    --shadow-2: 0 1px 2px rgb(0 0 0 / 0.35), 0 8px 24px rgb(0 0 0 / 0.35);
+    --shadow-page: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 18px rgb(0 0 0 / 0.35);
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-h: 2.75rem;
   }
 }
 
@@ -45,87 +94,393 @@ body {
   overflow-wrap: anywhere;
 }
 
+input,
+select,
+button,
+textarea {
+  font: inherit;
+}
+
 a {
   color: var(--accent);
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 h1 {
-  font-size: 1.5rem;
-  margin: 0.5rem 0 0.75rem;
+  font-size: 1.625rem;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  margin: 0.25rem 0 0.75rem;
 }
 
 h2 {
-  font-size: 1.15rem;
-  margin: 0 0 0.5rem;
+  font-size: 1.0625rem;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  margin: 0 0 0.625rem;
 }
 
 h3 {
-  font-size: 1rem;
-  margin: 0 0 0.25rem;
+  font-size: 0.9375rem;
+  margin: 0.75rem 0 0.25rem;
 }
 
-.bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1rem;
-  padding: 0.6rem 1rem;
+p {
+  margin: 0.5rem 0;
+}
+
+kbd {
+  display: inline-block;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  font: inherit;
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
-.bar nav {
-  display: flex;
-  gap: 1rem;
-  flex: 1;
-}
-
-.bar nav a[aria-current="page"] {
-  font-weight: 700;
-  text-decoration: none;
-}
+/* ── App frame ─────────────────────────────────────────────────────────────────────────────────────────────── */
 
 .brand {
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
   color: var(--text);
+  font-weight: 750;
+  font-size: 1.0625rem;
+  letter-spacing: -0.02em;
   text-decoration: none;
+}
+
+.brand:hover {
+  color: var(--text);
+}
+
+.logo-mark {
+  flex: none;
+  color: var(--accent);
+}
+
+.logo-mark path {
+  fill: var(--accent-text);
+}
+
+.icon {
+  flex: none;
+}
+
+.sidebar {
+  background: var(--sidebar);
+}
+
+.side-nav a {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  border-radius: var(--radius-m);
+  color: var(--muted);
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.side-nav a:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.side-nav a[aria-current="page"] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-1);
 }
 
 .account {
-  max-width: 14rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.8125rem;
 }
 
 .page {
-  max-width: 46rem;
+  width: 100%;
+  max-width: 50rem;
   margin: 0 auto;
-  padding: 0.75rem 1rem 3rem;
+  padding: 1rem 1rem 4rem;
 }
 
 .signin {
-  padding-top: 3rem;
+  max-width: 30rem;
+  padding-top: 4rem;
 }
 
-.card {
+.signin-brand {
+  font-size: 1.625rem;
+}
+
+.signin .card {
+  margin-top: 1.5rem;
+}
+
+/* A phone: the sidebar is a bar over the page, the brand and the account on one line and the menu under them. */
+@media (max-width: 959px) {
+  .sidebar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+    padding: 0.5rem 0.75rem 0.4rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .side-nav {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .side-nav a {
+    flex: 1;
+    justify-content: center;
+    min-height: 2.5rem;
+    padding: 0.35rem 0.5rem;
+    font-size: 0.9375rem;
+  }
+
+  .side-nav .icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .side-slot {
+    display: none;
+  }
+
+  .side-account {
+    grid-row: 1;
+    grid-column: 2;
+    display: flex;
+    align-items: center;
+  }
+
+  .side-account .account {
+    display: none;
+  }
+
+  .side-account .button {
+    min-height: 2.25rem;
+    padding-inline: 0.6rem;
+    font-size: 0.875rem;
+  }
+}
+
+/* A wide screen: a sidebar beside the page. */
+@media (min-width: 960px) {
+  .app {
+    display: grid;
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    min-height: 100vh;
+    /* The sidebar's colour runs down the whole page, also below the sticky sidebar itself. */
+    background: linear-gradient(
+      to right,
+      var(--sidebar) calc(var(--sidebar-w) - 1px),
+      var(--border) calc(var(--sidebar-w) - 1px) var(--sidebar-w),
+      transparent var(--sidebar-w)
+    );
+  }
+
+  .sidebar {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    height: 100vh;
+    padding: 1.25rem 0.875rem 1rem;
+    border-right: 1px solid var(--border);
+  }
+
+  .sidebar > .brand {
+    padding: 0 0.5rem;
+  }
+
+  .side-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  .side-nav a {
+    min-height: 2.375rem;
+    padding: 0.4rem 0.625rem;
+  }
+
+  .side-slot {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .side-account {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+    padding: 0.75rem 0.5rem 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .side-account .button {
+    justify-content: flex-start;
+    min-height: 2rem;
+    padding: 0.25rem 0;
+    font-size: 0.875rem;
+  }
+
+  .page {
+    padding: 2rem 2.5rem 5rem;
+  }
+
+  .page-broad {
+    max-width: 76rem;
+  }
+
+  .page-wide {
+    padding: 1rem 1.25rem 2rem;
+  }
+}
+
+/* The lecture takes the width it is given, up to a very wide screen. */
+.page-wide {
+  max-width: 96rem;
+}
+
+/* The lecture's pages in the sidebar. */
+.page-index {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.page-index-course {
+  padding: 0 0.5rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+
+.page-index-name {
+  padding: 0.125rem 0.5rem 0.5rem;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.page-index ol {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.page-index button {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.page-index button:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+}
+
+.page-index button[aria-current="page"] {
   background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
+}
+
+.page-index-number {
+  flex: none;
+  min-width: 1.5rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+[aria-current="page"] > .page-index-number {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.page-index-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Components ────────────────────────────────────────────────────────────────────────────────────────────── */
+
+.card {
+  margin: 0 0 1rem;
+  padding: 1.25rem 1.375rem;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1rem;
-  margin: 1rem 0;
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.card > :last-child {
+  margin-bottom: 0;
 }
 
 .muted {
   color: var(--muted);
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 
 .crumb {
   margin: 0;
-  font-size: 0.92rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.crumb a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.crumb a:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .title-row {
@@ -133,21 +488,32 @@ h3 {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.5rem 1rem;
+}
+
+.title-row > h1,
+.title-row > h2 {
+  margin-bottom: 0.5rem;
+}
+
+.page > .title-row {
+  margin-bottom: 0.75rem;
 }
 
 .notice,
 .error {
-  border-radius: 8px;
-  padding: 0.6rem 0.8rem;
   margin: 0.75rem 0;
+  padding: 0.65rem 0.9rem;
+  border-radius: var(--radius-m);
 }
 
 .notice {
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
   background: var(--notice-bg);
 }
 
 .error {
+  border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent);
   background: var(--error-bg);
   color: var(--danger);
 }
@@ -155,42 +521,54 @@ h3 {
 span.error {
   display: block;
   margin: 0.25rem 0 0;
+  padding: 0.25rem 0.5rem;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.3rem;
   flex: 1 1 14rem;
   min-width: 0;
-  font-size: 0.92rem;
   color: var(--muted);
-}
-
-input,
-select,
-button,
-.button {
-  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 550;
 }
 
 input:not([type="checkbox"]),
 select,
 textarea {
   width: 100%;
-  min-height: 2.75rem;
-  padding: 0.5rem 0.65rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  min-height: var(--control-h);
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
+  background: var(--surface);
   color: var(--text);
+  font-weight: 400;
+}
+
+textarea {
+  line-height: 1.55;
+}
+
+input:not([type="checkbox"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+  outline: 3px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  outline-offset: 0;
+}
+
+input[type="file"] {
+  padding: 0.35rem;
 }
 
 input[type="checkbox"] {
-  width: 1.3rem;
-  height: 1.3rem;
+  width: 1.15rem;
+  height: 1.15rem;
   flex: none;
-  margin: 0.15rem 0 0;
+  margin: 0.2rem 0 0;
 }
 
 .inline-form {
@@ -204,7 +582,7 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  padding: 0.9rem 0;
+  padding: 1rem 0;
   border-top: 1px solid var(--border);
 }
 
@@ -215,6 +593,7 @@ input[type="checkbox"] {
 .actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
 }
 
@@ -222,12 +601,16 @@ input[type="checkbox"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 2.75rem;
-  padding: 0.5rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  gap: 0.4rem;
+  min-height: var(--control-h);
+  padding: 0.4rem 0.95rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
   background: var(--surface);
   color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 550;
+  line-height: 1.3;
   text-decoration: none;
   cursor: pointer;
   /* A short label such as "취소" must not break into two lines beside a long row. */
@@ -235,14 +618,26 @@ input[type="checkbox"] {
   flex: none;
 }
 
+.button:hover:not(:disabled) {
+  border-color: var(--faint);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
 .button:disabled {
-  opacity: 0.55;
+  opacity: 0.5;
   cursor: default;
 }
 
 .button-primary {
-  background: var(--accent);
   border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.button-primary:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
   color: var(--accent-text);
 }
 
@@ -252,13 +647,20 @@ input[type="checkbox"] {
   color: var(--accent);
 }
 
-.button-danger {
+.button-quiet:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.button-danger,
+.button-danger:hover:not(:disabled) {
   color: var(--danger);
 }
 
 .list {
   list-style: none;
-  margin: 0.75rem 0 0;
+  margin: 0.5rem 0 0;
   padding: 0;
 }
 
@@ -267,7 +669,7 @@ input[type="checkbox"] {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.7rem 0;
+  padding: 0.75rem 0;
   border-top: 1px solid var(--border);
 }
 
@@ -282,26 +684,78 @@ input[type="checkbox"] {
   font-weight: 600;
 }
 
+a.row-title {
+  text-decoration: none;
+}
+
+a.row-title:hover {
+  text-decoration: underline;
+}
+
 .row .muted {
   display: block;
 }
 
 .check {
   display: flex;
-  gap: 0.6rem;
+  gap: 0.65rem;
   flex: 1;
   min-width: 0;
   cursor: pointer;
+}
+
+/* A checkbox drawn as a switch (나란히 보기). */
+.switch {
+  align-items: center;
+  flex: none;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 550;
+  color: var(--muted);
+}
+
+.switch input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  width: 2.125rem;
+  height: 1.25rem;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--border-strong);
+  cursor: pointer;
+}
+
+.switch input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.25rem - 4px);
+  height: calc(1.25rem - 4px);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+.switch input[type="checkbox"]:checked {
+  background: var(--accent);
+}
+
+.switch input[type="checkbox"]:checked::after {
+  transform: translateX(0.875rem);
 }
 
 .badge {
   display: inline-block;
   padding: 0.05rem 0.5rem;
   border-radius: 999px;
-  border: 1px solid currentColor;
-  font-size: 0.8rem;
-  font-weight: 600;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.6;
   white-space: nowrap;
+  vertical-align: 0.1em;
 }
 
 .badge-queued,
@@ -324,21 +778,70 @@ input[type="checkbox"] {
   color: var(--danger);
 }
 
+.badge-note_rule {
+  color: var(--accent);
+}
+
 .secret {
   display: block;
-  padding: 0.5rem;
-  border-radius: 6px;
-  background: var(--surface);
-  font-size: 0.9rem;
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.875rem;
   user-select: all;
+}
+
+/* A choice of views drawn as one control (플래너: 오늘 · 캘린더 · 시간). */
+.segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 1rem;
+  padding: 3px;
+  border-radius: calc(var(--radius-m) + 3px);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.segmented a,
+.lecture-tabs [role="tab"] {
+  min-height: 2.125rem;
+  padding: 0.3rem 0.85rem;
+  border: 0;
+  border-radius: var(--radius-m);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.segmented a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.segmented a:hover,
+.lecture-tabs [role="tab"]:hover:not([aria-selected="true"]) {
+  background: transparent;
+  color: var(--text);
+}
+
+.segmented a[aria-current="page"],
+.lecture-tabs [aria-selected="true"],
+.lecture-tabs [aria-selected="true"]:hover {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-1);
 }
 
 /* Notes are Markdown from a model: long lines, tables and code must stay inside the phone's width. */
 .notes {
-  background: var(--surface);
+  padding: 0.25rem 1.25rem 1rem;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 0.25rem 1rem 1rem;
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  line-height: 1.75;
 }
 
 .notes h1,
@@ -347,11 +850,32 @@ input[type="checkbox"] {
   margin: 1.25rem 0 0.5rem;
 }
 
+.notes h1 {
+  font-size: 1.25rem;
+}
+
+.notes strong {
+  font-weight: 700;
+}
+
+.notes code {
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-size: 0.9em;
+}
+
 .notes pre {
   overflow-x: auto;
-  padding: 0.75rem;
-  border-radius: 8px;
-  background: var(--bg);
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.notes pre code {
+  padding: 0;
+  background: none;
 }
 
 .notes table {
@@ -362,20 +886,178 @@ input[type="checkbox"] {
 
 .notes th,
 .notes td {
+  padding: 0.35rem 0.65rem;
   border: 1px solid var(--border);
-  padding: 0.3rem 0.6rem;
   text-align: left;
+}
+
+.notes th {
+  background: var(--surface-2);
 }
 
 .notes blockquote {
   margin: 0.75rem 0;
   padding: 0.1rem 0.9rem;
-  border-left: 4px solid var(--border);
+  border-left: 3px solid var(--border-strong);
   color: var(--muted);
 }
 
 .notes-image {
   color: var(--muted);
+}
+
+/* ── Page layouts ──────────────────────────────────────────────────────────────────────────────────────────── */
+
+/* A page's main column beside a narrower one (과목 홈, 오늘, 캘린더). One column on a narrow screen, the aside
+   first. */
+.columns {
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 1200px) {
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(17rem, 21rem);
+    align-items: start;
+    gap: 0 1.25rem;
+  }
+
+  .columns-main {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .columns-aside {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+}
+
+.columns-aside .row {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+}
+
+.columns-aside .row > .muted:last-child {
+  white-space: nowrap;
+}
+
+/* The course list as tiles. */
+.course-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.course-grid .row {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1.25rem;
+  height: 100%;
+  min-height: 7rem;
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.course-grid .row::before {
+  content: "";
+  width: 2rem;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.8;
+}
+
+.course-grid .row:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-2);
+}
+
+.course-grid .row-title {
+  font-size: 1.0625rem;
+}
+
+/* The next exam, the course's headline. */
+.exam-card h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.d-day {
+  color: var(--accent);
+  font-size: 1.375rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.week-row > .muted:first-child {
+  flex: none;
+  width: 6.5rem;
+  padding-top: 0.1rem;
+}
+
+.week-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+  font-size: 0.875rem;
+  text-align: right;
+}
+
+/* Memories: a switch turns each one on or off; a suggestion waits in a tinted box until it is saved or dropped. */
+.memory-row .switch {
+  flex: 1;
+  align-items: flex-start;
+  gap: 0.75rem;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.memory-row .switch input[type="checkbox"] {
+  margin-top: 0.15rem;
+}
+
+.memory-row .actions {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.memory-suggestion {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.memory-suggestion p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.memory-add .field,
+.memory-suggestion > .field,
+.key-form .field {
+  flex: none;
+}
+
+.memory-add {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
 }
 
 /* Planner and course information: layout only; the look is the existing components'. */
@@ -427,15 +1109,15 @@ input[type="checkbox"] {
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 0.25rem;
+  gap: 0.375rem;
 }
 
 .cal-head {
+  padding-bottom: 0.25rem;
+  color: var(--faint);
+  font-size: 0.75rem;
+  font-weight: 650;
   text-align: center;
-  font-size: 0.85rem;
-  color: var(--muted);
-  background: var(--notice-bg);
-  border-radius: 4px;
 }
 
 .cal-day {
@@ -443,55 +1125,117 @@ input[type="checkbox"] {
   flex-direction: column;
   align-items: stretch;
   gap: 0.15rem;
-  min-height: 4.5rem;
-  padding: 0.3rem;
+  min-height: 5.25rem;
+  padding: 0.35rem 0.4rem;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-m);
   background: var(--surface);
   color: var(--text);
   text-align: left;
   font: inherit;
   font-size: 0.75rem;
+  line-height: 1.45;
   cursor: pointer;
   overflow: hidden;
 }
 
-.cal-selected {
-  border-color: var(--accent);
+.cal-week .cal-day {
+  min-height: 11rem;
 }
 
-.cal-today {
-  color: var(--accent);
+@media (max-width: 30rem) {
+  .cal-grid {
+    gap: 0.2rem;
+  }
+
+  .cal-day {
+    padding: 0.2rem;
+    overflow-wrap: normal;
+  }
+
+  .cal-day > :first-child {
+    min-width: 0;
+    padding: 0 0.2rem;
+    font-size: 0.75rem;
+  }
+
+  .cal-week .cal-day {
+    min-height: 7rem;
+  }
+
+  .course-grid .row {
+    min-height: 0;
+    gap: 0.5rem;
+  }
+}
+
+.cal-day:hover {
+  border-color: var(--border-strong);
+}
+
+.cal-day.muted {
+  background: var(--surface-2);
+}
+
+.cal-day > :first-child {
+  align-self: flex-start;
+  min-width: 1.6rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.cal-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cal-day > .cal-today {
+  background: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
 }
 
 .cal-entry {
+  padding: 0 0.3rem;
+  border-left: 2px solid var(--border-strong);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* The lecture screen: the original PDF and its note, as tabs or side by side. Layout only; the look is the cards'. */
-.page-wide {
-  max-width: 96rem;
+.cal-entry.row-title {
+  border-left-color: var(--accent);
 }
 
-.lecture-tabs {
+/* ── The lecture ───────────────────────────────────────────────────────────────────────────────────────────── */
+
+/* The original PDF and its note, as tabs or side by side. */
+.lecture-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
+  gap: 0.5rem 1rem;
+  margin: 0.25rem 0 0.875rem;
 }
 
-.lecture-tabs [aria-selected="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+.lecture-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--radius-m) + 3px);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
 }
 
-.lecture-tabs .lecture-split {
-  flex: none;
-  align-items: center;
+.lecture-tabs [role="tab"] {
+  min-height: 2rem;
+}
+
+.lecture-hint {
+  margin-left: auto;
+  font-size: 0.8125rem;
 }
 
 .lecture-split-view {
@@ -508,45 +1252,112 @@ input[type="checkbox"] {
   outline: 2px solid var(--accent);
 }
 
+.lecture-side h2 {
+  margin: 0;
+}
+
+.lecture-side > .muted {
+  margin: 0.25rem 0 0.75rem;
+}
+
+/* The PDF lies on a desk: pages as sheets with a shadow, the way a reader shows them. */
+.lecture-pdf {
+  padding: 0.875rem 0.875rem 0;
+  background: var(--desk);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.lecture-pdf > .title-row,
+.lecture-pdf > .muted {
+  padding: 0 0.25rem;
+}
+
 .pdf-pane,
 .note-pane {
-  height: calc(100vh - 16rem);
+  height: calc(100vh - 15rem);
   min-height: 24rem;
   overflow-y: auto;
   position: relative; /* offsetTop of the pages is measured from the pane */
 }
 
+.pdf-pane {
+  padding: 0.25rem 0.75rem 0.75rem;
+  margin: 0 -0.875rem;
+}
+
 .pdf-page {
   width: 100%;
-  margin-bottom: 0.75rem;
-  border: 1px solid var(--border);
+  margin-bottom: 1rem;
+  border-radius: 2px;
   background: #ffffff;
+  box-shadow: var(--shadow-page);
 }
 
 .pdf-page canvas {
   display: block;
   width: 100%;
   height: 100%;
+  border-radius: 2px;
+}
+
+.note-pane {
+  margin: 0 -1.375rem -1.25rem;
+  padding: 0 1.375rem 1.25rem;
 }
 
 .note-block {
-  padding: 0.5rem 0;
+  padding: 0.75rem 0 0.5rem;
   border-top: 1px solid var(--border);
 }
 
+.note-block .notes {
+  max-width: 44rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.note-page {
+  min-height: 1.75rem;
+  padding: 0.05rem 0.6rem;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.note-block-current {
+  margin-left: -1.375rem;
+  padding-left: calc(1.375rem - 3px);
+  border-left: 3px solid var(--accent);
+}
+
 .note-block-current .note-page {
-  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent);
+}
+
+.note-controls {
+  margin-bottom: 0.5rem;
 }
 
 .note-controls p {
   margin: 0.5rem 0;
 }
 
-/* The professor's words from class transcripts, under the lecture and in a course's collection. */
+/* The professor's words from class transcripts, under the lecture and in a course's collection: a marker in the
+   margin, like a highlighter, so they read apart from the material. */
+.lecture-remarks {
+  margin-top: 1rem;
+}
+
 .remark {
-  padding: 0.6rem 0;
-  border-top: 1px solid var(--border);
+  margin: 0.5rem 0;
+  padding: 0.55rem 0.8rem;
+  border-left: 3px solid var(--remark);
+  border-radius: 0 var(--radius-m) var(--radius-m) 0;
+  background: var(--remark-bg);
 }
 
 .remark-head {
@@ -559,16 +1370,16 @@ input[type="checkbox"] {
 .remark-text {
   display: block;
   margin-top: 0.25rem;
+  line-height: 1.7;
   white-space: pre-wrap;
 }
 
 .remarks summary {
-  cursor: pointer;
   padding: 0.25rem 0;
+  cursor: pointer;
 }
 
-/* The AI chat beside the lecture, or over it as a sheet on a narrow screen. Layout only; the look is the cards' and
-   buttons'. */
+/* The AI chat beside the lecture, or over it as a sheet on a narrow screen. */
 .page-wide:has(.chat-docked) {
   max-width: none;
 }
@@ -590,15 +1401,15 @@ input[type="checkbox"] {
   gap: 0.6rem;
   flex: none;
   width: 440px;
-  /* Sticky below the top bar, which scrolls away. */
-  height: calc(100vh - 5rem);
+  height: calc(100vh - 2rem);
   position: sticky;
-  top: 0.5rem;
-  padding: 1rem;
+  top: 1rem;
+  padding: 1rem 1.125rem;
   overflow: hidden;
-  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 
 .chat-sheet {
@@ -610,18 +1421,45 @@ input[type="checkbox"] {
   bottom: 0;
   width: auto;
   height: 85vh;
+  padding-top: 1.25rem;
   border-radius: 16px 16px 0 0;
-  box-shadow: 0 -8px 24px rgb(0 0 0 / 0.18);
+  box-shadow: 0 -8px 32px rgb(0 0 0 / 0.2);
+}
+
+.chat-sheet::before {
+  content: "";
+  position: absolute;
+  top: 0.5rem;
+  left: 50%;
+  width: 2.5rem;
+  height: 4px;
+  margin-left: -1.25rem;
+  border-radius: 2px;
+  background: var(--border-strong);
 }
 
 .chat-head {
-  padding-bottom: 0.5rem;
+  padding-bottom: 0.6rem;
   border-bottom: 1px solid var(--border);
+}
+
+.chat-head .crumb {
+  font-size: 0.8125rem;
 }
 
 .chat-head h2,
 .chat-session-row h3 {
   margin: 0;
+}
+
+.chat-head h2 {
+  font-size: 1.1875rem;
+}
+
+.chat-head .button {
+  min-height: 2.125rem;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.875rem;
 }
 
 .chat-session-row {
@@ -638,6 +1476,13 @@ input[type="checkbox"] {
   white-space: nowrap;
 }
 
+.chat-session-row .button {
+  min-height: 2rem;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+}
+
 .chat-list {
   max-height: 14rem;
   overflow-y: auto;
@@ -651,18 +1496,19 @@ input[type="checkbox"] {
 .chat-log {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 1rem;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  padding: 0.25rem 0;
 }
 
 .chat-question {
   align-self: flex-end;
   max-width: 88%;
-  padding: 0.6rem 0.8rem;
-  border-radius: 12px;
-  background: var(--notice-bg);
+  padding: 0.6rem 0.85rem;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--accent-soft);
 }
 
 .chat-question p,
@@ -677,14 +1523,20 @@ input[type="checkbox"] {
 
 .chat-quote {
   margin-bottom: 0.4rem;
-  padding-left: 0.5rem;
+  padding-left: 0.6rem;
   border-left: 3px solid var(--accent);
+}
+
+.chat-quote .muted {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 
 .chat-quote-text {
   max-height: 6.6em;
   overflow: hidden;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 
 .chat-quote img {
@@ -692,43 +1544,84 @@ input[type="checkbox"] {
   max-width: 100%;
   max-height: 12rem;
   border: 1px solid var(--border);
+  border-radius: var(--radius-s);
 }
 
 .chat-who {
-  font-weight: 700;
   color: var(--accent);
+  font-size: 0.8125rem;
+  font-weight: 750;
 }
 
 .chat-answer .notes {
   padding: 0;
   border: 0;
   background: transparent;
+  line-height: 1.7;
+}
+
+.chat-answer .button {
+  min-height: 1.875rem;
+  padding: 0.15rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.8125rem;
 }
 
 .chat-inherited {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;
-  opacity: 0.75;
+  opacity: 0.7;
 }
 
 .chat-branch-mark {
   margin: 0;
-  font-weight: 600;
   color: var(--accent);
+  font-size: 0.875rem;
+  font-weight: 650;
 }
 
 .chat-composer {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding-top: 0.5rem;
-  border-top: 1px solid var(--border);
+  padding: 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+}
+
+.chat-composer:focus-within {
+  border-color: var(--accent);
 }
 
 .chat-composer textarea {
-  min-height: 4.5rem;
+  min-height: 4rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
   resize: vertical;
+}
+
+.chat-composer textarea:focus {
+  outline: none;
+}
+
+.chat-composer .inline-form {
+  gap: 0.5rem;
+}
+
+.chat-composer .field {
+  flex-basis: 10rem;
+}
+
+.chat-composer select {
+  min-height: 2.25rem;
+  font-size: 0.875rem;
+}
+
+.chat-composer .button {
+  min-height: 2.25rem;
 }
 
 .chat-chips {
@@ -742,10 +1635,12 @@ input[type="checkbox"] {
   align-items: center;
   gap: 0.35rem;
   padding: 0.15rem 0.2rem 0.15rem 0.6rem;
-  border: 1px solid var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: 999px;
+  background: var(--surface);
   color: var(--accent);
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .chat-chip img {
@@ -781,7 +1676,7 @@ input[type="checkbox"] {
 
 .chat-tree path {
   fill: none;
-  stroke: var(--border);
+  stroke: var(--border-strong);
   stroke-width: 1.5;
 }
 
@@ -811,19 +1706,19 @@ input[type="checkbox"] {
   padding: 0.25rem 0.6rem;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
 }
 
 .chat-node-note {
-  font-size: 0.8rem;
-  font-weight: 600;
   color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
 }
 
 .chat-node input {
   min-height: 2rem;
   padding: 0.2rem 0.4rem;
-  font-size: 0.85rem;
+  font-size: 0.8125rem;
 }
 
 .chat-menu {
@@ -833,22 +1728,26 @@ input[type="checkbox"] {
   display: flex;
   flex-direction: column;
   min-width: 9rem;
+  padding: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: var(--surface);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+  box-shadow: var(--shadow-2);
 }
 
 .chat-menu .button {
   justify-content: flex-start;
-  min-height: 2.4rem;
+  min-height: 2.25rem;
+  color: var(--text);
 }
 
 .ask-button {
   position: fixed;
   z-index: 30;
   min-height: 2.25rem;
-  padding: 0.3rem 0.8rem;
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  box-shadow: var(--shadow-2);
 }
 
 /* pdf.js's text layer: the page's text, transparent, laid over its drawing so it can be selected (the rules of pdf.js's
@@ -899,7 +1798,7 @@ input[type="checkbox"] {
 }
 
 .textLayer ::selection {
-  background: rgb(31 95 208 / 0.3);
+  background: var(--selection);
   color: transparent;
 }
 
@@ -931,11 +1830,29 @@ input[type="checkbox"] {
 .pdf-region {
   position: absolute;
   border: 1.5px dashed var(--accent);
-  background: rgb(31 95 208 / 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 @media (max-width: 30rem) {
   .inline-form .button {
     width: 100%;
+  }
+
+  .card {
+    padding: 1rem;
+  }
+
+  .note-pane {
+    margin: 0 -1rem -1rem;
+    padding: 0 1rem 1rem;
+  }
+
+  .note-block-current {
+    margin-left: -1rem;
+    padding-left: calc(1rem - 3px);
+  }
+
+  .lecture-hint {
+    display: none;
   }
 }

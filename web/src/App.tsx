@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
 import type { Account, Config } from './lib/model.ts';
-import { parseRoute } from './lib/route.ts';
+import { parseRoute, type Route } from './lib/route.ts';
+import { CoursesIcon, LogoMark, PlannerIcon, SettingsIcon, SidebarSlot } from './lib/shell.tsx';
 import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
@@ -13,12 +14,27 @@ import { SignInPage } from './pages/SignInPage.tsx';
 import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
 import { RemarksPage } from './pages/Transcripts.tsx';
 
+const COURSE_PAGES: Route['page'][] = [
+  'courses',
+  'course',
+  'course-edit',
+  'course-import',
+  'timetable',
+  'job',
+  'material',
+  'remarks',
+];
+const PLANNER_PAGES: Route['page'][] = ['planner', 'replan', 'calendar', 'time'];
+/** Pages laid out in two columns on a wide screen get more room than a form. */
+const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan'];
+
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
   // undefined: not known yet. null: signed out.
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [unreachable, setUnreachable] = useState(false);
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
 
   const loadAccount = useCallback(async () => {
     try {
@@ -92,59 +108,67 @@ export default function App() {
     return <SignInPage config={config} onSignedIn={loadAccount} />;
   }
 
+  const pageClass =
+    route.page === 'material' ? 'page page-wide' : BROAD_PAGES.includes(route.page) ? 'page page-broad' : 'page';
+
   return (
-    <>
-      <header className="bar">
+    <div className="app">
+      {/* A sidebar on a wide screen, a bar over the page on a narrow one. */}
+      <header className="sidebar">
         <a className="brand" href="#/">
-          학습 노트
+          <LogoMark />
+          Mentora
         </a>
-        <nav>
-          <a href="#/" aria-current={['courses', 'timetable'].includes(route.page) ? 'page' : undefined}>
-            과목
+        <nav className="side-nav" aria-label="메뉴">
+          <a href="#/" aria-current={COURSE_PAGES.includes(route.page) ? 'page' : undefined}>
+            <CoursesIcon />
+            <span>과목</span>
           </a>
-          <a
-            href="#/planner"
-            aria-current={['planner', 'replan', 'calendar', 'time'].includes(route.page) ? 'page' : undefined}
-          >
-            플래너
+          <a href="#/planner" aria-current={PLANNER_PAGES.includes(route.page) ? 'page' : undefined}>
+            <PlannerIcon />
+            <span>플래너</span>
           </a>
           <a href="#/settings" aria-current={route.page === 'settings' ? 'page' : undefined}>
-            설정
+            <SettingsIcon />
+            <span>설정</span>
           </a>
         </nav>
+        <div className="side-slot" ref={setSlot} />
         {!config.desktop && (
-          <>
+          <div className="side-account">
             <span className="account" title={account.email}>
               {account.email}
             </span>
             <button type="button" className="button button-quiet" onClick={signOut}>
               로그아웃
             </button>
-          </>
+          </div>
         )}
       </header>
-      <main className={route.page === 'material' ? 'page page-wide' : 'page'}>
-        {route.page === 'courses' && <CoursesPage />}
-        {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
-        {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
-        {route.page === 'course-import' && (
-          <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
-        )}
-        {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
-        {route.page === 'timetable' && <TimetableImportPage />}
-        {route.page === 'planner' && <PlannerPage />}
-        {route.page === 'replan' && <ReplanPage />}
-        {route.page === 'calendar' && <CalendarPage />}
-        {route.page === 'time' && <TimePage />}
-        {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
-        {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} />}
-        {route.page === 'settings' && <SettingsPage config={config} />}
-        {route.page === 'missing' && (
-          <p className="muted">
-            없는 주소입니다. <a href="#/">과목 목록으로</a>
-          </p>
-        )}
-      </main>
-    </>
+      <SidebarSlot.Provider value={slot}>
+        <main className={pageClass}>
+          {route.page === 'courses' && <CoursesPage />}
+          {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
+          {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
+          {route.page === 'course-import' && (
+            <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
+          )}
+          {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
+          {route.page === 'timetable' && <TimetableImportPage />}
+          {route.page === 'planner' && <PlannerPage />}
+          {route.page === 'replan' && <ReplanPage />}
+          {route.page === 'calendar' && <CalendarPage />}
+          {route.page === 'time' && <TimePage />}
+          {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
+          {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} />}
+          {route.page === 'settings' && <SettingsPage config={config} />}
+          {route.page === 'missing' && (
+            <p className="muted">
+              없는 주소입니다. <a href="#/">과목 목록으로</a>
+            </p>
+          )}
+        </main>
+      </SidebarSlot.Provider>
+    </div>
   );
 }

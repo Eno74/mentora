@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../lib/api.ts';
 import { MAX_QUOTE } from '../lib/chat.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
@@ -26,6 +27,7 @@ import type {
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region } from '../lib/PdfView.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
+import { SidebarSlot } from '../lib/shell.tsx';
 import { isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
@@ -88,6 +90,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const [pending, setPending] = useState<Ask | null>(null);
   const [regionMode, setRegionMode] = useState(false);
   const chatOpen = sheet ? sheetOpen : docked;
+  const sidebar = useContext(SidebarSlot);
 
   const blocks = note?.blocks ?? noBlocks;
   const split = wide && splitWanted;
@@ -346,6 +349,16 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
   return (
     <div className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}>
+      {sidebar &&
+        createPortal(
+          <PageIndex
+            material={material}
+            blocks={blocks}
+            page={state.page}
+            onOpen={(page) => dispatch({ type: 'open-page', page })}
+          />,
+          sidebar,
+        )}
       <div
         className="lecture-main"
         ref={lecture}
@@ -374,37 +387,41 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         </div>
         {error && <p className="error">{error}</p>}
 
-        <div className="lecture-tabs" role="tablist" aria-label="보기">
-          <button
-            type="button"
-            role="tab"
-            className="button button-quiet"
-            aria-selected={state.view === 'pdf'}
-            onClick={() => switchTo('pdf')}
-          >
-            원문 PDF
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="button button-quiet"
-            aria-selected={state.view === 'note'}
-            onClick={() => switchTo('note')}
-          >
-            정리 노트
-          </button>
+        <div className="lecture-tools">
+          <div className="lecture-tabs" role="tablist" aria-label="보기">
+            <button
+              type="button"
+              role="tab"
+              className="button button-quiet"
+              aria-selected={state.view === 'pdf'}
+              onClick={() => switchTo('pdf')}
+            >
+              원문 PDF
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="button button-quiet"
+              aria-selected={state.view === 'note'}
+              onClick={() => switchTo('note')}
+            >
+              정리 노트
+            </button>
+          </div>
           {wide && (
-            <label className="check lecture-split">
+            <label className="check switch lecture-split">
               <input type="checkbox" checked={splitWanted} onChange={(e) => setSplitWanted(e.target.checked)} />
               <span>나란히 보기</span>
             </label>
           )}
-          <span className="muted">Tab: 원문 ↔ 노트</span>
+          <span className="muted lecture-hint">
+            <kbd>Tab</kbd> 원문 ↔ 노트
+          </span>
         </div>
 
         <div className={split ? 'lecture lecture-split-view' : 'lecture'} ref={area}>
           <section
-            className="card lecture-side"
+            className="card lecture-side lecture-pdf"
             hidden={!showPdf}
             aria-label="원문 PDF"
             ref={pdfSide}
@@ -445,7 +462,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           </section>
 
           <section
-            className="card lecture-side"
+            className="card lecture-side lecture-note"
             hidden={!showNote}
             aria-label="정리 노트"
             ref={noteSide}
@@ -495,7 +512,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         </div>
 
         {material.kind === 'pdf' && (
-          <section className="card" aria-label="교수님 말씀">
+          <section className="card lecture-remarks" aria-label="교수님 말씀">
             <h2>교수님 말씀 · {state.page}쪽</h2>
             {transcripts.length === 0 ? (
               <p className="muted">이 강의의 수업 녹취를 올리면 쪽마다 교수님이 하신 말이 붙습니다.</p>
@@ -550,6 +567,62 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         />
       )}
     </div>
+  );
+}
+
+/** The first heading of a note block (or its first line), as a short label for its pages in the page list. */
+function blockLabel(block: NoteBlock): string {
+  if (block.skipped) return '';
+  const lines = block.markdown.split('\n').map((line) => line.trim());
+  const line = lines.find((l) => /^#{1,6}\s/.test(l)) ?? lines.find((l) => l !== '') ?? '';
+  return line
+    .replace(/^#{1,6}\s+|^[-*>]\s+/, '')
+    .replace(/[*_`]/g, '')
+    .trim();
+}
+
+/** The pages of the lecture in the app's sidebar, each with what its note is about; the one on screen is marked. */
+function PageIndex({
+  material,
+  blocks,
+  page,
+  onOpen,
+}: {
+  material: MaterialDetail;
+  blocks: readonly NoteBlock[];
+  page: number;
+  onOpen: (page: number) => void;
+}) {
+  const list = useRef<HTMLOListElement>(null);
+  const labels = new Map<number, string>();
+  for (const block of blocks) {
+    if (!labels.has(block.from)) labels.set(block.from, blockLabel(block));
+  }
+  // Keep the page on screen in view as the reader moves through the lecture.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: moves when the page changes
+  useEffect(() => {
+    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [page]);
+
+  return (
+    <nav className="page-index" aria-label="강의 쪽">
+      <a className="page-index-course" href={`#/courses/${material.course_id}`}>
+        {material.course_name}
+      </a>
+      <strong className="page-index-name">{material.name}</strong>
+      {material.pages > 0 && (
+        <ol ref={list}>
+          {Array.from({ length: material.pages }, (_, i) => i + 1).map((p) => (
+            <li key={p}>
+              <button type="button" aria-current={p === page ? 'page' : undefined} onClick={() => onOpen(p)}>
+                <span className="page-index-number">{p}</span>
+                <span className="page-index-label">{labels.get(p) || `${p}쪽`}</span>
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </nav>
   );
 }
 

@@ -2,6 +2,7 @@ import { type FormEvent, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { loginResultText, problemText } from '../lib/messages.ts';
 import type { Config } from '../lib/model.ts';
+import { LogoMark } from '../lib/shell.tsx';
 
 export function SignInPage({ config, onSignedIn }: { config: Config; onSignedIn: () => Promise<void> }) {
   // The server sends the browser back with ?login=<result> after Google.
@@ -26,7 +27,10 @@ export function SignInPage({ config, onSignedIn }: { config: Config; onSignedIn:
 
   return (
     <main className="page signin">
-      <h1>학습 노트</h1>
+      <h1 className="brand signin-brand">
+        <LogoMark />
+        Mentora
+      </h1>
       <p className="muted">강의 자료를 올리면 학습 노트로 정리합니다. 요약에는 각자 자기 LLM API 키를 씁니다.</p>
       {notice && <p className="error">{notice}</p>}
       {config.google_login ? (

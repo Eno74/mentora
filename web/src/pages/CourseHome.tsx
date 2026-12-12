@@ -24,28 +24,13 @@ export function meetingsText(meetings: Meeting[]): string {
 }
 
 /**
- * The course's home (after the owner's "<과목> MOC" note): overview and grading, the next exam with its scope,
- * date changes waiting for approval, the week table with its materials and notes, and the syllabus import.
+ * The course at a glance (after the owner's "<과목> MOC" note), beside the rest of its home: overview and grading,
+ * the next exam with its scope, and the exam and assignment dates.
  */
-export function CourseHome({
-  course,
-  keys,
-  providerLabel,
-  refresh,
-}: {
-  course: CourseHomeDetail;
-  keys: StoredKey[];
-  providerLabel: (name: string) => string;
-  refresh: () => Promise<void>;
-}) {
+export function CourseSummary({ course, refresh }: { course: CourseHomeDetail; refresh: () => Promise<void> }) {
   const [error, setError] = useState('');
   const day = today();
   const nextExam = course.events.find((e) => (e.kind === 'exam' || e.kind === 'quiz') && e.date >= day);
-  const materialName = new Map(course.material_list.map((m) => [m.id, m.name]));
-  const notesOf = (ids: number[]) =>
-    course.jobs.filter(
-      (j) => j.kind === 'summary' && j.status === 'done' && j.material_ids.some((id) => ids.includes(id)),
-    );
 
   const setGoal = async (goal: Goal) => {
     try {
@@ -57,20 +42,19 @@ export function CourseHome({
     }
   };
 
-  const decide = async (change: DateChange, accept: boolean) => {
-    setError('');
-    try {
-      await (accept ? api.acceptChange(change.id) : api.rejectChange(change.id));
-      if (accept) await replanQuietly();
-      await refresh();
-    } catch (failure) {
-      setError(problemText(failure));
-    }
-  };
-
   return (
     <>
       {error && <p className="error">{error}</p>}
+      {nextExam && (
+        <section className="card notice exam-card">
+          <h2>
+            {nextExam.title} <span className="d-day">{dDay(day, nextExam.date)}</span>
+          </h2>
+          <p>{when(nextExam.date, nextExam.time)}</p>
+          {scopeText(nextExam) && <p>시험 범위: {scopeText(nextExam)}</p>}
+        </section>
+      )}
+
       <section className="card">
         <div className="title-row">
           <h2>과목 개요</h2>
@@ -104,16 +88,67 @@ export function CourseHome({
         </label>
       </section>
 
-      {nextExam && (
-        <section className="card notice">
-          <h2>
-            {nextExam.title} {dDay(day, nextExam.date)}
-          </h2>
-          <p>{when(nextExam.date, nextExam.time)}</p>
-          {scopeText(nextExam) && <p>시험 범위: {scopeText(nextExam)}</p>}
-        </section>
-      )}
+      <section className="card">
+        <h2>시험·과제 일정</h2>
+        {course.events.length === 0 ? (
+          <p className="muted">일정이 없습니다.</p>
+        ) : (
+          <ul className="list">
+            {course.events.map((e) => (
+              <li className="row" key={e.id}>
+                <span>
+                  <span className="badge">{EVENT_KINDS[e.kind]}</span> <span className="row-title">{e.title}</span>
+                  {scopeText(e) && <span className="muted">범위: {scopeText(e)}</span>}
+                </span>
+                <span className="muted">
+                  {when(e.date, e.time)}
+                  {e.date && ` · ${dDay(day, e.date)}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
 
+/**
+ * The rest of the course's home: date changes waiting for approval, the week table with its materials and notes,
+ * and the syllabus import.
+ */
+export function CourseHome({
+  course,
+  keys,
+  providerLabel,
+  refresh,
+}: {
+  course: CourseHomeDetail;
+  keys: StoredKey[];
+  providerLabel: (name: string) => string;
+  refresh: () => Promise<void>;
+}) {
+  const [error, setError] = useState('');
+  const materialName = new Map(course.material_list.map((m) => [m.id, m.name]));
+  const notesOf = (ids: number[]) =>
+    course.jobs.filter(
+      (j) => j.kind === 'summary' && j.status === 'done' && j.material_ids.some((id) => ids.includes(id)),
+    );
+
+  const decide = async (change: DateChange, accept: boolean) => {
+    setError('');
+    try {
+      await (accept ? api.acceptChange(change.id) : api.rejectChange(change.id));
+      if (accept) await replanQuietly();
+      await refresh();
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  return (
+    <>
+      {error && <p className="error">{error}</p>}
       {course.changes.map((change) => (
         <section className="card" key={change.id}>
           <h2>일정 변경 제안</h2>
@@ -149,7 +184,7 @@ export function CourseHome({
         ) : (
           <ul className="list">
             {course.weeks.map((w) => (
-              <li className="row" key={w.week}>
+              <li className="row week-row" key={w.week}>
                 <span className="muted">
                   {w.week}주{w.date && ` · ${shortDay(w.date)}`}
                 </span>
@@ -157,7 +192,7 @@ export function CourseHome({
                   <span className="row-title">{w.topic || '주제 없음'}</span>
                   {w.question && <span className="muted">{w.question}</span>}
                 </span>
-                <span>
+                <span className="week-links">
                   {w.material_ids.map((id) =>
                     course.material_list.find((m) => m.id === id)?.kind === 'pdf' ? (
                       <a key={id} href={`#/materials/${id}`}>
@@ -174,28 +209,6 @@ export function CourseHome({
                       {j.result?.title || '노트'}
                     </a>
                   ))}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>시험·과제 일정</h2>
-        {course.events.length === 0 ? (
-          <p className="muted">일정이 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {course.events.map((e) => (
-              <li className="row" key={e.id}>
-                <span>
-                  <span className="badge">{EVENT_KINDS[e.kind]}</span> <span className="row-title">{e.title}</span>
-                  {scopeText(e) && <span className="muted">범위: {scopeText(e)}</span>}
-                </span>
-                <span className="muted">
-                  {when(e.date, e.time)}
-                  {e.date && ` · ${dDay(day, e.date)}`}
                 </span>
               </li>
             ))}
