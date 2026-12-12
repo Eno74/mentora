@@ -89,6 +89,8 @@ func storeError(err error) error {
 		return problem(http.StatusConflict, "limit_reached", "The limit for this kind of item is reached.")
 	case errors.Is(err, store.ErrFull):
 		return problem(http.StatusConflict, "storage_full", "The account's storage is full. Delete materials to make room.")
+	case errors.Is(err, store.ErrShared):
+		return problem(http.StatusConflict, "transcript_shared", "A transcript pairs this material with other PDFs of its course. Delete or split the transcript first.")
 	}
 	return err
 }

@@ -168,3 +168,20 @@ func TestMatchWeek(t *testing.T) {
 		t.Errorf("course without a week table: %+v", g)
 	}
 }
+
+// Without a week table only a week number written in the file is taken, as
+// an estimate.
+func TestEstimateWeek(t *testing.T) {
+	for _, x := range []struct {
+		f    File
+		want int
+	}{
+		{File{Name: "운영체제_3주차.pdf"}, 3},
+		{File{Name: "lecture.pdf", Text: "Week 7\nDeadlocks"}, 7},
+		{File{Name: "2026-03-24 수업자료.pdf"}, 0},
+	} {
+		if g := EstimateWeek(x.f); g.Week != x.want || (g.Week > 0 && !strings.Contains(g.Reason, "추정")) {
+			t.Errorf("%s: %+v, want week %d", x.f.Name, g, x.want)
+		}
+	}
+}

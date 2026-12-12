@@ -15,16 +15,9 @@ import {
   upcomingEvents,
 } from '../lib/courseBoard.ts';
 import { clock, dayOf, dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
+import { CATEGORY_TEXT, HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
 import { isActive, problemText } from '../lib/messages.ts';
-import type {
-  ChatSession,
-  CourseEvent,
-  CourseHomeDetail,
-  DateChange,
-  Job,
-  Meeting,
-  PlanItem,
-} from '../lib/model.ts';
+import type { ChatSession, CourseEvent, CourseHomeDetail, DateChange, Job, Meeting, PlanItem } from '../lib/model.ts';
 import { Glyph, type GlyphName } from '../lib/shell.tsx';
 import type { AddTab } from './AddDialog.tsx';
 import { replanQuietly } from './CourseInfoPages.tsx';
@@ -81,8 +74,7 @@ export function CourseHero({ course }: { course: CourseHomeDetail }) {
         (i): i is Extract<BoardItem, { kind: 'material' }> =>
           i.kind === 'material' && i.material.kind === 'pdf' && !studied.has(i.material.id),
       )?.material;
-  const resume =
-    lastMaterial && last ? `#/materials/${last.material_id}` : target ? `#/materials/${target.id}` : '';
+  const resume = lastMaterial && last ? `#/materials/${last.material_id}` : target ? `#/materials/${target.id}` : '';
 
   return (
     <section className="card course-hero">
@@ -150,11 +142,18 @@ function noteText(note: Job | undefined): string {
 function ItemRow({
   item,
   day,
+  course,
+  week,
   onMark,
+  refresh,
 }: {
   item: BoardItem;
   day: string;
+  course: CourseHomeDetail;
+  /** The week the row is shown in; 0: none. */
+  week: number;
   onMark: (item: BoardItem, done: boolean) => void;
+  refresh: () => Promise<void>;
 }) {
   if (item.kind === 'material') {
     const m = item.material;
@@ -162,6 +161,7 @@ function ItemRow({
       m.kind === 'pdf' ? `PDF ${m.pages}쪽` : '텍스트',
       m.kind === 'pdf' ? noteText(item.note) : '',
       item.transcripts.length > 0 ? `녹취 ${item.transcripts.length}개` : '',
+      m.category !== 'lecture' ? CATEGORY_TEXT[m.category] : '',
     ].filter(Boolean);
     return (
       <li className={item.studied ? 'item-row item-done' : 'item-row'}>
@@ -176,9 +176,12 @@ function ItemRow({
           ) : (
             <span className="row-title">{m.name}</span>
           )}
-          <span className="item-meta">{meta.join(' · ')}</span>
+          <span className="item-meta">
+            {meta.join(' · ')} <HandPlaced material={m} />
+          </span>
         </span>
         <Mark done={item.studied} label="공부함" onChange={(done) => onMark(item, done)} />
+        <MaterialMenu material={m} courseId={course.id} weeks={course.weeks} week={week} onChanged={refresh} />
       </li>
     );
   }
@@ -212,7 +215,9 @@ function ItemRow({
     );
   }
   const e = item.event;
-  const due = e.date ? `${e.kind === 'assignment' ? '마감 ' : ''}${when(e.date, e.time)} · ${dDay(day, e.date)}` : '날짜 미정';
+  const due = e.date
+    ? `${e.kind === 'assignment' ? '마감 ' : ''}${when(e.date, e.time)} · ${dDay(day, e.date)}`
+    : '날짜 미정';
   return (
     <li className={item.done ? 'item-row item-done' : 'item-row'}>
       <span className={`item-icon item-icon-${eventGlyph(e)}`}>
@@ -274,6 +279,8 @@ export function CourseBoard({
   const [statuses, setStatuses] = useState<ReadonlySet<ItemStatus>>(new Set());
   const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
 
+  const deleting = new Set(usePendingDeletes().map((p) => p.id));
+  useAfterDelete(refresh);
   const sections = boardSections(course);
   const filtering = types.size > 0 || statuses.size > 0;
   const shown = sections
@@ -396,7 +403,11 @@ export function CourseBoard({
               glyph="bell"
               side={
                 <span className="actions">
-                  <button type="button" className="button button-small button-primary" onClick={() => decide(change, true)}>
+                  <button
+                    type="button"
+                    className="button button-small button-primary"
+                    onClick={() => decide(change, true)}
+                  >
                     변경 승인
                   </button>
                   <button type="button" className="button button-small" onClick={() => decide(change, false)}>
@@ -475,9 +486,7 @@ export function CourseBoard({
                 }
               >
                 <span className="row-title">노트를 끝까지 만들지 못함</span>
-                <span className="item-meta">
-                  {course.material_list.find((m) => m.id === j.material_ids[0])?.name}
-                </span>
+                <span className="item-meta">{course.material_list.find((m) => m.id === j.material_ids[0])?.name}</span>
               </Alert>
             ))}
         </ul>
@@ -508,6 +517,10 @@ export function CourseBoard({
             {ITEM_STATUSES[s]}
           </button>
         ))}
+        <span className="chips-gap" aria-hidden="true" />
+        <a className="chip" href={`#/organize/${course.id}`}>
+          자동 정리
+        </a>
       </fieldset>
 
       {shown.some((s) => s.items.length > 0) && (
@@ -531,8 +544,15 @@ export function CourseBoard({
 
       {sections.length === 0 && (
         <p className="notice">
-          아직 주차도 자료도 없습니다. <button type="button" className="link-button" onClick={() => onAdd('syllabus')}>강의계획서</button>나{' '}
-          <button type="button" className="link-button" onClick={() => onAdd('material')}>강의자료</button>를 올려 보세요.
+          아직 주차도 자료도 없습니다.{' '}
+          <button type="button" className="link-button" onClick={() => onAdd('syllabus')}>
+            강의계획서
+          </button>
+          나{' '}
+          <button type="button" className="link-button" onClick={() => onAdd('material')}>
+            강의자료
+          </button>
+          를 올려 보세요.
         </p>
       )}
       {filtering && shown.length === 0 && <p className="muted">고른 조건에 맞는 항목이 없습니다.</p>}
@@ -574,7 +594,19 @@ export function CourseBoard({
                 {s.items.length === 0 ? (
                   <li className="muted week-empty">이 주에 올린 자료가 없습니다.</li>
                 ) : (
-                  s.items.map((item) => <ItemRow key={item.key} item={item} day={day} onMark={mark} />)
+                  s.items
+                    .filter((item) => item.kind !== 'material' || !deleting.has(item.material.id))
+                    .map((item) => (
+                      <ItemRow
+                        key={item.key}
+                        item={item}
+                        day={day}
+                        course={course}
+                        week={s.week}
+                        onMark={mark}
+                        refresh={refresh}
+                      />
+                    ))
                 )}
               </ul>
             )}
@@ -658,7 +690,8 @@ export function CourseAside({
           </ul>
         )}
         <p className="aside-more">
-          <a href={`#/courses/${courseId}/memory`}>메모리</a> · <a href={`#/courses/${courseId}/remarks`}>녹취 모아보기</a>
+          <a href={`#/courses/${courseId}/memory`}>메모리</a> ·{' '}
+          <a href={`#/courses/${courseId}/remarks`}>녹취 모아보기</a>
         </p>
       </section>
     </>

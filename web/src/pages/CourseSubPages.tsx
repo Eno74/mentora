@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dDay, today } from '../lib/dates.ts';
 import { MemorySection } from '../lib/Memory.tsx';
+import { HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
 import {
   dateTime,
   failureText,
@@ -114,7 +115,8 @@ export function CourseExamPage({ id }: { id: number }) {
             <h2>출제 경향 메모리</h2>
             {remarks.memories.length === 0 ? (
               <p className="muted">
-                없습니다. <a href={`#/courses/${id}/memory`}>메모리</a>에 "자료 밖 내용도 시험에 나옴" 같은 것을 적어 둘 수 있습니다.
+                없습니다. <a href={`#/courses/${id}/memory`}>메모리</a>에 "자료 밖 내용도 시험에 나옴" 같은 것을 적어 둘
+                수 있습니다.
               </p>
             ) : (
               <ul className="list">
@@ -151,6 +153,8 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
   const [provider, setProvider] = useState('');
   const [busy, setBusy] = useState(false);
   const [rated, setRated] = useState(false);
+  const deleting = new Set(usePendingDeletes().map((p) => p.id));
+  useAfterDelete(refresh);
   if (!course) return <CourseLoading error={error} />;
 
   const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
@@ -175,10 +179,6 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
       await api.setImportance(id, importance);
       setRated(true);
     });
-  const removeMaterial = (materialId: number, name: string) => {
-    if (!window.confirm(`자료 "${name}"을(를) 지울까요? 이 자료와 짝지은 수업 녹취도 함께 지워집니다.`)) return;
-    void act(() => api.deleteMaterial(materialId));
-  };
   const summarize = (event: FormEvent) => {
     event.preventDefault();
     void act(async () => {
@@ -226,42 +226,53 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
 
       <section className="card">
         <h2>자료와 노트</h2>
-        <p className="muted help">고른 자료로 요약 노트를 만들 수 있습니다. 강의 노트는 강의 화면에서 만듭니다.</p>
+        <p className="muted help">
+          고른 자료로 요약 노트를 만들 수 있습니다. 강의 노트는 강의 화면에서 만듭니다.{' '}
+          <a href={`#/organize/${id}`}>자동 정리</a>
+        </p>
         {course.material_list.length === 0 ? (
           <p className="muted">아직 올린 자료가 없습니다.</p>
         ) : (
           <ul className="list">
-            {course.material_list.map((m) => (
-              <li key={m.id} className="row">
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={selected.has(m.id)}
-                    onChange={() =>
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        if (!next.delete(m.id)) next.add(m.id);
-                        return next;
-                      })
-                    }
-                  />
-                  <span>
-                    <span className="row-title">{m.name}</span>
-                    <span className="muted">{materialSummary(m)}</span>
+            {course.material_list
+              .filter((m) => !deleting.has(m.id))
+              .map((m) => (
+                <li key={m.id} className="row">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(m.id)}
+                      onChange={() =>
+                        setSelected((current) => {
+                          const next = new Set(current);
+                          if (!next.delete(m.id)) next.add(m.id);
+                          return next;
+                        })
+                      }
+                    />
+                    <span>
+                      <span className="row-title">{m.name}</span>
+                      <span className="muted">
+                        {materialSummary(m)} <HandPlaced material={m} />
+                      </span>
+                    </span>
+                  </label>
+                  <span className="actions">
+                    {m.kind === 'pdf' && (
+                      <a className="button button-quiet" href={`#/materials/${m.id}`}>
+                        강의 보기
+                      </a>
+                    )}
+                    <MaterialMenu
+                      material={m}
+                      courseId={id}
+                      weeks={course.weeks}
+                      week={course.weeks.find((w) => w.material_ids.includes(m.id))?.week ?? 0}
+                      onChanged={refresh}
+                    />
                   </span>
-                </label>
-                <span className="actions">
-                  {m.kind === 'pdf' && (
-                    <a className="button button-quiet" href={`#/materials/${m.id}`}>
-                      강의 보기
-                    </a>
-                  )}
-                  <button type="button" className="button button-quiet" onClick={() => removeMaterial(m.id, m.name)}>
-                    지우기
-                  </button>
-                </span>
-              </li>
-            ))}
+                </li>
+              ))}
           </ul>
         )}
         {keys.length === 0 ? (

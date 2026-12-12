@@ -686,6 +686,12 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 	switch sorting.Kind(v.Kind) {
 	case sorting.Material:
 		m := store.NewMaterial{Name: it.Name, Size: it.Size, SHA256: it.SHA256}
+		if v.CourseBy == "user" {
+			m.CourseBy = "user"
+		}
+		if v.WeekBy == "user" {
+			m.WeekBy = "user"
+		}
 		if it.Format == "pdf" {
 			text, err := us.InboxText(ctx, it.ID)
 			if err != nil {

@@ -323,6 +323,12 @@ type Material struct {
 	Chars     int
 	Tokens    int
 	CreatedAt int64
+	// Category is what the student says the file is: "lecture",
+	// "transcript", "syllabus" or "other".
+	Category string
+	// CourseBy and WeekBy are "user" when the student placed the material in
+	// its course or week by hand, "" otherwise.
+	CourseBy, WeekBy string
 }
 
 // NewMaterial is a file that has been stored on disk and turned into text.
@@ -337,13 +343,16 @@ type NewMaterial struct {
 	Tokens    int
 	Text      string
 	SHA256    string // hex, of the original
+	// CourseBy and WeekBy: "user" when the student chose the course or the week.
+	CourseBy, WeekBy string
 }
 
-const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at`
+const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at, category, course_by, week_by`
 
 func scanMaterial(row interface{ Scan(...any) error }, extra ...any) (Material, error) {
 	var m Material
-	dest := append([]any{&m.ID, &m.CourseID, &m.Name, &m.Kind, &m.Size, &m.Pages, &m.TextPages, &m.Chars, &m.Tokens, &m.CreatedAt}, extra...)
+	dest := append([]any{&m.ID, &m.CourseID, &m.Name, &m.Kind, &m.Size, &m.Pages, &m.TextPages, &m.Chars, &m.Tokens, &m.CreatedAt,
+		&m.Category, &m.CourseBy, &m.WeekBy}, extra...)
 	return m, row.Scan(dest...)
 }
 
@@ -383,9 +392,9 @@ func insertMaterial(ctx context.Context, tx tenant.DB, courseID int64, m NewMate
 	if stored+m.Size > MaxAccountBytes {
 		return Material{}, ErrFull
 	}
-	return scanMaterial(tx.QueryRow(ctx, `INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, sha256, created_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING `+materialColumns,
-		courseID, m.Name, m.Kind, m.File, m.Size, m.Pages, m.TextPages, m.Chars, m.Tokens, m.Text, m.SHA256, now()))
+	return scanMaterial(tx.QueryRow(ctx, `INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, sha256, course_by, week_by, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING `+materialColumns,
+		courseID, m.Name, m.Kind, m.File, m.Size, m.Pages, m.TextPages, m.Chars, m.Tokens, m.Text, m.SHA256, m.CourseBy, m.WeekBy, now()))
 }
 
 // Materials lists the materials of the user's course, oldest first.

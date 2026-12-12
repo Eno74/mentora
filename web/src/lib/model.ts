@@ -73,6 +73,49 @@ export interface Material {
   text_pages: number;
   chars: number;
   created_at: number;
+  /** What the student says the file is. */
+  category: MaterialCategory;
+  /** "user" when the student placed it in its course or week by hand; automatic sorting leaves it alone. */
+  course_by: '' | 'user';
+  week_by: '' | 'user';
+}
+
+export type MaterialCategory = 'lecture' | 'transcript' | 'syllabus' | 'other';
+
+/** What deleting a material deletes with it. */
+export interface MaterialDependents {
+  notes: number;
+  transcripts: number;
+  chats: number;
+}
+
+/** A change of the ⋯ menu; a field left out stays as it is. Week 0 is no week. */
+export interface MaterialEdit {
+  name?: string;
+  category?: MaterialCategory;
+  course_id?: number;
+  week?: number;
+}
+
+/** Where "자동 정리" would put a material. locked: placed by hand. estimated: no week table, read off the file. */
+export interface Proposal {
+  material_id: number;
+  name: string;
+  from_course: number;
+  from_week: number;
+  to_course: number;
+  to_week: number;
+  reason: string;
+  confidence: number;
+  locked: boolean;
+  estimated: boolean;
+}
+
+export interface Organizing {
+  proposals: Proposal[];
+  courses: InboxCourse[];
+  /** When the sorting that can be undone ran; 0: none. */
+  undo_at: number;
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed';

@@ -1471,6 +1471,11 @@ a.row-title:hover {
   border-top: 1px solid var(--border);
 }
 
+/* A material row has its ⋯ menu after the mark. */
+.item-row:has(> .item-menu) {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
 .item-done .row-title {
   color: var(--muted);
 }
@@ -3086,4 +3091,106 @@ html.resizing * {
   margin: 0.4rem 0 0;
   padding: 0.35rem 0.5rem;
   font-size: 0.8125rem;
+}
+
+/* A material's ⋯ menu: a small dialog beside the list on a wide screen, a sheet at the bottom on a phone. */
+.item-menu {
+  min-width: 2.25rem;
+  padding-inline: 0.5rem;
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.material-menu {
+  width: min(22rem, calc(100vw - 2rem));
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  word-break: keep-all;
+}
+
+.material-menu::backdrop {
+  background: rgb(0 0 0 / 0.25);
+}
+
+.material-menu-title {
+  margin: 0 0 0.5rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.material-menu-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.menu-item-danger {
+  color: var(--danger);
+}
+
+.material-menu-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+@media (max-width: 40rem) {
+  .material-menu {
+    width: 100%;
+    max-width: none;
+    margin: auto 0 0;
+    border-radius: var(--radius-l) var(--radius-l) 0 0;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+}
+
+.hand-placed {
+  margin-left: 0.25rem;
+  color: var(--accent);
+}
+
+.undo-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  z-index: 45;
+  display: grid;
+  gap: 0.5rem;
+  transform: translateX(-50%);
+}
+
+.undo-toast {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.6rem 0.5rem 1rem;
+  border-radius: var(--radius-m);
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.undo-toast .button {
+  color: var(--surface);
 }

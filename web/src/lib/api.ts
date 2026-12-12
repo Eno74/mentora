@@ -24,6 +24,9 @@ import type {
   LectureNote,
   LocalCli,
   Material,
+  MaterialDependents,
+  MaterialEdit,
+  Organizing,
   Planner,
   PlannerSettings,
   ReadingPlace,
@@ -224,6 +227,14 @@ export const api = {
     return send<Material>('POST', `/api/courses/${courseId}/materials`, form);
   },
   deleteMaterial: (id: number) => send<void>('DELETE', `/api/materials/${id}`),
+  /** The ⋯ menu: a course or week set here is the student's own, which automatic sorting leaves alone. */
+  editMaterial: (id: number, edit: MaterialEdit) => json<Material>('PATCH', `/api/materials/${id}`, edit),
+  materialDependents: (id: number) => send<MaterialDependents>('GET', `/api/materials/${id}/dependents`),
+  /** Where the materials of a course (or, without one, every material) belong, without a model. */
+  organize: (courseId?: number) => send<Organizing>('GET', `/api/organize${courseId ? `?course=${courseId}` : ''}`),
+  applyOrganize: (moves: { material_id: number; course_id: number; week: number }[]) =>
+    json<void>('POST', '/api/organize/apply', { moves }),
+  undoOrganize: () => send<{ restored: number }>('POST', '/api/organize/undo'),
   material: (id: number) => send<MaterialDetail>('GET', `/api/materials/${id}`),
   /** The original PDF, as bytes for the page's own viewer. */
   materialFile: async (id: number): Promise<ArrayBuffer> => {

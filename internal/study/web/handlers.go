@@ -138,10 +138,15 @@ type materialView struct {
 	TextPages int    `json:"text_pages"`
 	Chars     int    `json:"chars"`
 	CreatedAt int64  `json:"created_at"`
+	// Category is what the student says it is; CourseBy and WeekBy are "user"
+	// when they placed it by hand.
+	Category string `json:"category"`
+	CourseBy string `json:"course_by"`
+	WeekBy   string `json:"week_by"`
 }
 
 func viewMaterial(m store.Material) materialView {
-	return materialView{m.ID, m.Name, m.Kind, m.Size, m.Pages, m.TextPages, m.Chars, m.CreatedAt}
+	return materialView{m.ID, m.Name, m.Kind, m.Size, m.Pages, m.TextPages, m.Chars, m.CreatedAt, m.Category, m.CourseBy, m.WeekBy}
 }
 
 type jobError struct {

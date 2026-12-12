@@ -22,6 +22,8 @@ export type Route =
   | { page: 'settings' }
   /** Dropped files waiting to be confirmed and applied. */
   | { page: 'inbox' }
+  /** "자동 정리" of the materials already uploaded: of one course, or with no id of every course. */
+  | { page: 'organize'; id?: number }
   | { page: 'missing' };
 
 const ID = /^[1-9]\d{0,15}$/;
@@ -34,6 +36,7 @@ export function parseRoute(hash: string): Route {
   if (rawId === undefined) {
     if (head === 'settings') return { page: 'settings' };
     if (head === 'inbox') return { page: 'inbox' };
+    if (head === 'organize') return { page: 'organize' };
     if (head === 'planner') return { page: 'planner' };
     if (head === 'calendar') return { page: 'calendar' };
     if (head === 'timetable') return { page: 'timetable' };
@@ -41,6 +44,9 @@ export function parseRoute(hash: string): Route {
   if (head === 'planner' && parts.length === 2) {
     if (rawId === 'replan') return { page: 'replan' };
     if (rawId === 'time') return { page: 'time' };
+  }
+  if (head === 'organize' && rawId !== undefined && ID.test(rawId) && rest.length === 0) {
+    return { page: 'organize', id: Number(rawId) };
   }
   if (head === 'materials' && rawId !== undefined && ID.test(rawId)) {
     if (rest.length === 0) return { page: 'material', id: Number(rawId) };

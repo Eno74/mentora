@@ -80,6 +80,9 @@ export function CoursesPage({ config }: { config: Config }) {
         <button type="submit" className="button button-primary" disabled={busy}>
           과목 만들기
         </button>
+        <a className="button" href="#/organize">
+          전체 자동 정리
+        </a>
         <a className="button" href="#/timetable">
           에타 시간표 링크로 가져오기
         </a>
