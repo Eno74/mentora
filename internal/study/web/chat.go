@@ -16,6 +16,7 @@ import (
 // request that asks it, streamed as JSON lines (application/x-ndjson):
 //
 //	{"type":"question","message":{...}}   the question as saved
+//	{"type":"suggestion","suggestion":{...}} a memory proposed from the question (the student asked to keep something in mind)
 //	{"type":"text","text":"..."}          a piece of the answer, as it is written
 //	{"type":"answer","message":{...}}     the answer as saved: done, stopped or failed
 //	{"type":"error","code":"..."}         the stream broke off; nothing more follows
@@ -319,10 +320,11 @@ func (s *Server) retryChat(w http.ResponseWriter, r *http.Request, a account) {
 }
 
 type chatEvent struct {
-	Type    string           `json:"type"`
-	Message *chatMessageView `json:"message,omitempty"`
-	Text    string           `json:"text,omitempty"`
-	Code    string           `json:"code,omitempty"`
+	Type       string                `json:"type"`
+	Message    *chatMessageView      `json:"message,omitempty"`
+	Suggestion *memorySuggestionView `json:"suggestion,omitempty"`
+	Text       string                `json:"text,omitempty"`
+	Code       string                `json:"code,omitempty"`
 }
 
 // streamAnswer runs one answer and streams it. The stream starts with the
@@ -351,6 +353,10 @@ func (s *Server) streamAnswer(w http.ResponseWriter, run func(study.ChatStream) 
 			send(chatEvent{Type: "question", Message: &v})
 		},
 		Text: func(t string) { send(chatEvent{Type: "text", Text: t}) },
+		Suggestion: func(sg store.MemorySuggestion) {
+			v := viewSuggestion(sg)
+			send(chatEvent{Type: "suggestion", Suggestion: &v})
+		},
 	})
 	if err != nil {
 		if !started {

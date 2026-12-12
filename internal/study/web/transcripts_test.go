@@ -73,6 +73,7 @@ type placer struct {
 	rejected []string
 	fail     bool
 	wrong    bool
+	memory   string // what the model proposes to remember
 }
 
 var paragraphHead = regexp.MustCompile(`--- paragraph (\d+)[^\n]*?(?:, page (\d+)|, one of pages (\d+) to (\d+)) ---`)
@@ -101,7 +102,7 @@ func (m *placer) provider(string, string) (llm.Provider, error) {
 			placed = append(placed, map[string]any{"paragraph": seq, "page": page, "kind": "extra"})
 		}
 		m.wrong = false
-		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"placed": placed})), nil
+		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"placed": placed, "memory": m.memory})), nil
 	}), nil
 }
 
@@ -210,6 +211,9 @@ func TestTranscriptPlacementJob(t *testing.T) {
 
 	refused(t, "no key", alice.do(http.MethodPost, fmt.Sprintf("/api/transcripts/%d/place", v.ID), map[string]string{"provider": "anthropic"}), http.StatusConflict, "key_missing")
 	alice.key("anthropic", testKey("alice"))
+	alice.remember(course, "exam", "자료 밖 내용도 출제됨")
+	alice.remember(course, "note_rule", "용어는 영어 병기")
+	model.memory = "수업 중 설명도 시험에 나온다고 함"
 
 	started := expect[transcriptView](t, alice.do(http.MethodPost, fmt.Sprintf("/api/transcripts/%d/place", v.ID), map[string]string{"provider": "anthropic"}), http.StatusOK)
 	if started.Status != "queued" && started.Status != "running" {
@@ -254,6 +258,15 @@ func TestTranscriptPlacementJob(t *testing.T) {
 	if !strings.Contains(last, "=== page 2 ===") || !strings.Contains(last, "리눅스") {
 		t.Errorf("the model was given:\n%s", last)
 	}
+	// With the course's memory about the exam, and only that.
+	if !strings.Contains(last, "=== memory ===\nThis course:\n- [exam] 자료 밖 내용도 출제됨\n=== end of memory ===") || strings.Contains(last, "영어 병기") {
+		t.Errorf("the memory the model was given:\n%s", last)
+	}
+	// What the model noticed is proposed, not remembered.
+	list := alice.memories(course)
+	if len(list.Memories) != 2 || len(list.Suggestions) != 1 || list.Suggestions[0].Text != model.memory || list.Suggestions[0].Source != "transcript" || list.Suggestions[0].Kind != "exam" {
+		t.Errorf("memories after the job: %+v", list)
+	}
 	for _, task := range model.tasks {
 		for _, name := range fakeStudents {
 			if strings.Contains(task, name) {
@@ -264,7 +277,6 @@ func TestTranscriptPlacementJob(t *testing.T) {
 	refused(t, "place a finished transcript", alice.do(http.MethodPost, fmt.Sprintf("/api/transcripts/%d/place", v.ID), map[string]string{"provider": "anthropic"}), http.StatusConflict, "transcript_busy")
 
 	// The course's collection: what is not in the material, what is about the exam.
-	expect[struct{}](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/off-material", course), map[string]string{"off_material": "자료 밖 내용도 출제됨"}), http.StatusNoContent)
 	type remark struct {
 		MaterialID   int64  `json:"material_id"`
 		MaterialName string `json:"material_name"`
@@ -274,22 +286,21 @@ func TestTranscriptPlacementJob(t *testing.T) {
 		Start        int64  `json:"start"`
 	}
 	type remarks struct {
-		OffMaterial string   `json:"off_material"`
-		Extra       []remark `json:"extra"`
-		Exam        []remark `json:"exam"`
+		Memories []memoryView `json:"memories"`
+		Extra    []remark     `json:"extra"`
+		Exam     []remark     `json:"exam"`
 	}
 	r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK)
-	if r.OffMaterial != "자료 밖 내용도 출제됨" || len(r.Exam) != 1 || len(r.Extra) != pending {
+	if len(r.Memories) != 1 || r.Memories[0].Text != "자료 밖 내용도 출제됨" || len(r.Exam) != 1 || len(r.Extra) != pending {
 		t.Fatalf("remarks: %+v", r)
 	}
 	if x := r.Exam[0]; x.MaterialID != material || x.MaterialName != "week1.pdf" || x.Page != 2 || x.Start != 45000 || !strings.Contains(x.Text, "시험에 꼭 나옵니다") {
 		t.Fatalf("exam remark: %+v", x)
 	}
 	type courseBody struct {
-		OffMaterial string           `json:"off_material"`
 		Transcripts []transcriptView `json:"transcripts"`
 	}
-	if c := expect[courseBody](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d", course), nil), http.StatusOK); c.OffMaterial != r.OffMaterial || len(c.Transcripts) != 1 || c.Transcripts[0].Status != "done" {
+	if c := expect[courseBody](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d", course), nil), http.StatusOK); len(c.Transcripts) != 1 || c.Transcripts[0].Status != "done" {
 		t.Fatalf("course: %+v", c)
 	}
 
@@ -317,7 +328,6 @@ func TestIsolationTranscripts(t *testing.T) {
 		{http.MethodPost, fmt.Sprintf("/api/transcripts/%d/place", v.ID), map[string]string{"provider": "anthropic"}},
 		{http.MethodDelete, fmt.Sprintf("/api/transcripts/%d", v.ID), nil},
 		{http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil},
-		{http.MethodPut, fmt.Sprintf("/api/courses/%d/off-material", course), map[string]string{"off_material": "x"}},
 	} {
 		refused(t, "bob: "+r.method+" "+r.path, bob.do(r.method, r.path, r.body), http.StatusNotFound, "not_found")
 	}

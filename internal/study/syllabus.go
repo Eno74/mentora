@@ -65,7 +65,9 @@ Take only what the input says; leave a field empty (or 0, or an empty list) wher
 - meetings are the weekly class times of this course. A timetable may show several courses: take only the times of the course named in the task, matching its name loosely; if none matches, leave meetings empty.
 - weeks is the week-by-week plan; events are exams, quizzes and assignments with their dates. For an exam give its scope as a range of weeks when the syllabus says which weeks, and in its own words in scope_text.
 - grading lists the parts of the grade with their percentages.
-Write overview, topics and questions in the language of the syllabus.`,
+Write overview, topics and questions in the language of the syllabus.
+
+` + memoryRule + ` Use it only to read the input better; take the course's information from the input alone.`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"title", "overview", "textbook", "grading", "meetings", "weeks", "events"},
@@ -228,7 +230,14 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
 	}
 	heading, _ := json.Marshal(map[string]string{"course": course.Name, "today": in.Today, "file": im.Name})
+	memory, err := s.memory(ctx, us, in.CourseID, "exam", "other")
+	if err != nil {
+		return nil, err
+	}
 	task := string(heading) + "\n"
+	if memory != "" {
+		task += memory + "\n\n"
+	}
 	var images []llm.Image
 	if im.Kind == "image" {
 		task += "The input is the attached picture."

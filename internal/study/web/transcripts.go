@@ -243,18 +243,23 @@ func (s *Server) getRemarks(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read course", err)
 		return
 	}
-	note, err := a.us.OffMaterial(r.Context(), id)
+	memories, err := a.us.ActiveMemories(r.Context(), id)
 	if err != nil {
-		fail(w, "read off-material note", err)
+		fail(w, "read memories", err)
 		return
 	}
 	out := struct {
-		CourseID    int64        `json:"course_id"`
-		CourseName  string       `json:"course_name"`
-		OffMaterial string       `json:"off_material"`
-		Extra       []remarkView `json:"extra"`
-		Exam        []remarkView `json:"exam"`
-	}{CourseID: c.ID, CourseName: c.Name, OffMaterial: note}
+		CourseID   int64        `json:"course_id"`
+		CourseName string       `json:"course_name"`
+		Memories   []memoryView `json:"memories"` // what the student remembers about the exam
+		Extra      []remarkView `json:"extra"`
+		Exam       []remarkView `json:"exam"`
+	}{CourseID: c.ID, CourseName: c.Name, Memories: []memoryView{}}
+	for _, m := range memories {
+		if m.Kind == "exam" {
+			out.Memories = append(out.Memories, viewMemory(m))
+		}
+	}
 	for _, kind := range []string{"extra", "exam"} {
 		list, err := a.us.Remarks(r.Context(), id, kind)
 		if err != nil {
@@ -272,22 +277,4 @@ func (s *Server) getRemarks(w http.ResponseWriter, r *http.Request, a account) {
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) putOffMaterial(w http.ResponseWriter, r *http.Request, a account) {
-	id, ok := pathID(w, r, "id")
-	if !ok {
-		return
-	}
-	var in struct {
-		OffMaterial string `json:"off_material"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	if err := s.svc.SetOffMaterial(r.Context(), a.us, id, in.OffMaterial); err != nil {
-		fail(w, "save off-material note", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

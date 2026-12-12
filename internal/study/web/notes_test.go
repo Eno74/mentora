@@ -112,7 +112,10 @@ func TestLectureNoteFromPDFToPageMappedBlocks(t *testing.T) {
 	e := newEnv(t, func(o *options) { o.provider = model.provider })
 	alice := e.signIn("alice@example.com")
 	course := alice.course("Operating Systems")
-	expect[struct{}](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/note-rules", course), map[string]string{"note_rules": "Use 반말."}), http.StatusNoContent)
+	alice.remember(course, "note_rule", "Use 반말.")
+	alice.remember(0, "other", "Answer briefly.")
+	off := alice.remember(course, "note_rule", "Never mind this one.")
+	expect[memoryView](t, alice.do(http.MethodPut, fmt.Sprintf("/api/memories/%d", off.ID), map[string]any{"course_id": course, "kind": "note_rule", "text": off.Text, "enabled": false}), http.StatusOK)
 	material := alice.pdf(course, "week1.pdf", handout())
 	alice.key("anthropic", testKey("alice"))
 
@@ -140,7 +143,8 @@ func TestLectureNoteFromPDFToPageMappedBlocks(t *testing.T) {
 	}
 	// The model was told what was covered and what the course asks for.
 	task := model.runs()[0]
-	for _, want := range []string{"[[covered: process]]", "[[covered: registers]]", "**a program in execution**", "Use 반말.", "pages 1 to 3 of 3"} {
+	for _, want := range []string{"[[covered: process]]", "[[covered: registers]]", "**a program in execution**", "pages 1 to 3 of 3",
+		"=== memory ===\nThis course:\n- [note rule] Use 반말.\nEvery course:\n- [preference] Answer briefly.\n=== end of memory ==="} {
 		if !strings.Contains(task, want) {
 			t.Errorf("the model was not given %q:\n%s", want, task)
 		}
@@ -254,12 +258,9 @@ func TestIsolationLectureNotes(t *testing.T) {
 		{http.MethodPost, fmt.Sprintf("/api/materials/%d/notes", material)},
 		{http.MethodGet, fmt.Sprintf("/api/notes/%d", note.ID)},
 		{http.MethodPost, fmt.Sprintf("/api/notes/%d/resume", note.ID)},
-		{http.MethodPut, fmt.Sprintf("/api/courses/%d/note-rules", course)},
 	} {
 		var body any
 		switch {
-		case strings.HasSuffix(r.path, "rules"):
-			body = map[string]string{"note_rules": "x"}
 		case r.method == http.MethodPost:
 			body = map[string]string{"provider": "anthropic"}
 		}

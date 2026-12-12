@@ -255,25 +255,13 @@ func (s *Server) getCourse(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read course information", err)
 		return
 	}
-	rules, err := a.us.NoteRules(r.Context(), id)
-	if err != nil {
-		fail(w, "read note rules", err)
-		return
-	}
-	offMaterial, err := a.us.OffMaterial(r.Context(), id)
-	if err != nil {
-		fail(w, "read off-material note", err)
-		return
-	}
 	out := struct {
 		courseView
-		NoteRules    string           `json:"note_rules"`
-		OffMaterial  string           `json:"off_material"`
 		MaterialList []materialView   `json:"material_list"`
 		Transcripts  []transcriptView `json:"transcripts"`
 		Jobs         []jobView        `json:"jobs"`
 		study.CourseHome
-	}{courseView: viewCourse(c), NoteRules: rules, OffMaterial: offMaterial, CourseHome: home, MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
+	}{courseView: viewCourse(c), CourseHome: home, MaterialList: make([]materialView, len(materials)), Jobs: make([]jobView, len(jobs))}
 	err = s.snapshot(r.Context(), a, func(us *store.UserStore, q *queue.UserQueue) error {
 		transcripts, err := us.CourseTranscripts(r.Context(), id)
 		if err != nil {

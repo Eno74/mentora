@@ -12,33 +12,6 @@ import (
 // that is already finished, a part written twice).
 var ErrConflict = errors.New("store: conflicting change")
 
-// NoteRules returns the note rules of the user's course, "" when none were
-// written. ErrNotFound when the course is not the user's.
-func (u *UserStore) NoteRules(ctx context.Context, courseID int64) (string, error) {
-	var rules string
-	err := u.db.QueryRow(ctx, `SELECT COALESCE((SELECT s.note_rules FROM course_settings s WHERE s.user_id = c.user_id AND s.course_id = c.id), '')
-		FROM courses c WHERE c.user_id = ?1 AND c.id = ?2`, courseID).Scan(&rules)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	return rules, err
-}
-
-// SetNoteRules stores the note rules of the user's course.
-func (u *UserStore) SetNoteRules(ctx context.Context, courseID int64, rules string) error {
-	res, err := u.db.Exec(ctx, `INSERT INTO course_settings (user_id, course_id, note_rules, updated_at)
-		SELECT ?1, c.id, ?3, ?4 FROM courses c WHERE c.user_id = ?1 AND c.id = ?2
-		ON CONFLICT (user_id, course_id) DO UPDATE SET note_rules = excluded.note_rules, updated_at = excluded.updated_at`,
-		courseID, rules, now())
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // MaterialFile returns the user's material and the name of its stored file.
 func (u *UserStore) MaterialFile(ctx context.Context, id int64) (Material, string, error) {
 	var file string
@@ -60,7 +33,7 @@ type LectureNote struct {
 	Title        string
 	Provider     string
 	Model        string
-	Rules        string
+	Rules        string // the memory it was started with, as the model reads it (study.memoryBlock)
 	InputTokens  int
 	OutputTokens int
 	CreatedAt    int64

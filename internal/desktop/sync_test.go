@@ -559,8 +559,8 @@ func TestSyncCarriesCourseInformationAndThePlan(t *testing.T) {
 	}
 }
 
-// Lecture notes, their versions and page-mapped blocks, and the course's note
-// rules travel with the course.
+// Lecture notes, their versions and page-mapped blocks, and the memories and
+// memory suggestions of the course and of every course travel.
 func TestSyncCarriesLectureNotes(t *testing.T) {
 	g := gdrivetest.New(t)
 	token := connect(t, g)
@@ -568,8 +568,16 @@ func TestSyncCarriesLectureNotes(t *testing.T) {
 	a := newDevice(t, "desk-a")
 	course := a.course("통계학")
 	pdf := a.material(course, "week6.txt", "Standard error and sampling, week 6 of the lecture.")
-	if err := a.us.SetNoteRules(ctx, course, "용어는 영어 병기"); err != nil {
-		t.Fatal(err)
+	for _, m := range []store.Memory{
+		{CourseID: course, Kind: "note_rule", Text: "용어는 영어 병기", Source: "user", Enabled: true},
+		{Kind: "other", Text: "답은 짧게", Source: "chat", Enabled: false},
+	} {
+		if _, err := a.us.AddMemory(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, added, err := a.us.AddSuggestion(ctx, store.MemorySuggestion{CourseID: course, Kind: "exam", Text: "자료 밖도 출제", Source: "transcript", Origin: "1주차.srt"}); err != nil || !added {
+		t.Fatal(added, err)
 	}
 	note, err := a.us.CreateLectureNote(ctx, pdf.ID, 2, "anthropic", "용어는 영어 병기", func(tenant.DB, int64) (int64, error) { return 0, nil })
 	if err != nil {
@@ -595,8 +603,14 @@ func TestSyncCarriesLectureNotes(t *testing.T) {
 	if err != nil || fmt.Sprint(got) != fmt.Sprint(blocks) {
 		t.Fatalf("b's blocks: %+v %v", got, err)
 	}
-	if rules, err := b.us.NoteRules(ctx, course); err != nil || rules != "용어는 영어 병기" {
-		t.Fatalf("b's rules: %q %v", rules, err)
+	if list, err := b.us.Memories(ctx, course); err != nil || len(list) != 1 || list[0].Text != "용어는 영어 병기" || list[0].Kind != "note_rule" || !list[0].Enabled {
+		t.Fatalf("b's course memories: %+v %v", list, err)
+	}
+	if list, err := b.us.Memories(ctx, 0); err != nil || len(list) != 1 || list[0].Text != "답은 짧게" || list[0].Source != "chat" || list[0].Enabled {
+		t.Fatalf("b's memories for every course: %+v %v", list, err)
+	}
+	if list, err := b.us.Suggestions(ctx, course); err != nil || len(list) != 1 || list[0].Origin != "1주차.srt" {
+		t.Fatalf("b's suggestions: %+v %v", list, err)
 	}
 }
 
@@ -629,8 +643,7 @@ func TestPullOfACopyWithoutCourseNumbers(t *testing.T) {
 	}
 }
 
-// Class transcripts, their placed paragraphs and the course's note on
-// off-material questions travel with the course.
+// Class transcripts and their placed paragraphs travel with the course.
 func TestSyncCarriesTranscripts(t *testing.T) {
 	g := gdrivetest.New(t)
 	token := connect(t, g)
@@ -638,9 +651,6 @@ func TestSyncCarriesTranscripts(t *testing.T) {
 	a := newDevice(t, "desk-a")
 	course := a.course("운영체제")
 	m := a.material(course, "week1.txt", "Processes and threads, week 1 of the lecture.")
-	if err := a.us.SetOffMaterial(ctx, course, "자료 밖 내용도 출제됨"); err != nil {
-		t.Fatal(err)
-	}
 	paragraphs := []store.TranscriptParagraph{
 		{Seq: 1, Start: 1000, End: 9000, Text: "PCB 구성은 시험에 나옵니다", Page: 1, Kind: "exam", Decided: "text", From: 1, To: 1},
 		{Seq: 2, Start: -1, End: -1, Text: "리눅스를 처음 깔았을 때 이야기", Page: 1, Kind: "extra", Decided: "pending", From: 1, To: 2},
@@ -665,8 +675,55 @@ func TestSyncCarriesTranscripts(t *testing.T) {
 	if err != nil || fmt.Sprint(items) != fmt.Sprint(paragraphs) {
 		t.Fatalf("b's paragraphs: %+v %v", items, err)
 	}
-	if note, err := b.us.OffMaterial(ctx, course); err != nil || note != "자료 밖 내용도 출제됨" {
-		t.Fatalf("b's note: %q %v", note, err)
+}
+
+// A copy from a version of the app before memories brings the note rules and
+// the note on off-material questions of its courses as memories, one a line.
+func TestPullOfACopyWithCourseSettings(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+	a := newDevice(t, "desk-a")
+	course := a.course("통계학")
+	other := a.course("운영체제")
+	for _, stmt := range []string{
+		`DROP TABLE memories`, `DROP TABLE memory_suggestions`,
+		`CREATE TABLE course_settings (user_id INTEGER NOT NULL, course_id INTEGER NOT NULL, note_rules TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL, off_material TEXT NOT NULL DEFAULT '', PRIMARY KEY (user_id, course_id))`,
+	} {
+		if _, err := a.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.db.Exec(`INSERT INTO course_settings VALUES (?, ?, ?, 5, ?), (?, ?, '', 6, '')`,
+		a.user.ID, course, "- 용어는 영어 병기\n\n시험에 나온다고 한 곳 표시", "자료 밖 내용도 출제됨", a.user.ID, other); err != nil {
+		t.Fatal(err)
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	list, err := b.us.Memories(ctx, course)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range list {
+		got = append(got, m.Kind+": "+m.Text)
+		if m.Source != "user" || !m.Enabled || m.UpdatedAt != 5 {
+			t.Errorf("memory: %+v", m)
+		}
+	}
+	slices.Sort(got)
+	if want := []string{"exam: 자료 밖 내용도 출제됨", "note_rule: 시험에 나온다고 한 곳 표시", "note_rule: 용어는 영어 병기"}; !slices.Equal(got, want) {
+		t.Fatalf("b's memories: %q, want %q", got, want)
+	}
+	if list, err := b.us.Memories(ctx, other); err != nil || len(list) != 0 {
+		t.Fatalf("the other course: %+v %v", list, err)
 	}
 }
 
