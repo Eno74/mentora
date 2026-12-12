@@ -108,6 +108,12 @@ const glyphs = {
   ),
   chat: <path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z" />,
   memory: <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3M5 5l2 2M13 13l2 2M15 5l-2 2M7 13l-2 2" />,
+  video: (
+    <>
+      <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
+      <path d="M8.5 7.5v5l4-2.5z" />
+    </>
+  ),
   check: <path d="M5 10.5l3.2 3.2L15 7" />,
   chevron: <path d="M6 8l4 4 4-4" />,
   plus: <path d="M10 4.5v11M4.5 10h11" />,

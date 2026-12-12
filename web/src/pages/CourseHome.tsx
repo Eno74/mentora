@@ -198,6 +198,19 @@ function ItemRow({
       </li>
     );
   }
+  if (item.kind === 'video') {
+    return (
+      <li className="item-row">
+        <span className="item-icon">
+          <Glyph name="video" />
+        </span>
+        <span className="item-body">
+          <span className="row-title">{item.video.title}</span>
+          <span className="item-meta">온라인 강의 · 학교 LMS에서 보기(출석은 학교 LMS에서만 인정)</span>
+        </span>
+      </li>
+    );
+  }
   const e = item.event;
   const due = e.date ? `${e.kind === 'assignment' ? '마감 ' : ''}${when(e.date, e.time)} · ${dDay(day, e.date)}` : '날짜 미정';
   return (

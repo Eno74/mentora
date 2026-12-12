@@ -533,6 +533,7 @@ function CourseChoices({
                   {c.code || c.professor ? ' · ' : ''}
                   자료 {c.files}개{c.imported > 0 ? ` (가져옴 ${c.imported})` : ''}
                 </span>
+                {c.problem && <span className="error">이 과목은 건너뛰었습니다: {lmsProblemText(c.problem)}</span>}
               </span>
             </label>
             <label className="field">

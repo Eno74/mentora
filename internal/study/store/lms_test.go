@@ -53,7 +53,7 @@ func TestScheduledLMS(t *testing.T) {
 	}
 }
 
-// 011 turns the old interval into a schedule: a week or more is weekly on
+// 011_lms_schedule turns the old interval into a schedule: a week or more is weekly on
 // Monday, anything shorter daily, both at 06:00 Seoul time; the interval
 // column goes.
 func TestMigrationMovesTheIntervalToASchedule(t *testing.T) {
@@ -62,7 +62,7 @@ func TestMigrationMovesTheIntervalToASchedule(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	// The database as it was before 011.
+	// The database as it was before 011_lms_schedule.
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestMigrationMovesTheIntervalToASchedule(t *testing.T) {
 	}
 	entries, _ := fs.ReadDir(migrations, "migrations")
 	for _, e := range entries {
-		if e.Name() >= "011" {
+		if e.Name() >= "011_lms" {
 			break
 		}
 		body, _ := migrations.ReadFile("migrations/" + e.Name())
@@ -91,8 +91,20 @@ func TestMigrationMovesTheIntervalToASchedule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := db.Exec(`INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, status, week, created_at)
+		VALUES (1, 'c1', 'file', 'f1', '1주.pdf', 'imported', 1, 0)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Open(db); err != nil {
 		t.Fatal(err)
+	}
+	// 013 makes lms_items again to allow videos; what it held stays.
+	var title string
+	if err := db.QueryRow(`SELECT title FROM lms_items WHERE kind = 'file' AND lms_id = 'f1' AND week = 1`).Scan(&title); err != nil || title != "1주.pdf" {
+		t.Errorf("an item after 013: %q, %v", title, err)
+	}
+	if _, err := db.Exec(`INSERT INTO lms_items (user_id, lms_course, kind, lms_id, status, created_at) VALUES (1, 'c1', 'video', 'v1', 'new', 0)`); err != nil {
+		t.Errorf("a video after 013: %v", err)
 	}
 	rows, err := db.Query(`SELECT sync_weekday, sync_minute, time_zone FROM lms_connections ORDER BY user_id`)
 	if err != nil {

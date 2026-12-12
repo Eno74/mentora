@@ -61,6 +61,7 @@ function course(over: Partial<CourseHomeDetail> = {}): CourseHomeDetail {
     changes: [],
     marks: { materials: [], events: [] },
     last_place: null,
+    lms_videos: [],
     ...over,
   };
 }
@@ -86,6 +87,22 @@ describe('boardSections', () => {
     expect(w2?.items[0]?.types).toEqual(['material', 'transcript']);
     expect(w1?.items[0]?.active).toBe(true);
     expect(w1?.items[0]?.types).toEqual(['material']);
+  });
+
+  it('puts an LMS online lecture in its week, adding a week the table lacks', () => {
+    const c = course({
+      lms_videos: [
+        { week: 2, title: '2주 영상' },
+        { week: 4, title: '4주 영상' },
+        { week: 0, title: '주차 없는 영상' },
+      ],
+    });
+    expect(keys(c)).toEqual([
+      [1, ['1:m1', 'e10']],
+      [2, ['2:m2', 'e11', '2:v0']],
+      [4, ['4:v1']],
+      [0, ['0:m3', 'e12', 'e13', '0:v2']],
+    ]);
   });
 
   it('has only the last section without weeks, and none at all for an empty course', () => {

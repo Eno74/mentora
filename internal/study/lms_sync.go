@@ -73,6 +73,9 @@ type LMSCourseView struct {
 	Suggested int64 `json:"suggested"`
 	Files     int   `json:"files"`
 	Imported  int   `json:"imported"`
+	// Problem is why the course's last read failed (a code), shown beside
+	// it; the other courses go on.
+	Problem string `json:"problem,omitempty"`
 }
 
 type LMSItemView struct {
@@ -143,7 +146,8 @@ func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStat
 	names := map[string]string{}
 	for _, lc := range courses {
 		names[lc.ID] = lc.Name
-		view := LMSCourseView{ID: lc.ID, Name: lc.Name, Code: lc.Code, Professor: lc.Professor, Selected: lc.Selected, CourseID: lc.CourseID}
+		view := LMSCourseView{ID: lc.ID, Name: lc.Name, Code: lc.Code, Professor: lc.Professor, Selected: lc.Selected, CourseID: lc.CourseID,
+			Problem: lc.Problem}
 		if lc.CourseID == 0 {
 			view.Suggested = matcher.match(lc)
 		}
@@ -208,7 +212,7 @@ func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) er
 			return err
 		}
 		content, err := r.adapter.Content(ctx, c, func(k string) bool { return read[k] })
-		if err != nil {
+		if err := lmsCourseOutcome(ctx, us, c.ID, err); err != nil {
 			if lmsStops(ctx, err) {
 				return err
 			}
@@ -221,6 +225,20 @@ func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) er
 	}
 	progress(ctx, us, len(list), len(list))
 	return first
+}
+
+// lmsCourseOutcome keeps how the read of one course went, beside the
+// course: the failure's code, or none. A failure that ends the whole read
+// (lmsStops) is not the course's and is kept on the connection only. It
+// returns err.
+func lmsCourseOutcome(ctx context.Context, us *store.UserStore, course string, err error) error {
+	if err != nil && lmsStops(ctx, err) {
+		return err
+	}
+	if dbErr := us.SetLMSCourseProblem(ctx, course, LMSCode(err)); dbErr != nil {
+		return dbErr
+	}
+	return err
 }
 
 // lmsStops says whether a failure ends a read of the LMS; any other leaves
@@ -265,9 +283,11 @@ func (s *Service) lmsSync(ctx context.Context, us *store.UserStore, _ lmsJob) er
 	}
 	budget := lmsFilesPerSync
 	var first error
+	// One course after another: an LMS session has one current course
+	// (ILOS), and a course's files are downloaded before the next is entered.
 	for i, c := range courses {
 		progress(ctx, us, i, len(courses))
-		if err := s.syncLMSCourse(ctx, us, r, c, &budget); err != nil {
+		if err := lmsCourseOutcome(ctx, us, c.ID, s.syncLMSCourse(ctx, us, r, c, &budget)); err != nil {
 			if lmsStops(ctx, err) {
 				return err
 			}
@@ -307,6 +327,11 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 			at = dueText(n.Posted)
 		}
 		if err := us.AddLMSNotice(ctx, c.ID, store.LMSItem{LMSID: n.ID, Title: n.Title, ViewURL: n.URL, At: at}); err != nil {
+			return err
+		}
+	}
+	for _, v := range content.Videos {
+		if err := us.AddLMSVideo(ctx, c.ID, store.LMSItem{LMSID: v.ID, Title: v.Title, Week: v.Week}); err != nil {
 			return err
 		}
 	}
@@ -501,6 +526,12 @@ func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, clien
 		case err == nil:
 			if err := set("imported", "", hash, m.ID); err != nil {
 				return err
+			}
+			// A file of a week of the LMS goes in that week of the course.
+			if p.Week >= 1 && p.Week <= 30 {
+				if err := us.AddWeekMaterial(ctx, courseID, p.Week, m.ID); err != nil {
+					return err
+				}
 			}
 		case errors.As(err, &prob) && (prob.Code == "storage_full" || prob.Code == "limit_reached" || prob.Code == "not_found"):
 			_ = set("failed", prob.Code, "", 0)

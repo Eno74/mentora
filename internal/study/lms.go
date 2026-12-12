@@ -166,6 +166,8 @@ func LMSCode(err error) string {
 		return "lms_private_address"
 	case errors.Is(err, lms.ErrSession):
 		return "lms_signed_out"
+	case errors.Is(err, lms.ErrWrongCourse):
+		return "lms_wrong_course"
 	case errors.Is(err, lms.ErrBroken):
 		return "lms_changed"
 	case errors.Is(err, lms.ErrBlocked):

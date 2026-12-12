@@ -84,12 +84,21 @@ type Caption struct {
 	Week  int    `json:"week,omitempty"`
 }
 
+// Video is an online lecture of a course's week: only its title and week are
+// read, never its page (opening it counts as watching).
+type Video struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Week  int    `json:"week,omitempty"`
+}
+
 // Content is what was read of one course.
 type Content struct {
 	Files     []File
 	Deadlines []Deadline
 	Notices   []Notice
 	Captions  []Caption
+	Videos    []Video
 	// Read lists the containers (posts, modules) whose files were all
 	// read. Their files are listed once; a later read skips them.
 	Read []string
@@ -117,6 +126,10 @@ var (
 	ErrBroken = errors.New("lms: unexpected page")
 	// ErrTooLarge: a page or file is over its limit.
 	ErrTooLarge = errors.New("lms: too large")
+	// ErrWrongCourse: the LMS showed another course than the one asked for
+	// (the session's current course did not change), so nothing of it is
+	// read.
+	ErrWrongCourse = errors.New("lms: the classroom shows another course")
 )
 
 // Seoul is the time zone dates without one are read in.
@@ -176,6 +189,18 @@ func ParseTime(s string) (time.Time, bool) {
 		}
 	}
 	return time.Date(year, time.Month(month), day, hour, minute, 0, 0, Seoul), true
+}
+
+// lastTime reads the last date in s, as ParseTime reads one: of a period
+// "2026.04.13 ~ 2026.04.20 23:59", the end.
+func lastTime(s string) (time.Time, bool) {
+	all := dateTimeRE.FindAllString(s, -1)
+	for i := len(all) - 1; i >= 0; i-- {
+		if t, ok := ParseTime(all[i]); ok {
+			return t, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // cleanText collapses runs of white space and trims.

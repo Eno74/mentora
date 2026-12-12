@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -340,6 +341,32 @@ func insertEvent(ctx context.Context, tx tenant.DB, courseID int64, e Event) err
 		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
 		courseID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes, now())
 	return err
+}
+
+// AddWeekMaterial puts a material in a week of the course's table (1 to
+// 30), adding the week when the table lacks it; one there already stays
+// once.
+func (u *UserStore) AddWeekMaterial(ctx context.Context, courseID int64, week int, materialID int64) error {
+	return u.db.Tx(ctx, func(tx tenant.DB) error {
+		var ids string
+		err := tx.QueryRow(ctx, `SELECT material_ids FROM course_weeks WHERE user_id = ?1 AND course_id = ?2 AND week = ?3`, courseID, week).Scan(&ids)
+		if errors.Is(err, sql.ErrNoRows) {
+			if err := courseExists(ctx, tx, courseID); err != nil {
+				return err
+			}
+			return putWeek(ctx, tx, courseID, Week{Week: week, MaterialIDs: []int64{materialID}})
+		}
+		if err != nil {
+			return err
+		}
+		list := jsonList[int64](ids)
+		if slices.Contains(list, materialID) {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE course_weeks SET material_ids = ?4 WHERE user_id = ?1 AND course_id = ?2 AND week = ?3`,
+			courseID, week, jsonText(append(list, materialID)))
+		return err
+	})
 }
 
 func putWeek(ctx context.Context, tx tenant.DB, courseID int64, w Week) error {

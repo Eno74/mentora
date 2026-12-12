@@ -237,6 +237,9 @@ type CourseHome struct {
 	Marks   store.Marks      `json:"marks"`
 	// LastPlace is where the student read the course last; nil before any reading.
 	LastPlace *store.ReadingPlace `json:"last_place"`
+	// LMSVideos are the online lectures of the course's weeks in the
+	// school's LMS (title and week only).
+	LMSVideos []store.LMSVideo `json:"lms_videos"`
 }
 
 // CourseHome reads the course's information. The caller checked the course.
@@ -256,6 +259,9 @@ func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID 
 		return h, err
 	}
 	if h.Marks, err = us.Marks(ctx, courseID); err != nil {
+		return h, err
+	}
+	if h.LMSVideos, err = us.LMSVideos(ctx, courseID); err != nil {
 		return h, err
 	}
 	h.LastPlace, err = us.LastPlace(ctx, courseID)

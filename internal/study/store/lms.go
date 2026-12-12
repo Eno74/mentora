@@ -179,12 +179,15 @@ type LMSCourse struct {
 	// CourseID is the Mentora course: -1 a new one, 0 matched at the next
 	// sync.
 	CourseID int64
+	// Problem is why the course's last read failed, a code; "" when it went
+	// through.
+	Problem string
 }
 
 // LMSCourses returns the courses of the LMS's latest list in its order;
 // selected only those chosen for syncing.
 func (u *UserStore) LMSCourses(ctx context.Context, selected bool) ([]LMSCourse, error) {
-	rows, err := u.db.Query(ctx, `SELECT lms_id, name, code, professor, selected, course_id FROM lms_courses
+	rows, err := u.db.Query(ctx, `SELECT lms_id, name, code, professor, selected, course_id, problem FROM lms_courses
 		WHERE user_id = ?1 AND listed = 1 AND (?2 = 0 OR selected = 1) ORDER BY position, lms_id`, selected)
 	if err != nil {
 		return nil, err
@@ -193,7 +196,7 @@ func (u *UserStore) LMSCourses(ctx context.Context, selected bool) ([]LMSCourse,
 	var out []LMSCourse
 	for rows.Next() {
 		var c LMSCourse
-		if err := rows.Scan(&c.ID, &c.Name, &c.Code, &c.Professor, &c.Selected, &c.CourseID); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Code, &c.Professor, &c.Selected, &c.CourseID, &c.Problem); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -231,6 +234,12 @@ func (u *UserStore) ChooseLMSCourses(ctx context.Context, choices []LMSCourse) e
 		}
 		return nil
 	})
+}
+
+// SetLMSCourseProblem keeps why the course's read failed ("" it went through).
+func (u *UserStore) SetLMSCourseProblem(ctx context.Context, lmsID, code string) error {
+	_, err := u.db.Exec(ctx, `UPDATE lms_courses SET problem = ?3 WHERE user_id = ?1 AND lms_id = ?2`, lmsID, code)
+	return err
 }
 
 // LinkLMSCourse sets the Mentora course an LMS course fills.
@@ -316,7 +325,7 @@ func (u *UserStore) AddLMSRead(ctx context.Context, course, key string) error {
 
 // PendingLMSFiles are the files of a course still to be taken.
 func (u *UserStore) PendingLMSFiles(ctx context.Context, course string) ([]LMSItem, error) {
-	rows, err := u.db.Query(ctx, `SELECT id, title, url FROM lms_items WHERE user_id = ?1 AND lms_course = ?2 AND kind = 'file'
+	rows, err := u.db.Query(ctx, `SELECT id, title, url, week FROM lms_items WHERE user_id = ?1 AND lms_course = ?2 AND kind = 'file'
 		AND status IN ('new', 'failed') ORDER BY id`, course)
 	if err != nil {
 		return nil, err
@@ -325,7 +334,7 @@ func (u *UserStore) PendingLMSFiles(ctx context.Context, course string) ([]LMSIt
 	var out []LMSItem
 	for rows.Next() {
 		it := LMSItem{Course: course, Kind: "file"}
-		if err := rows.Scan(&it.ID, &it.Title, &it.URL); err != nil {
+		if err := rows.Scan(&it.ID, &it.Title, &it.URL, &it.Week); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -396,6 +405,42 @@ func (u *UserStore) AddLMSNotice(ctx context.Context, course string, it LMSItem)
 	_, err := u.db.Exec(ctx, `INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, view_url, at, status, created_at)
 		VALUES (?1, ?2, 'notice', ?3, ?4, ?5, ?6, 'new', ?7) ON CONFLICT DO NOTHING`, course, it.LMSID, it.Title, it.ViewURL, it.At, now())
 	return err
+}
+
+// AddLMSVideo records an online lecture of a course's week, or its new
+// title and week.
+func (u *UserStore) AddLMSVideo(ctx context.Context, course string, it LMSItem) error {
+	_, err := u.db.Exec(ctx, `INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, week, status, created_at)
+		VALUES (?1, ?2, 'video', ?3, ?4, ?5, 'new', ?6)
+		ON CONFLICT (user_id, lms_course, kind, lms_id) DO UPDATE SET title = excluded.title, week = excluded.week
+		WHERE lms_items.user_id = ?1`, course, it.LMSID, it.Title, it.Week, now())
+	return err
+}
+
+// LMSVideo is an online lecture of a week of a Mentora course's LMS course.
+type LMSVideo struct {
+	Week  int    `json:"week"`
+	Title string `json:"title"`
+}
+
+// LMSVideos are the online lectures of the LMS courses that fill the course,
+// by week.
+func (u *UserStore) LMSVideos(ctx context.Context, courseID int64) ([]LMSVideo, error) {
+	rows, err := u.db.Query(ctx, `SELECT i.week, i.title FROM lms_items i JOIN lms_courses c ON c.user_id = ?1 AND c.lms_id = i.lms_course
+		WHERE i.user_id = ?1 AND i.kind = 'video' AND c.course_id = ?2 ORDER BY i.week, i.id`, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LMSVideo{}
+	for rows.Next() {
+		var v LMSVideo
+		if err := rows.Scan(&v.Week, &v.Title); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 // HasLMSCaption says whether a caption track was taken already.
