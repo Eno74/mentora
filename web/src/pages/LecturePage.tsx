@@ -346,6 +346,21 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
   return (
     <div className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}>
+      {material.pages > 0 && (
+        <nav className="page-index" aria-label="강의 쪽 목록">
+          <strong>{material.name}</strong>
+          <label>
+            쪽 이동
+            <select value={state.page} onChange={(e) => dispatch({ type: 'open-page', page: Number(e.target.value) })}>
+              {Array.from({ length: material.pages }, (_, i) => i + 1).map((page) => (
+                <option key={page} value={page}>
+                  {page}쪽
+                </option>
+              ))}
+            </select>
+          </label>
+        </nav>
+      )}
       <div
         className="lecture-main"
         ref={lecture}

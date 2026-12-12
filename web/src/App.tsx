@@ -96,11 +96,20 @@ export default function App() {
     <>
       <header className="bar">
         <a className="brand" href="#/">
-          학습 노트
+          Mentora
         </a>
-        <nav>
-          <a href="#/" aria-current={['courses', 'timetable'].includes(route.page) ? 'page' : undefined}>
-            과목
+        <nav aria-label="주 내비게이션">
+          <a
+            href="#/"
+            aria-current={
+              ['courses', 'course', 'course-edit', 'course-import', 'timetable', 'material', 'remarks'].includes(
+                route.page,
+              )
+                ? 'page'
+                : undefined
+            }
+          >
+            내 과목
           </a>
           <a
             href="#/planner"
