@@ -35,8 +35,10 @@ export interface TranscriptGuessState {
   selected: number[];
   asking: boolean;
   error: string;
-  /** The PDFs are the guess's, not picked by hand. */
+  /** The PDFs are the guess's or a week's, not picked by hand: the transcript's words may choose other notes. */
   auto: boolean;
+  /** The week of the class: chosen, else guessed; 0 when not known. */
+  week: number;
   setFile: (file: File | null) => void;
   pick: (ids: number[]) => void;
   chooseWeek: (week: number) => void;
@@ -57,6 +59,8 @@ export function useTranscriptGuess(
   const [file, setFileState] = useState<File | null>(null);
   const [guess, setGuess] = useState<TranscriptGuess | null>(null);
   const [picked, setPicked] = useState<number[] | null>(null);
+  // A week chosen on the form; its PDFs are then a starting point, not a choice by hand.
+  const [chosenWeek, setChosenWeek] = useState(0);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState('');
 
@@ -79,16 +83,24 @@ export function useTranscriptGuess(
     selected,
     asking,
     error,
-    auto: picked === null && selected.length > 0,
+    auto: (picked === null || chosenWeek > 0) && selected.length > 0,
+    week: chosenWeek || guess?.week || 0,
     setFile: (chosen: File | null) => {
       setFileState(chosen);
       setGuess(null);
       setPicked(null);
+      setChosenWeek(0);
       setError('');
       if (chosen) void read(chosen, '');
     },
-    pick: setPicked,
-    chooseWeek: (week: number) => setPicked(weekPdfs(weeks, pdfs, week)),
+    pick: (ids: number[]) => {
+      setPicked(ids);
+      setChosenWeek(0);
+    },
+    chooseWeek: (week: number) => {
+      setPicked(weekPdfs(weeks, pdfs, week));
+      setChosenWeek(week);
+    },
     askModel: (provider: string) => {
       if (file) void read(file, provider);
     },
@@ -378,12 +390,12 @@ function useTranscriptActions(provider: string, config: Config, refresh: () => P
   return {
     error,
     rowProps,
-    upload: async (materialIds: number[], file: File, auto = false) => {
+    upload: async (materialIds: number[], file: File, auto = false, week = 0) => {
       const tooLarge = transcriptTooLarge(file, config);
       setError(tooLarge);
       if (tooLarge) return;
       try {
-        await api.uploadTranscript(materialIds, file, fileTime(file.lastModified), auto);
+        await api.uploadTranscript(materialIds, file, fileTime(file.lastModified), auto, week);
         await refresh();
       } catch (failure) {
         setError(problemText(failure));
@@ -524,7 +536,7 @@ export function CourseTranscripts({
           label={`녹취 파일 (txt, srt, vtt · 최대 ${config.transcript_mb}MB)`}
           disabled={guess.selected.length === 0}
           onFile={guess.setFile}
-          onUpload={(file) => actions.upload(guess.selected, file, guess.auto)}
+          onUpload={(file) => actions.upload(guess.selected, file, guess.auto, guess.week)}
         >
           <TranscriptGuessLine
             state={guess}

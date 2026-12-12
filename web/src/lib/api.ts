@@ -36,7 +36,7 @@ import type {
   PlannerSettings,
   ReadingPlace,
   PlanProposal,
-  Progress,
+  TranscriptLinks,
   MaterialDetail,
   Memory,
   MemoryInput,
@@ -288,12 +288,13 @@ export const api = {
    * A transcript of a class that went through `materialIds` (PDFs, at least one) in that order. modified is the file's
    * own time, "YYYY-MM-DDTHH:MM"; auto says the PDFs are those the guess of its week chose, not picked by hand.
    */
-  uploadTranscript: (materialIds: number[], file: File, modified = '', auto = false) => {
+  uploadTranscript: (materialIds: number[], file: File, modified = '', auto = false, week = 0) => {
     const [first, ...rest] = materialIds;
     const form = new FormData();
     for (const id of rest) form.append('material', String(id));
     if (modified) form.append('modified', modified);
     if (auto) form.append('auto', '1');
+    if (week > 0) form.append('week', String(week));
     form.append('file', file);
     return send<Transcript>('POST', `/api/materials/${first}/transcripts`, form);
   },
@@ -316,28 +317,19 @@ export const api = {
   placeTranscript: (id: number, provider: string) =>
     json<Transcript>('POST', `/api/transcripts/${id}/place`, { provider }),
   deleteTranscript: (id: number) => send<void>('DELETE', `/api/transcripts/${id}`),
+  /** Which lecture notes each transcript of the course covers, and what linking by the words would choose. */
+  transcriptLinks: (courseId: number) => send<TranscriptLinks>('GET', `/api/courses/${courseId}/transcript-links`),
+  /** Links every transcript not linked by hand to the notes its words clearly cover. */
+  relinkTranscripts: (courseId: number) =>
+    send<TranscriptLinks>('POST', `/api/courses/${courseId}/transcript-links/relink`),
+  /** The notes the student chose for a transcript, in order; or, with auto, linking by its words again. */
+  setTranscriptNotes: (id: number, choice: { material_ids: number[] } | { auto: true }) =>
+    json<TranscriptLinks>('PUT', `/api/transcripts/${id}/notes`, choice),
   /** Has every transcript of the course with paragraphs left placed by the provider's model, one after another. */
   placeTranscripts: (courseId: number, provider: string) =>
     json<{ waiting: number }>('POST', `/api/courses/${courseId}/transcripts/place`, { provider }),
   /** Takes the course's transcripts out of the wait to be placed; the one being placed goes on. */
   stopPlacing: (courseId: number) => send<void>('DELETE', `/api/courses/${courseId}/transcripts/place`),
-
-  /** The pages each week went through of the course's lecture PDFs, as last worked out. */
-  progress: (courseId: number) => send<Progress>('GET', `/api/courses/${courseId}/progress`),
-  /** Works the pages out again from every transcript, the LMS and the week table; what was set by hand stays. */
-  redoProgress: (courseId: number) => send<Progress>('POST', `/api/courses/${courseId}/progress/redo`),
-  /** Sets the pages of a week by hand; the other weeks are worked out around them. */
-  setWeekPages: (materialId: number, week: number, from: number, to: number) =>
-    json<Progress>('PUT', `/api/materials/${materialId}/weeks/${week}`, { from, to }),
-  /** Hands the pages of a week back to the automatic working out. */
-  clearWeekPages: (materialId: number, week: number) =>
-    send<Progress>('DELETE', `/api/materials/${materialId}/weeks/${week}`),
-  /** until: over the material's weeks up to that week, -1 whole in its week, 0 as the clues say. */
-  splitMaterial: (materialId: number, until: number) =>
-    json<Progress>('PUT', `/api/materials/${materialId}/split`, { until }),
-  /** Has the provider's model compare the topics of the weeks with the pages; its answer is kept as a clue. */
-  askWeekPages: (materialId: number, provider: string) =>
-    json<Progress>('POST', `/api/materials/${materialId}/weeks/ask`, { provider }),
   remarks: (courseId: number) => send<Remarks>('GET', `/api/courses/${courseId}/remarks`),
 
   uploadInbox,

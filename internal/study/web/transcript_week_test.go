@@ -142,43 +142,59 @@ func TestGuessTranscriptWeek(t *testing.T) {
 	refused(t, "bob guesses in alice's course", bob.form(path, nil, "녹음.srt", transcriptFile(t, "class.srt")), http.StatusNotFound, "not_found")
 }
 
-// "자동 정리" links transcripts already uploaded to the PDFs of their week:
-// one whose PDFs the guess chose is ticked, one picked by hand is shown but
-// left alone; applying places the paragraphs again, and undo puts it back.
-func TestOrganizeLinksTranscriptsToTheirWeek(t *testing.T) {
+// "자동 정리" links transcripts already uploaded to the notes their words
+// cover: one picked by hand is shown but left alone; applying places the
+// paragraphs again, and undo puts it back. One whose PDFs a guess chose goes
+// with the notes its words cover as soon as it is uploaded.
+func TestOrganizeLinksTranscriptsToTheirNotes(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
 	ds, _ := twoCourses(t, alice)
-	intro, a, b := weekThree(t, alice, ds)
+	intro := alice.pdf(ds, "intro.pdf", dsSlides("1주차", "강의 소개와 복잡도"))
+	a := alice.pdf(ds, "stack.pdf", pdftest.Text("스택", "스택은 나중에 넣은 것을 먼저 꺼내는 후입선출 구조 push pop"))
+	b := alice.pdf(ds, "queue.pdf", pdftest.Text("큐", "큐는 먼저 넣은 것을 먼저 꺼내는 선입선출 구조 enqueue dequeue"))
+	for _, x := range []struct {
+		id   int64
+		week int
+	}{{intro, 1}, {b, 3}, {a, 3}} {
+		expect[materialView](t, alice.do(http.MethodPatch, fmt.Sprintf("/api/materials/%d", x.id), study.MaterialEdit{Week: &x.week}), http.StatusOK)
+	}
+	// The class went through the queue slides (b), then the stack slides (a).
+	class := classOf(
+		"오늘은 큐입니다 큐는 먼저 넣은 것을 먼저 꺼내는 선입선출 구조 enqueue dequeue",
+		"다시 말해 큐는 먼저 넣은 것을 먼저 꺼내는 선입선출 구조예요",
+		"이제 스택 스택은 나중에 넣은 것을 먼저 꺼내는 후입선출 구조 push pop",
+		"다시 말해 스택은 나중에 넣은 것을 먼저 꺼내는 후입선출 구조예요",
+	)
 
-	byHand := alice.uploadTranscript(intro, "자료구조_0317.srt", transcriptFile(t, "class.srt"))
+	byHand := alice.uploadTranscript(intro, "자료구조_0317.txt", class)
 	auto := expect[transcriptView](t, alice.form(fmt.Sprintf("/api/materials/%d/transcripts", intro), [][2]string{{"auto", "1"}, {"modified", "2026-03-19T13:00"}},
-		"녹음.vtt", transcriptFile(t, "class.vtt")), http.StatusCreated)
+		"녹음.txt", class), http.StatusCreated)
+	if !slices.Equal(materialIDs(auto), []int64{b, a}) {
+		t.Errorf("the guess's PDF did not give way to the notes the words cover: %v", materialIDs(auto))
+	}
 
 	org := expect[study.Organizing](t, alice.do(http.MethodGet, "/api/organize", nil), http.StatusOK)
 	got := map[int64]study.TranscriptProposal{}
 	for _, p := range org.Transcripts {
 		got[p.TranscriptID] = p
 	}
-	if p := got[byHand.ID]; p.Week != 3 || !p.Locked || !slices.Equal(p.MaterialIDs, []int64{b, a}) || len(p.FromMaterials) != 1 || p.FromMaterials[0].ID != intro {
+	if p := got[byHand.ID]; p.Week != 3 || !p.Locked || !slices.Equal(p.MaterialIDs, []int64{b, a}) || len(p.FromMaterials) != 1 || p.FromMaterials[0].ID != intro ||
+		!strings.Contains(p.Reason, "낱말이 맞는 문단") {
 		t.Errorf("by hand: %+v", p)
 	}
-	// Saved Thursday 19 March after class: week 3.
-	if p := got[auto.ID]; p.Week != 3 || p.Locked || p.Estimated || !strings.Contains(p.Reason, "파일 시각") {
-		t.Errorf("auto: %+v", p)
+	if p, ok := got[auto.ID]; ok {
+		t.Errorf("a transcript on its notes proposed again: %+v", p)
 	}
 
-	expect[any](t, alice.do(http.MethodPost, "/api/organize/apply", map[string]any{"transcripts": []study.TranscriptRelink{{TranscriptID: auto.ID, MaterialIDs: []int64{b, a}}}}), http.StatusNoContent)
+	expect[any](t, alice.do(http.MethodPost, "/api/organize/apply", map[string]any{"transcripts": []study.TranscriptRelink{{TranscriptID: byHand.ID, MaterialIDs: []int64{b, a}}}}), http.StatusNoContent)
 	h := alice.contents(ds)
-	moved := transcriptOf(h, "녹음.vtt")
-	if !slices.Equal(materialIDs(moved), []int64{b, a}) || moved.Paragraphs != auto.Paragraphs || moved.Status != "done" && moved.Status != "ready" {
+	moved := transcriptOf(h, "자료구조_0317.txt")
+	if !slices.Equal(materialIDs(moved), []int64{b, a}) || moved.Paragraphs != byHand.Paragraphs || moved.Status != "done" && moved.Status != "ready" {
 		t.Errorf("after applying: %+v", moved)
 	}
-	if !slices.Equal(materialIDs(transcriptOf(h, "자료구조_0317.srt")), []int64{intro}) {
-		t.Error("the transcript picked by hand moved")
-	}
 	// Every paragraph is on a page of the new PDFs.
-	full := expect[transcriptView](t, alice.do(http.MethodGet, fmt.Sprintf("/api/transcripts/%d", auto.ID), nil), http.StatusOK)
+	full := expect[transcriptView](t, alice.do(http.MethodGet, fmt.Sprintf("/api/transcripts/%d", byHand.ID), nil), http.StatusOK)
 	for _, p := range full.Items {
 		if p.MaterialID != a && p.MaterialID != b {
 			t.Fatalf("paragraph %d on material %d", p.Seq, p.MaterialID)
@@ -186,16 +202,16 @@ func TestOrganizeLinksTranscriptsToTheirWeek(t *testing.T) {
 	}
 
 	bob := e.signIn("bob@example.com")
-	refused(t, "bob links alice's", bob.do(http.MethodPost, "/api/organize/apply", map[string]any{"transcripts": []study.TranscriptRelink{{TranscriptID: auto.ID, MaterialIDs: []int64{a}}}}), http.StatusNotFound, "not_found")
+	refused(t, "bob links alice's", bob.do(http.MethodPost, "/api/organize/apply", map[string]any{"transcripts": []study.TranscriptRelink{{TranscriptID: byHand.ID, MaterialIDs: []int64{a}}}}), http.StatusNotFound, "not_found")
 	other := bob.course("Bob's")
 	bobPDF := bob.pdf(other, "b.pdf", pdftest.Text("Bob slides", "Some lecture about nothing in particular"))
-	refused(t, "alice links bob's PDF", alice.do(http.MethodPost, "/api/organize/apply", map[string]any{"transcripts": []study.TranscriptRelink{{TranscriptID: auto.ID, MaterialIDs: []int64{bobPDF}}}}), http.StatusNotFound, "not_found")
+	refused(t, "alice links bob's PDF", alice.do(http.MethodPost, "/api/organize/apply", map[string]any{"transcripts": []study.TranscriptRelink{{TranscriptID: byHand.ID, MaterialIDs: []int64{bobPDF}}}}), http.StatusNotFound, "not_found")
 
 	undone := expect[struct {
 		Restored int `json:"restored"`
 	}](t, alice.do(http.MethodPost, "/api/organize/undo", nil), http.StatusOK)
-	back := expect[transcriptView](t, alice.do(http.MethodGet, fmt.Sprintf("/api/transcripts/%d", auto.ID), nil), http.StatusOK)
-	if undone.Restored != 1 || !slices.Equal(materialIDs(back), []int64{intro}) || back.Pending != auto.Pending {
+	back := expect[transcriptView](t, alice.do(http.MethodGet, fmt.Sprintf("/api/transcripts/%d", byHand.ID), nil), http.StatusOK)
+	if undone.Restored != 1 || !slices.Equal(materialIDs(back), []int64{intro}) || back.Pending != byHand.Pending {
 		t.Errorf("after undo (%d): %+v", undone.Restored, back)
 	}
 	for _, p := range back.Items {

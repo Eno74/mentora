@@ -3,7 +3,7 @@
 import { addDays } from './dates.ts';
 import { isActive } from './messages.ts';
 import { withEvent } from './courseTasks.ts';
-import type { CourseEvent, CourseHomeDetail, Job, LmsVideo, Material, Transcript, WeekPages } from './model.ts';
+import type { CourseEvent, CourseHomeDetail, Job, LmsVideo, Material, Transcript } from './model.ts';
 
 /** What the filter chips pick: an item's types. A material with a lecture note is also a note, with a transcript also a transcript. */
 export type ItemType = 'material' | 'note' | 'transcript' | 'assignment' | 'exam' | 'video';
@@ -31,8 +31,6 @@ export type BoardItem =
       studied: boolean;
       types: ItemType[];
       active: boolean;
-      /** The pages of the material the week went through, when it runs over several weeks. */
-      pages?: WeekPages;
     }
   | { kind: 'summary'; key: string; job: Job; types: ItemType[]; active: boolean }
   | { kind: 'event'; key: string; event: CourseEvent; done: boolean; types: ItemType[]; active: boolean }
@@ -59,8 +57,7 @@ function eventType(e: CourseEvent): ItemType[] {
 /**
  * The course's weeks in order, each with its materials, the summary notes made from them, the events dated in it and
  * the school LMS's online lectures of that week, and a last section (week 0) with what no week holds. Weeks with
- * nothing in them are kept: the syllabus names them. A week the table lacks but an online lecture names is added. A
- * lecture PDF that runs over several weeks is in each week it has pages in, with those pages, and only there. The
+ * nothing in them are kept: the syllabus names them. A week the table lacks but an online lecture names is added. The
  * assignments, exams and projects have a list of their own at the top (courseTasks.ts), with the files that go with
  * them: an event without a week of its own and those files are not here.
  */
@@ -69,8 +66,7 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
   const done = new Set(course.marks.events);
   const byId = new Map(course.material_list.filter((m) => !withEvent(m, course.events)).map((m) => [m.id, m] as const));
 
-  const split = new Set(course.week_pages.map((p) => p.material_id));
-  const materialItem = (m: Material, week: number, pages?: WeekPages): BoardItem => {
+  const materialItem = (m: Material, week: number): BoardItem => {
     const note = course.jobs.find((j) => j.kind === 'lecture_note' && j.material_ids[0] === m.id);
     const ts = course.transcripts.filter((t) => t.materials.some((tm) => tm.id === m.id));
     const types: ItemType[] = ['material'];
@@ -88,7 +84,6 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
       studied: studied.has(m.id),
       types,
       active,
-      ...(pages ? { pages } : {}),
     };
   };
   const summaryItem = (j: Job, week: number): BoardItem => ({
@@ -127,14 +122,11 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
   const sections: BoardSection[] = weeks.map((w) => {
     const to = w.date ? addDays(w.date, 6) : '';
     const items: BoardItem[] = [];
-    const ranges = course.week_pages.filter((p) => p.week === w.week);
-    const ids = [...w.material_ids, ...ranges.map((p) => p.material_id).filter((id) => !w.material_ids.includes(id))];
-    for (const id of ids) {
+    for (const id of w.material_ids) {
       const m = byId.get(id);
-      const pages = ranges.find((p) => p.material_id === id);
-      if (!m || (split.has(id) && !pages)) continue;
+      if (!m) continue;
       placedMaterials.add(id);
-      items.push(materialItem(m, w.week, pages));
+      items.push(materialItem(m, w.week));
     }
     for (const j of summaries) {
       if (j.material_ids.some((id) => w.material_ids.includes(id))) {

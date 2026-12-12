@@ -122,36 +122,27 @@ type TranscriptMeta struct {
 	// "YYYY-MM-DDTHH:MM" in their time zone, or "".
 	Modified string
 	// MaterialsBy is "user" when the student picked the PDFs by hand, "" when
-	// the guess of the transcript's week chose them.
+	// the guess of the transcript's week chose them: then the notes its words
+	// cover are chosen again from the whole transcript (noteChoiceFor).
 	MaterialsBy string
+	// Week is the week of the class, 0 when not known.
+	Week int
 }
 
 // AddTranscript reads a transcript, takes the roll call out, and keeps its
 // paragraphs placed on the pages of the user's PDF materials, given in the
-// order the class went through them.
+// order the class went through them. Materials a guess chose give way to
+// the lecture notes the transcript's words cover, when those are clear.
 func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materialIDs []int64, filename string, upload io.Reader, meta TranscriptMeta) (store.Transcript, error) {
 	if len(materialIDs) == 0 || len(materialIDs) > MaxTranscriptMaterials || len(materialIDs) != len(compact(materialIDs)) {
 		return store.Transcript{}, problem(http.StatusBadRequest, "invalid_transcript_materials", "Select between 1 and %d PDF materials, each once.", MaxTranscriptMaterials)
 	}
+	if meta.Week < 0 || meta.Week > maxWeeks {
+		meta.Week = 0
+	}
 	first, _, err := us.MaterialFile(ctx, materialIDs[0])
 	if err != nil {
 		return store.Transcript{}, storeError(err)
-	}
-	// The first material's course is the reference: one of another course or
-	// another user is not found in it.
-	materials, err := us.MaterialTexts(ctx, first.CourseID, materialIDs)
-	if err != nil {
-		return store.Transcript{}, storeError(err)
-	}
-	total := 0
-	for _, m := range materials {
-		if m.Pages == 0 {
-			return store.Transcript{}, problem(http.StatusBadRequest, "not_pdf", "Transcripts are paired with PDF or HWP materials.")
-		}
-		total += m.Pages
-	}
-	if total > MaxTranscriptPages {
-		return store.Transcript{}, problem(http.StatusUnprocessableEntity, "transcript_too_many_pages", "The materials of one transcript may have at most %d pages together.", MaxTranscriptPages)
 	}
 	// The hash of the file, to skip it when it is uploaded again.
 	sum := sha256.New()
@@ -177,6 +168,37 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 	if len(paragraphs) > transcript.MaxParagraphs {
 		return store.Transcript{}, problem(http.StatusUnprocessableEntity, "transcript_too_long", "The transcript is too long. Split it by class.")
 	}
+	if meta.MaterialsBy == "" {
+		courses, err := inboxCourses(ctx, us)
+		if err != nil {
+			return store.Transcript{}, err
+		}
+		if c := courseOf(courses, first.CourseID); c != nil {
+			choice, err := noteChoiceFor(ctx, us, c, meta.Week, materialIDs, paragraphs)
+			if err != nil {
+				return store.Transcript{}, storeError(err)
+			}
+			if choice.Sure {
+				materialIDs = choice.IDs
+			}
+		}
+	}
+	// The first material's course is the reference: one of another course or
+	// another user is not found in it.
+	materials, err := us.MaterialTexts(ctx, first.CourseID, materialIDs)
+	if err != nil {
+		return store.Transcript{}, storeError(err)
+	}
+	total := 0
+	for _, m := range materials {
+		if m.Pages == 0 {
+			return store.Transcript{}, problem(http.StatusBadRequest, "not_pdf", "Transcripts are paired with PDF or HWP materials.")
+		}
+		total += m.Pages
+	}
+	if total > MaxTranscriptPages {
+		return store.Transcript{}, problem(http.StatusUnprocessableEntity, "transcript_too_many_pages", "The materials of one transcript may have at most %d pages together.", MaxTranscriptPages)
+	}
 	placed := transcript.Match(materialPages(materials), paragraphs)
 	if _, err := time.Parse("2006-01-02T15:04", meta.Modified); err != nil {
 		meta.Modified = ""
@@ -184,7 +206,7 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 	if meta.MaterialsBy != "" {
 		meta.MaterialsBy = "user"
 	}
-	keep := store.NewTranscript{Materials: materialIDs, MaterialsBy: meta.MaterialsBy, Modified: meta.Modified, Name: displayName(filename), Format: string(format),
+	keep := store.NewTranscript{Materials: materialIDs, MaterialsBy: meta.MaterialsBy, Modified: meta.Modified, Week: meta.Week, Name: displayName(filename), Format: string(format),
 		RollCalls: names.Stretches, Names: names.Names, Masked: names.Masked, SHA256: hex.EncodeToString(sum.Sum(nil))}
 	keep.Paragraphs = make([]store.TranscriptParagraph, len(paragraphs))
 	for i, p := range paragraphs {
@@ -301,11 +323,7 @@ func (s *Service) DeleteTranscript(ctx context.Context, us *store.UserStore, id 
 			return err
 		}
 	}
-	if err := us.DeleteTranscript(ctx, id); err != nil {
-		return storeError(err)
-	}
-	s.RefreshWeekPages(ctx, us, t.CourseID)
-	return nil
+	return storeError(us.DeleteTranscript(ctx, id))
 }
 
 // transcriptWork is what the runs placing the open paragraphs of a transcript

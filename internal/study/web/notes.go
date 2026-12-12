@@ -135,6 +135,12 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		fail(w, "read course", err)
 		return
 	}
+	// What the professor said on each page is shown with the week of its
+	// class: the transcripts that have none yet get theirs.
+	if err := s.svc.FillTranscriptWeeks(r.Context(), a.us, c.ID); err != nil {
+		fail(w, "fill transcript weeks", err)
+		return
+	}
 	out := struct {
 		materialView
 		CourseID    int64            `json:"course_id"`
@@ -146,10 +152,7 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		// PageTexts are the pages of a material kept as text with pages (an
 		// HWP document), which has no PDF to show; absent for the others.
 		PageTexts []string `json:"page_texts,omitempty"`
-		// WeekPages are the pages of it each week went through, when it runs
-		// over several weeks.
-		WeekPages []store.WeekPages `json:"week_pages"`
-	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name, WeekPages: []store.WeekPages{}}
+	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name}
 	if m.Kind != "pdf" && m.Pages > 0 {
 		texts, err := a.us.MaterialTexts(r.Context(), m.CourseID, []int64{m.ID})
 		if err != nil {
@@ -162,15 +165,6 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		var err error
 		if out.Place, err = us.Place(r.Context(), id); err != nil {
 			return fmt.Errorf("read place: %w", err)
-		}
-		pages, err := us.CourseWeekPages(r.Context(), c.ID)
-		if err != nil {
-			return fmt.Errorf("read week pages: %w", err)
-		}
-		for _, p := range pages {
-			if p.MaterialID == id {
-				out.WeekPages = append(out.WeekPages, p)
-			}
 		}
 		notes, err := us.LectureNotes(r.Context(), id)
 		if err != nil {

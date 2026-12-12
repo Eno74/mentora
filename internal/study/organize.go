@@ -45,23 +45,8 @@ func (s *Service) EditMaterial(ctx context.Context, us *store.UserStore, id int6
 	if in.Week != nil && (*in.Week < 0 || *in.Week > maxWeeks) {
 		return store.Material{}, problem(http.StatusBadRequest, "invalid_request", "The week is 0 to %d.", maxWeeks)
 	}
-	before, _, err := us.MaterialFile(ctx, id)
-	if err != nil {
-		return store.Material{}, storeError(err)
-	}
 	m, err := us.UpdateMaterial(ctx, id, c)
-	if err != nil {
-		return store.Material{}, storeError(err)
-	}
-	// Another week, course or category: the pages of the weeks of both
-	// courses are worked out again.
-	if in.Week != nil || in.CourseID != nil || in.Category != nil {
-		s.RefreshWeekPages(ctx, us, before.CourseID)
-		if m.CourseID != before.CourseID {
-			s.RefreshWeekPages(ctx, us, m.CourseID)
-		}
-	}
-	return m, nil
+	return m, storeError(err)
 }
 
 // Proposal is where automatic sorting would put a material. Locked: the
@@ -165,10 +150,6 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 			return Organizing{}, err
 		}
 		for _, m := range texts {
-			if c.split[m.ID] {
-				// It runs over several weeks: its pages say where it goes.
-				continue
-			}
 			at := placeOf[m.ID]
 			text := m.Text
 			if m.Pages > 0 {
@@ -353,11 +334,7 @@ func (s *Service) ApplyOrganizing(ctx context.Context, us *store.UserStore, move
 		}
 		links[i] = l
 	}
-	if err := us.ApplyOrganize(ctx, list, links, s.transcriptBusy(ctx, us)); err != nil {
-		return organizeError(err)
-	}
-	s.refreshAllWeekPages(ctx, us)
-	return nil
+	return organizeError(us.ApplyOrganize(ctx, list, links, s.transcriptBusy(ctx, us)))
 }
 
 // UndoOrganizing puts back the materials and transcripts the last "자동 정리"
@@ -367,7 +344,6 @@ func (s *Service) UndoOrganizing(ctx context.Context, us *store.UserStore) (int,
 	if err != nil {
 		return 0, organizeError(err)
 	}
-	s.refreshAllWeekPages(ctx, us)
 	return n, nil
 }
 

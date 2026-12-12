@@ -41,7 +41,7 @@ export type CourseView = 'home' | 'progress' | 'remarks' | 'exam' | 'memory' | '
 
 const views: [CourseView, string, string][] = [
   ['home', '홈', ''],
-  ['progress', '주차별 진도', '/progress'],
+  ['progress', '녹취 연결', '/progress'],
   ['remarks', '녹취 모아보기', '/remarks'],
   ['exam', '시험 대비', '/exam'],
   ['memory', '메모리', '/memory'],

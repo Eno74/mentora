@@ -200,7 +200,7 @@ export function AddDialog({
       }
       void run(
         async () =>
-          `"${(await api.uploadTranscript(guess.selected, file, fileTime(file.lastModified), guess.auto)).name}"을(를) 올렸습니다.`,
+          `"${(await api.uploadTranscript(guess.selected, file, fileTime(file.lastModified), guess.auto, guess.week)).name}"을(를) 올렸습니다.`,
       );
     } else if (tab === 'syllabus') {
       void run(async () => {

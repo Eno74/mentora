@@ -318,14 +318,52 @@ type inboxCourse struct {
 	view InboxCourse
 	// weekOf is the week each material is linked to.
 	weekOf map[int64]int
-	// weekPDFs are the PDFs of each week, in the order of the week's row,
-	// then those whose pages run over the week (store.WeekPages). A class
-	// week whose row has no PDF goes on with the last lecture PDF of the
-	// weeks before it: carried says which weeks do.
+	// weekPDFs are the PDFs of each week, in the order of the week's row.
 	weekPDFs map[int][]int64
-	carried  map[int]bool
-	// split are the materials that run over several weeks.
-	split map[int64]bool
+	// lecture are the materials with pages the student calls lecture
+	// material: the notes a class transcript may go with.
+	lecture map[int64]bool
+}
+
+// noteLookBack is how many weeks before its own a class may still be going
+// through a lecture note: a professor who hands out a note in week 3 may
+// teach it in weeks 3, 4 and 5.
+const noteLookBack = 3
+
+// noteCandidates are the lecture notes a class of the week may have gone
+// through, in the order of the course: those of the weeks before it (up to
+// noteLookBack), then its own, each in the order of its week's row. Without
+// a week, every note of the course in week order, the latest
+// MaxTranscriptMaterials of them.
+func (c *inboxCourse) noteCandidates(week int) []int64 {
+	var out []int64
+	for _, w := range c.Weeks {
+		if week > 0 && (w.Week < week-noteLookBack || w.Week > week) {
+			continue
+		}
+		for _, id := range c.weekPDFs[w.Week] {
+			if c.lecture[id] && !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	if week == 0 && len(out) > MaxTranscriptMaterials {
+		out = out[len(out)-MaxTranscriptMaterials:]
+	}
+	return out
+}
+
+// weekNotes are the PDFs a transcript of the week is shown with before its
+// words are read: those of the week's row, or when the row has none, the
+// last lecture note of the weeks before (a note taught over several weeks).
+func (c *inboxCourse) weekNotes(week int) []int64 {
+	if pdfs := c.weekPDFs[week]; len(pdfs) > 0 {
+		return pdfs
+	}
+	if cands := c.noteCandidates(week); len(cands) > 0 {
+		return cands[len(cands)-1:]
+	}
+	return nil
 }
 
 func (c *inboxCourse) hasWeek(n int) bool {
@@ -361,12 +399,7 @@ func inboxCourses(ctx context.Context, us *store.UserStore) ([]*inboxCourse, err
 			view:     InboxCourse{ID: c.ID, Name: c.Name, Weeks: []InboxWeek{}, Materials: []InboxMaterial{}},
 			weekOf:   map[int64]int{},
 			weekPDFs: map[int][]int64{},
-			carried:  map[int]bool{},
-			split:    map[int64]bool{},
-		}
-		rows, err := us.CourseWeekPages(ctx, c.ID)
-		if err != nil {
-			return nil, err
+			lecture:  map[int64]bool{},
 		}
 		for _, m := range info.Meetings {
 			start, _ := clockMinutes(m.Start)
@@ -376,12 +409,10 @@ func inboxCourses(ctx context.Context, us *store.UserStore) ([]*inboxCourse, err
 		for _, v := range videos {
 			ic.Videos = append(ic.Videos, sorting.Video{Week: v.Week, Title: v.Title})
 		}
-		pdf, lecture := map[int64]bool{}, map[int64]bool{}
+		pdf := map[int64]bool{}
 		for _, m := range materials {
 			pdf[m.ID] = m.Pages > 0 // a PDF or an HWP document
-			if pdf[m.ID] && m.Category == "lecture" {
-				lecture[m.ID] = true
-			}
+			ic.lecture[m.ID] = pdf[m.ID] && m.Category == "lecture"
 		}
 		for _, w := range weeks {
 			ic.Weeks = append(ic.Weeks, sorting.Week{Week: w.Week, Date: w.Date, Topic: w.Topic})
@@ -392,26 +423,6 @@ func inboxCourses(ctx context.Context, us *store.UserStore) ([]*inboxCourse, err
 				if pdf[id] && !slices.Contains(ic.weekPDFs[w.Week], id) {
 					ic.weekPDFs[w.Week] = append(ic.weekPDFs[w.Week], id)
 				}
-			}
-		}
-		for _, r := range rows {
-			ic.split[r.MaterialID] = true
-			if pdf[r.MaterialID] && !slices.Contains(ic.weekPDFs[r.Week], r.MaterialID) {
-				ic.weekPDFs[r.Week] = append(ic.weekPDFs[r.Week], r.MaterialID)
-			}
-		}
-		var last int64
-		for _, w := range weeks {
-			switch pdfs := ic.weekPDFs[w.Week]; {
-			case len(pdfs) > 0:
-				for _, id := range pdfs {
-					if lecture[id] {
-						last = id
-					}
-				}
-			case last != 0 && !examWeek.MatchString(w.Topic):
-				ic.weekPDFs[w.Week] = []int64{last}
-				ic.carried[w.Week] = true
 			}
 		}
 		for _, m := range materials {
@@ -573,7 +584,9 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 			}
 			v.MaterialBy = "user"
 		} else if v.Week > 0 {
-			v.MaterialIDs = append(v.MaterialIDs, c.weekPDFs[v.Week]...)
+			// What its words cover is read when it is applied (AddTranscript);
+			// until then, the notes of its week.
+			v.MaterialIDs = append(v.MaterialIDs, c.weekNotes(v.Week)...)
 			for j, other := range views {
 				if other.Kind == string(sorting.Material) && pagedFormat(other.Format) && other.CourseID == v.CourseID && other.Week == v.Week &&
 					len(v.MaterialIDs)+len(v.PairItemIDs) < MaxTranscriptMaterials {
@@ -783,17 +796,6 @@ func (s *Service) ApplyInbox(ctx context.Context, us *store.UserStore, ids []int
 			r.Code = "internal"
 		}
 	}
-	// New materials and transcripts: the pages of each week of their courses
-	// are worked out again, once a course.
-	var redo []int64
-	for _, r := range out {
-		if r.OK && r.Kind != string(sorting.Syllabus) && !slices.Contains(redo, r.CourseID) {
-			redo = append(redo, r.CourseID)
-		}
-	}
-	for _, id := range redo {
-		s.RefreshWeekPages(ctx, us, id)
-	}
 	return out, nil
 }
 
@@ -841,8 +843,10 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 		if err != nil {
 			return err
 		}
-		meta := TranscriptMeta{Modified: it.Modified}
-		if v.MaterialBy == "user" || v.WeekBy == "user" {
+		// Notes the student picked are theirs; those of a week (theirs or a
+		// guess) give way to the notes the transcript's words cover.
+		meta := TranscriptMeta{Modified: it.Modified, Week: max(v.Week, 0)}
+		if v.MaterialBy == "user" && it.Materials != nil {
 			meta.MaterialsBy = "user"
 		}
 		t, err := s.AddTranscript(ctx, us, v.MaterialIDs, it.Name, file, meta)

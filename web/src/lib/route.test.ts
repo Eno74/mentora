@@ -9,7 +9,6 @@ describe('parseRoute', () => {
     expect(parseRoute('#/jobs/12')).toEqual({ page: 'job', id: 12 });
     expect(parseRoute('#/materials/7')).toEqual({ page: 'material', id: 7 });
     expect(parseRoute('#/materials/7/12')).toEqual({ page: 'material', id: 7, at: 12 });
-    expect(parseRoute('#/materials/7/week/3')).toEqual({ page: 'material', id: 7, week: 3 });
     expect(parseRoute('#/courses/3/progress')).toEqual({ page: 'course-progress', id: 3 });
     expect(parseRoute('#/courses/3/remarks')).toEqual({ page: 'remarks', id: 3 });
     expect(parseRoute('#/courses/3/exam')).toEqual({ page: 'course-exam', id: 3 });
@@ -46,10 +45,6 @@ describe('parseRoute', () => {
       '#/materials/7/0',
       '#/materials/7/x',
       '#/materials/7/12/3',
-      '#/materials/7/week/0',
-      '#/materials/7/week/31',
-      '#/materials/7/week',
-      '#/courses/3/progress/1',
       '#/planner/other',
       '#/calendar/1',
       '#/timetable/abc',

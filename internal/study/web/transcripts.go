@@ -23,6 +23,7 @@ type transcriptView struct {
 	// went through them.
 	Materials    []transcriptMaterialView `json:"materials"`
 	Name         string                   `json:"name"`
+	Week         int                      `json:"week"` // of the class, 0 when not known
 	Format       string                   `json:"format"`
 	RollCalls    int                      `json:"roll_calls"`
 	Names        int                      `json:"names"`
@@ -70,7 +71,7 @@ func transcriptFields(t store.Transcript) transcriptView {
 		materials[i] = transcriptMaterialView{m.ID, m.Name}
 	}
 	return transcriptView{
-		ID: t.ID, Materials: materials, Name: t.Name, Format: t.Format,
+		ID: t.ID, Materials: materials, Name: t.Name, Week: t.Week, Format: t.Format,
 		RollCalls: t.RollCalls, Names: t.Names, Masked: t.Masked, Paragraphs: t.Paragraphs, Pending: t.Pending, Failed: t.Failed,
 		JobID: t.JobID, Provider: t.Provider, Model: t.Model, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
 		CreatedAt: t.CreatedAt, FinishedAt: t.FinishedAt,
@@ -165,12 +166,17 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 			writeError(w, http.StatusBadRequest, "invalid_request", "The form needs one field named file.")
 			return
 		}
-		if part.FormName() == "modified" || part.FormName() == "auto" {
+		if part.FormName() == "modified" || part.FormName() == "auto" || part.FormName() == "week" {
 			value, _ := io.ReadAll(io.LimitReader(part, 64))
-			if part.FormName() == "modified" {
+			switch part.FormName() {
+			case "modified":
 				meta.Modified = string(value)
-			} else if string(value) == "1" {
-				meta.MaterialsBy = ""
+			case "week":
+				meta.Week, _ = strconv.Atoi(string(value))
+			default:
+				if string(value) == "1" {
+					meta.MaterialsBy = ""
+				}
 			}
 			continue
 		}
@@ -197,7 +203,6 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 		fail(w, "add transcript", err)
 		return
 	}
-	s.svc.RefreshWeekPages(r.Context(), a.us, t.CourseID)
 	// A new transcript has no job: no job is read.
 	v, err := viewTranscript(r.Context(), s.svc.Queue.ForUser(a.user.ID), t)
 	if err != nil {

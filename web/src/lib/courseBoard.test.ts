@@ -78,7 +78,6 @@ function course(over: Partial<CourseHomeDetail> = {}): CourseHomeDetail {
     marks: { materials: [], events: [] },
     last_place: null,
     lms_videos: [],
-    week_pages: [],
     notice_exams: [],
     task_lms: [],
     ...over,
@@ -122,24 +121,6 @@ describe('boardSections', () => {
       [4, ['4:v1']],
       [0, ['0:m3', '0:v2']],
     ]);
-  });
-
-  it('shows a PDF that runs over weeks in each week it has pages in, with those pages, and only there', () => {
-    const pages = (week: number, from: number, to: number) =>
-      ({ material_id: 1, week, from, to, by: '', basis: 'transcript', reason: `${week}주차 녹취 기준` }) as const;
-    const c = course({
-      week_pages: [pages(2, 4, 10)],
-      weeks: [...course().weeks, { week: 3, date: '', topic: '', question: '', material_ids: [1] }],
-    });
-    // Week 1 lists it but has no pages of it; week 2 does not list it but has pages; week 3 lists it without pages.
-    expect(keys(c)).toEqual([
-      [1, ['e10']],
-      [2, ['2:m2', '2:m1', 'e11']],
-      [3, []],
-      [0, ['0:m3']],
-    ]);
-    const item = boardSections(c)[1]?.items[1];
-    expect(item?.kind === 'material' && item.pages?.from).toBe(4);
   });
 
   // Assignments, exams and projects are listed at the top with their files; the weeks do not repeat them.
