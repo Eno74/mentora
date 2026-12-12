@@ -1,8 +1,9 @@
-import { type DragEvent, useEffect, useRef, useState } from 'react';
+import { type DragEvent, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { today } from '../lib/dates.ts';
 import { dateTime, failureText, isActive, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
+import { Dialog } from '../lib/popup.tsx';
 import { Glyph } from '../lib/shell.tsx';
 import { UploadZone } from '../lib/Uploads.tsx';
 import { PdfPicker, TRANSCRIPT_FILES, transcriptTooLarge, usePickedPdfs } from './Transcripts.tsx';
@@ -140,7 +141,6 @@ export function AddDialog({
   refresh: () => Promise<void>;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState(initial);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -151,10 +151,6 @@ export function AddDialog({
   const [provider, setProvider] = useState('');
   const chosen = provider || keys[0]?.provider || '';
   const syllabusJobs = course.jobs.filter((j) => j.kind === 'syllabus');
-
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
 
   const choose = (next: AddTab) => {
     setTab(next);
@@ -228,13 +224,7 @@ export function AddDialog({
   );
 
   return (
-    <dialog ref={dialog} className="add-dialog" aria-labelledby="add-title" onClose={onClose}>
-      <div className="add-head">
-        <h2 id="add-title">추가</h2>
-        <button type="button" className="button button-quiet" onClick={() => dialog.current?.close()}>
-          닫기
-        </button>
-      </div>
+    <Dialog title="추가" className="add-dialog" dirty={file !== null} onClose={onClose}>
       <div className="segmented add-tabs" role="tablist">
         {tabs.map(([value, label]) => (
           <button
@@ -311,6 +301,6 @@ export function AddDialog({
       )}
       {done && <p className="notice">{done}</p>}
       {error && <p className="error">{error}</p>}
-    </dialog>
+    </Dialog>
   );
 }

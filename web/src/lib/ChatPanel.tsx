@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api.ts';
 import { chipLabel, citeMarkdown, layoutTree, sourceLabel } from './chat.ts';
+import { SuggestionCard } from './Memory.tsx';
 import { dateTime, failureText, modelText, problemText } from './messages.ts';
 import type {
   ChatDetail,
@@ -12,8 +13,8 @@ import type {
   MemorySuggestion,
   StoredKey,
 } from './model.ts';
-import { SuggestionCard } from './Memory.tsx';
 import { Notes } from './Notes.tsx';
+import { CloseButton, useDismiss } from './popup.tsx';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
 
@@ -71,6 +72,9 @@ export function ChatPanel({
   const [suggestions, setSuggestions] = useState<MemorySuggestion[]>([]);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  // As a sheet over the lecture it is a popup: a press outside it or Esc closes it, asking first if a question is typed.
+  useDismiss(panel, sheet, onClose, text.trim() !== '');
   const stick = useRef(true);
 
   const key = keys.find((k) => k.provider === provider) ?? keys[0];
@@ -259,6 +263,7 @@ export function ChatPanel({
 
   return (
     <aside
+      ref={panel}
       id="chat-panel"
       className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'}
       style={sheet ? undefined : { width }}
@@ -281,11 +286,14 @@ export function ChatPanel({
             >
               {mode === 'chat' ? '세션 트리' : '대화 보기'}
             </button>
-            <button type="button" className="button" aria-label="AI 대화 닫기" onClick={onClose}>
-              {sheet ? '×' : '›'}
-            </button>
+            {!sheet && (
+              <button type="button" className="button" aria-label="AI 대화 닫기" onClick={onClose}>
+                ›
+              </button>
+            )}
           </div>
         </div>
+        {sheet && <CloseButton onClick={onClose} />}
       </header>
 
       {mode === 'tree' ? (
@@ -554,6 +562,8 @@ export function SessionTree({
   onChanged: (deleted?: ChatSession) => void;
 }) {
   const [menu, setMenu] = useState<number | null>(null);
+  const menuBox = useRef<HTMLDivElement>(null);
+  useDismiss(menuBox, menu !== null, () => setMenu(null));
   const [renaming, setRenaming] = useState<{ id: number; title: string } | null>(null);
   const [error, setError] = useState('');
 
@@ -625,7 +635,12 @@ export function SessionTree({
                       // biome-ignore lint/a11y/noAutofocus: the field appears because the student asked to rename
                       autoFocus
                       onChange={(e) => setRenaming({ id: s.id, title: e.target.value })}
-                      onKeyDown={(e) => e.key === 'Escape' && setRenaming(null)}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Escape') return;
+                        // Esc gives up the new name only; the sheet the tree is in stays open.
+                        e.preventDefault();
+                        setRenaming(null);
+                      }}
                     />
                   </form>
                 ) : (
@@ -653,7 +668,7 @@ export function SessionTree({
                   {isCurrent && <span className="chat-node-note">현재 세션</span>}
                 </span>
                 {menu === s.id && (
-                  <div className="chat-menu" role="menu">
+                  <div className="chat-menu" role="menu" ref={menuBox}>
                     <button type="button" role="menuitem" className="button button-quiet" onClick={() => onOpen(s.id)}>
                       세션 열기
                     </button>

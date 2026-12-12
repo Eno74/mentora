@@ -126,6 +126,7 @@ const glyphs = {
   check: <path d="M5 10.5l3.2 3.2L15 7" />,
   chevron: <path d="M6 8l4 4 4-4" />,
   plus: <path d="M10 4.5v11M4.5 10h11" />,
+  close: <path d="M5 5l10 10M15 5L5 15" />,
   arrow: <path d="M4.5 10h11M11 5.5l4.5 4.5-4.5 4.5" />,
   upload: <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 13.5v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2" />,
 };

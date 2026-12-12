@@ -492,7 +492,8 @@ kbd {
   box-shadow: var(--shadow-1);
 }
 
-.card > :last-child {
+/* A dialog opened from a card keeps its own margins: centred, or a sheet at the bottom. */
+.card > :last-child:not(dialog) {
   margin-bottom: 0;
 }
 
@@ -1635,14 +1636,27 @@ a.row-title:hover {
   background: rgb(10 16 13 / 0.45);
 }
 
-.add-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+/* A button hidden while what it opens is open, so the focus can come back to it. */
+.button[hidden] {
+  display: none;
 }
 
-.add-head h2 {
+/* The × at the top right of every dialog and sheet; the title leaves room for it. */
+.popup-close {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  min-width: var(--control-h);
+  padding: 0;
+  color: var(--muted);
+}
+
+.popup-title {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-h);
   margin: 0;
+  padding-right: calc(var(--control-h) + 0.25rem);
 }
 
 .add-tabs {
@@ -2658,6 +2672,10 @@ html.resizing * {
   border-bottom: 1px solid var(--border);
 }
 
+.chat-sheet .chat-head {
+  padding-right: calc(var(--control-h) + 0.25rem);
+}
+
 .chat-head .crumb {
   font-size: 0.8125rem;
 }
@@ -3408,8 +3426,9 @@ html.resizing * {
   background: rgb(0 0 0 / 0.25);
 }
 
-.material-menu-title {
-  margin: 0 0 0.5rem;
+.material-menu .popup-title {
+  margin-bottom: 0.5rem;
+  font-size: 1rem;
   font-weight: 650;
   overflow-wrap: anywhere;
 }

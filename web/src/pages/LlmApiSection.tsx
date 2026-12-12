@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { ApiError, api } from '../lib/api.ts';
 import {
   CUSTOM,
@@ -13,6 +13,7 @@ import {
 import { Menu } from '../lib/Menu.tsx';
 import { dateTime, problemText } from '../lib/messages.ts';
 import type { ModelList, Provider, StoredKey } from '../lib/model.ts';
+import { Dialog } from '../lib/popup.tsx';
 
 /** What the dialog is opened for: a new service, or another key or model for a stored one. */
 type Opened = { mode: 'add' } | { mode: 'key' | 'model'; provider: string };
@@ -164,7 +165,6 @@ function LlmApiDialog({
   onSaved: () => Promise<void>;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const preset = opened.mode === 'add' ? undefined : providers.find((p) => p.name === opened.provider);
   const [provider, setProvider] = useState<Provider | undefined>(preset);
   const [step, setStep] = useState<1 | 2 | 3>(opened.mode === 'add' ? 1 : opened.mode === 'key' ? 2 : 3);
@@ -179,10 +179,6 @@ function LlmApiDialog({
   const changingModel = opened.mode === 'model';
   const [busy, setBusy] = useState(changingModel);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    dialog.current?.showModal();
-  }, []);
 
   // Another model for a stored key: the list comes from the stored key.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, for the key the dialog was opened for
@@ -252,7 +248,7 @@ function LlmApiDialog({
       // The key leaves the page's memory as soon as the server has it.
       setKey('');
       await onSaved();
-      dialog.current?.close();
+      onClose();
     } catch (failure) {
       setError(problemText(failure));
     } finally {
@@ -265,15 +261,11 @@ function LlmApiDialog({
       ? 'LLM API 넣기'
       : `${opened.mode === 'key' ? '키 바꾸기' : '모델 바꾸기'} · ${provider ? serviceName(provider) : ''}`;
   const shown = list ? filterModels(list.models, query) : [];
+  // A key or an address typed in and not saved yet.
+  const dirty = key !== '' || (custom && baseUrl !== (stored?.base_url ?? ''));
 
   return (
-    <dialog ref={dialog} className="sheet-dialog llm-dialog" aria-labelledby="llm-dialog-title" onClose={onClose}>
-      <div className="add-head">
-        <h2 id="llm-dialog-title">{title}</h2>
-        <button type="button" className="button button-quiet" onClick={() => dialog.current?.close()}>
-          닫기
-        </button>
-      </div>
+    <Dialog title={title} className="sheet-dialog llm-dialog" dirty={dirty} onClose={onClose}>
       {opened.mode === 'add' && (
         <ol className="steps" aria-label="단계">
           {STEPS.map((label, i) => (
@@ -447,6 +439,6 @@ function LlmApiDialog({
           )}
         </form>
       )}
-    </dialog>
+    </Dialog>
   );
 }
