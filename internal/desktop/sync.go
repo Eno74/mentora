@@ -87,7 +87,7 @@ var syncedTables = []string{"courses", "materials", "jobs",
 // before the rows that refer to it), with their columns besides user_id.
 // Uploads waiting to be read (course_imports) stay on the device.
 var migratedTables = []struct{ name, columns string }{
-	{"course_info", "course_id, code, professor, overview, textbook, goal, grading, meetings, updated_at"},
+	{"course_info", "course_id, code, professor, overview, textbook, importance, grading, meetings, updated_at"},
 	{"course_weeks", "course_id, week, date, topic, question, material_ids"},
 	{"course_events", "id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at"},
 	{"course_changes", "id, course_id, event_id, week, title, old_date, old_time, new_date, new_time, source, status, created_at, decided_at"},

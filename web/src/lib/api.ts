@@ -11,11 +11,11 @@ import type {
   Config,
   Course,
   CourseHomeDetail,
+  Importance,
   DriveStatus,
   LmsAccount,
   LmsConnect,
   LmsStatus,
-  Goal,
   Job,
   LectureNote,
   LocalCli,
@@ -217,7 +217,8 @@ export const api = {
   dismissSuggestion: (id: number) => send<void>('DELETE', `/api/memory-suggestions/${id}`),
 
   saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
-  setGoal: (id: number, goal: Goal) => json<void>('PUT', `/api/courses/${id}/goal`, { goal }),
+  setImportance: (id: number, importance: Importance) =>
+    json<void>('PUT', `/api/courses/${id}/importance`, { importance }),
   applySyllabus: (id: number, syllabus: Syllabus, source: string) =>
     json<Applied>('POST', `/api/courses/${id}/syllabus`, { syllabus, source }),
   uploadImport: (courseId: number, file: File) => {

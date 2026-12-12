@@ -25,10 +25,9 @@ const (
 	maxProfessor = 60
 )
 
-var (
-	eventKinds = []string{"exam", "assignment", "quiz", "other"}
-	goals      = []string{"", "a_plus", "pass"}
-)
+var eventKinds = []string{"exam", "assignment", "quiz", "other"}
+
+func validImportance(n int) bool { return n >= 1 && n <= 5 }
 
 // cleanText is cleanName for text that may run over several lines.
 func cleanText(s string, limit int) string {
@@ -85,19 +84,19 @@ func invalidSyllabus(format string, args ...any) *Problem {
 // the student sees a blank to fill in. materials are the IDs a week may link.
 func normalize(in store.Syllabus, strict bool, materials map[int64]bool) (store.Syllabus, error) {
 	out := store.Syllabus{CourseInfo: store.CourseInfo{
-		Code:      cleanName(in.Code, maxCode),
-		Professor: cleanName(in.Professor, maxProfessor),
-		Overview:  cleanText(in.Overview, 2000),
-		Textbook:  cleanText(in.Textbook, 300),
-		Goal:      in.Goal,
-		Grading:   []store.Grade{},
-		Meetings:  []store.Meeting{},
+		Code:       cleanName(in.Code, maxCode),
+		Professor:  cleanName(in.Professor, maxProfessor),
+		Overview:   cleanText(in.Overview, 2000),
+		Textbook:   cleanText(in.Textbook, 300),
+		Importance: in.Importance,
+		Grading:    []store.Grade{},
+		Meetings:   []store.Meeting{},
 	}, Weeks: []store.Week{}, Events: []store.Event{}}
-	if !slices.Contains(goals, out.Goal) {
+	if !validImportance(out.Importance) {
 		if strict {
-			return out, invalidSyllabus("Unknown goal.")
+			return out, invalidSyllabus("Importance is 1 to 5.")
 		}
-		out.Goal = ""
+		out.Importance = store.DefaultImportance
 	}
 	if strict && (len(in.Grading) > maxGrades || len(in.Meetings) > maxMeetings || len(in.Weeks) > maxWeeks || len(in.Events) > maxEvents) {
 		return out, invalidSyllabus("Too many rows.")
@@ -313,12 +312,12 @@ func (s *Service) ApplySyllabus(ctx context.Context, us *store.UserStore, course
 	return out, storeError(err)
 }
 
-// SetGoal records the student's target for a course.
-func (s *Service) SetGoal(ctx context.Context, us *store.UserStore, courseID int64, goal string) error {
-	if !slices.Contains(goals, goal) {
-		return invalidSyllabus("Unknown goal.")
+// SetImportance records how much a course matters to the student, 1 to 5.
+func (s *Service) SetImportance(ctx context.Context, us *store.UserStore, courseID int64, importance int) error {
+	if !validImportance(importance) {
+		return invalidSyllabus("Importance is 1 to 5.")
 	}
-	return storeError(us.SetGoal(ctx, courseID, goal))
+	return storeError(us.SetImportance(ctx, courseID, importance))
 }
 
 // DecideChange accepts or rejects a date change.

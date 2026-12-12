@@ -259,3 +259,152 @@ func TestSubtract(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+func shrinkable(prefix string, n, minutes int) []Part {
+	out := parts(prefix, n, minutes)
+	for i := range out {
+		out[i].Least = minutes / 3
+	}
+	return out
+}
+
+// planned sums the minutes placed and wanted for the deadline of each event.
+func planned(res Result) (got, wanted map[int64]int) {
+	got, wanted = map[int64]int{}, map[int64]int{}
+	for _, p := range res.Placed {
+		got[p.Task.Deadline.EventID] += p.Task.Part.Minutes
+		wanted[p.Task.Deadline.EventID] += p.Task.Wanted
+	}
+	for _, t := range res.Unplaced {
+		wanted[t.Deadline.EventID] += t.Wanted
+	}
+	return got, wanted
+}
+
+// Two exams the same day and not time for both: both are cut so that all of
+// their units are placed, the less important one by a larger share, and the
+// time there is gets used. With time enough nothing is cut.
+func TestShortTimeIsSharedByImportance(t *testing.T) {
+	today := day(t, "2026-06-01")
+	// Five days of 120 minutes: 600, of which at most 480 can hold eight units
+	// whole (three days of two units, two days of one).
+	last := today + 4
+	in := Input{Today: today, Free: everyDay, DailyMax: 120, Deadlines: []Deadline{
+		{EventID: 1, Title: "major", Last: last, Window: 21, Importance: 5, Parts: shrinkable("a", 4, 90)},
+		{EventID: 2, Title: "minor", Last: last, Window: 7, Importance: 1, Parts: shrinkable("b", 4, 90)},
+	}}
+	res := Schedule(in)
+	check(t, in, res)
+	if len(res.Unplaced) != 0 {
+		t.Fatalf("unplaced: %d", len(res.Unplaced))
+	}
+	got, wanted := planned(res)
+	if wanted[1] != 360 || wanted[2] != 360 {
+		t.Fatalf("wanted %v", wanted)
+	}
+	if got[1]+got[2] > 600 || got[1]+got[2] < 450 {
+		t.Errorf("planned %v of 600 free minutes", got)
+	}
+	if cut1, cut2 := wanted[1]-got[1], wanted[2]-got[2]; cut1 <= 0 || cut2 < 4*cut1 {
+		t.Errorf("cuts %d (importance 5) and %d (importance 1): the less important should lose about 5 times as much", cut1, cut2)
+	}
+
+	// The same exams with the importance the other way round.
+	in.Deadlines[0].Importance, in.Deadlines[1].Importance = 1, 5
+	got, _ = planned(Schedule(in))
+	if got[1] >= got[2] {
+		t.Errorf("after swapping importance: %v", got)
+	}
+
+	// A week more: nothing is cut.
+	in.Deadlines[0].Last, in.Deadlines[1].Last = last+7, last+7
+	res = Schedule(in)
+	check(t, in, res)
+	if got, wanted = planned(res); got[1] != wanted[1] || got[2] != wanted[2] {
+		t.Errorf("cut with time to spare: planned %v, wanted %v", got, wanted)
+	}
+}
+
+// Units are not cut below their Least, and parts that may not shrink (an
+// assignment's) keep their minutes; what still does not fit is unplaced.
+func TestShortTimeCutsNoFurtherThanAllowed(t *testing.T) {
+	today := day(t, "2026-06-01")
+	in := Input{Today: today, Free: everyDay, DailyMax: 120, Deadlines: []Deadline{
+		{EventID: 1, Title: "exam", Last: today + 1, Window: 7, Importance: 3, Parts: shrinkable("e", 9, 60)},
+		{EventID: 2, Title: "report", Last: today + 1, Window: 7, Importance: 3, Parts: parts("r", 2, 60)},
+	}}
+	res := Schedule(in)
+	check(t, in, res)
+	for _, p := range res.Placed {
+		if p.Task.Deadline.EventID == 2 && p.Task.Part.Minutes != 60 {
+			t.Errorf("an assignment piece was cut: %+v", p.Task.Part)
+		}
+		if p.Task.Part.Minutes < p.Task.Part.Least {
+			t.Errorf("%s cut to %d, below %d", p.Task.Part.Key, p.Task.Part.Minutes, p.Task.Part.Least)
+		}
+	}
+	got, _ := planned(res)
+	if got[1]+got[2] > 240 || len(res.Unplaced) == 0 {
+		t.Errorf("planned %v, unplaced %d: 660 minutes of work cannot fit in 240 even cut", got, len(res.Unplaced))
+	}
+}
+
+// Two exams due the same day and crowded: the more important one's units are
+// the ones moved earlier, whichever comes first in the input.
+func TestCrowdedImportantExamStartsEarlier(t *testing.T) {
+	today := day(t, "2026-06-01")
+	last := day(t, "2026-06-20")
+	for _, flip := range []bool{false, true} {
+		major := Deadline{EventID: 1, Title: "major", Last: last, Window: 7, Importance: 5, Parts: parts("a", 7, 60)}
+		minor := Deadline{EventID: 2, Title: "minor", Last: last, Window: 7, Importance: 1, Parts: parts("b", 7, 60)}
+		in := Input{Today: today, Free: everyDay, DailyMax: 120, Deadlines: []Deadline{major, minor}}
+		if flip {
+			in.Deadlines = []Deadline{minor, major}
+		}
+		res := Schedule(in)
+		check(t, in, res)
+		first := map[int64]Day{}
+		for _, p := range res.Placed {
+			if f, ok := first[p.Task.Deadline.EventID]; !ok || p.Day < f {
+				first[p.Task.Deadline.EventID] = p.Day
+			}
+		}
+		if first[1] >= first[2] {
+			t.Errorf("flip %v: the important exam starts %s, the other %s", flip, first[1], first[2])
+		}
+	}
+}
+
+// The same input gives the same plan, cut minutes and all.
+func TestSchedulingIsDeterministic(t *testing.T) {
+	today := day(t, "2026-06-01")
+	input := func() Input {
+		return Input{Today: today, Free: func(d Day) []Span {
+			return Subtract([]Span{{9 * 60, 23 * 60}}, []Span{{12 * 60, 13*60 + 10*(int(d)%5)}})
+		}, DailyMax: 150, Deadlines: []Deadline{
+			{EventID: 1, Title: "A", Last: today + 6, Window: 21, Importance: 5, Parts: shrinkable("a", 5, 90)},
+			{EventID: 2, Title: "B", Last: today + 6, Window: 10, Importance: 2, Parts: shrinkable("b", 4, 50)},
+			{EventID: 3, Title: "C", Last: today + 8, Window: 14, Importance: 3, Parts: shrinkable("c", 6, 60)},
+			{EventID: 4, Title: "report", Last: today + 3, Window: 7, Importance: 4, Parts: parts("r", 2, 60)},
+		}}
+	}
+	text := func(res Result) string {
+		s := ""
+		for _, p := range res.Placed {
+			s += fmt.Sprintf("%s %s %d %v\n", p.Task.Part.Key, p.Day, p.Task.Part.Minutes, p.Spans)
+		}
+		for _, u := range res.Unplaced {
+			s += fmt.Sprintf("unplaced %s %d\n", u.Part.Key, u.Part.Minutes)
+		}
+		return s
+	}
+	in := input()
+	first := Schedule(in)
+	check(t, in, first)
+	want := text(first)
+	for range 20 {
+		if got := text(Schedule(input())); got != want {
+			t.Fatalf("a second run differs:\n%s\nfirst:\n%s", got, want)
+		}
+	}
+}

@@ -510,7 +510,7 @@ func TestSyncCarriesCourseInformationAndThePlan(t *testing.T) {
 	a := newDevice(t, "desk-a")
 	course := a.course("운영체제")
 	info := store.Syllabus{
-		CourseInfo: store.CourseInfo{Code: "SMP2010-01", Professor: "김표본", Goal: "a_plus", Overview: "개요", Grading: []store.Grade{{Name: "중간", Weight: 40}}, Meetings: []store.Meeting{{Weekday: 2, Start: "10:30", End: "11:45"}}},
+		CourseInfo: store.CourseInfo{Code: "SMP2010-01", Professor: "김표본", Importance: 5, Overview: "개요", Grading: []store.Grade{{Name: "중간", Weight: 40}}, Meetings: []store.Meeting{{Weekday: 2, Start: "10:30", End: "11:45"}}},
 		Weeks:      []store.Week{{Week: 1, Topic: "프로세스"}},
 		Events:     []store.Event{{Kind: "exam", Title: "중간고사", Date: "2030-04-20", ScopeFrom: 1, ScopeTo: 1}},
 	}
@@ -540,7 +540,7 @@ func TestSyncCarriesCourseInformationAndThePlan(t *testing.T) {
 		t.Fatalf("b: %s", out)
 	}
 	home, err := b.svc.CourseHome(ctx, b.us, course)
-	if err != nil || home.Info.Goal != "a_plus" || home.Info.Code != "SMP2010-01" || home.Info.Professor != "김표본" ||
+	if err != nil || home.Info.Importance != 5 || home.Info.Code != "SMP2010-01" || home.Info.Professor != "김표본" ||
 		len(home.Weeks) != 1 || len(home.Events) != 1 || home.Events[0].Date != "2030-04-20" {
 		t.Fatalf("b's course: %+v %v", home, err)
 	}
@@ -622,7 +622,7 @@ func TestPullOfACopyWithoutCourseNumbers(t *testing.T) {
 	ctx := context.Background()
 	a := newDevice(t, "desk-a")
 	course := a.course("운영체제")
-	if err := a.svc.SaveCourse(ctx, a.us, course, store.Syllabus{CourseInfo: store.CourseInfo{Code: "SMP2010-01", Overview: "개요"}}); err != nil {
+	if err := a.svc.SaveCourse(ctx, a.us, course, store.Syllabus{CourseInfo: store.CourseInfo{Code: "SMP2010-01", Overview: "개요", Importance: 3}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, stmt := range []string{`ALTER TABLE course_info DROP COLUMN code`, `ALTER TABLE course_info DROP COLUMN professor`} {

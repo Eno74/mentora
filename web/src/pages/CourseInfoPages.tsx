@@ -131,7 +131,12 @@ export function CourseImportPage({ id, jobId }: { id: number; jobId: number }) {
           </p>
           {error && <p className="error">{error}</p>}
           <SyllabusEditor
-            initial={{ ...read, goal: course.info.goal, code: course.info.code, professor: course.info.professor }}
+            initial={{
+              ...read,
+              importance: course.info.importance,
+              code: course.info.code,
+              professor: course.info.professor,
+            }}
             saved={course.events}
             saveLabel="과목에 저장"
             busy={busy}

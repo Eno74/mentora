@@ -13,7 +13,7 @@ export type Route =
   /** The course's exams with their scope, what the transcripts say about them, and its exam memories. */
   | { page: 'course-exam'; id: number }
   | { page: 'course-memory'; id: number }
-  /** The course's goal, its materials and notes, and the danger zone. */
+  /** The course's importance, its materials and notes, and the danger zone. */
   | { page: 'course-settings'; id: number }
   | { page: 'planner' }
   | { page: 'replan' }

@@ -1,12 +1,14 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { problemText } from '../lib/messages.ts';
-import type { Course, StoredKey } from '../lib/model.ts';
+import type { Course, Importance, StoredKey } from '../lib/model.ts';
+import { ImportancePicker } from './Importance.tsx';
 
 export function CoursesPage() {
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [keys, setKeys] = useState<StoredKey[] | null>(null);
   const [name, setName] = useState('');
+  const [importance, setImportance] = useState<Importance>(3);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -31,6 +33,7 @@ export function CoursesPage() {
     setError('');
     try {
       const course = await api.createCourse(name);
+      if (importance !== 3) await api.setImportance(course.id, importance);
       window.location.hash = `#/courses/${course.id}`;
     } catch (failure) {
       setError(problemText(failure));
@@ -51,6 +54,7 @@ export function CoursesPage() {
           <span>새 과목 이름</span>
           <input name="name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
         </label>
+        <ImportancePicker value={importance} onChange={setImportance} />
         <button type="submit" className="button button-primary" disabled={busy}>
           과목 만들기
         </button>

@@ -11,11 +11,11 @@ import {
   problemText,
   statusText,
 } from '../lib/messages.ts';
-import type { Config, Goal, Job, Remarks } from '../lib/model.ts';
+import type { Config, Importance, Job, Remarks } from '../lib/model.ts';
 import { RemarkList } from '../lib/Remarks.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
-import { eventTitle, GOALS, scopeText, when } from './CourseHome.tsx';
-import { replanQuietly } from './CourseInfoPages.tsx';
+import { eventTitle, scopeText, when } from './CourseHome.tsx';
+import { ImportancePicker } from './Importance.tsx';
 import { courseRemark } from './Transcripts.tsx';
 
 /** The course's memories, on a page of their own. */
@@ -142,7 +142,7 @@ export function CourseExamPage({ id }: { id: number }) {
 }
 
 /**
- * The course's settings: the goal, the materials and notes with what is done to them, and the danger zone with the
+ * The course's settings: its importance, the materials and notes with what is done to them, and the danger zone with the
  * course's information editor and its deletion.
  */
 export function CourseSettingsPage({ id, config }: { id: number; config: Config }) {
@@ -150,6 +150,7 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [provider, setProvider] = useState('');
   const [busy, setBusy] = useState(false);
+  const [rated, setRated] = useState(false);
   if (!course) return <CourseLoading error={error} />;
 
   const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
@@ -169,10 +170,10 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
       setBusy(false);
     }
   };
-  const setGoal = (goal: Goal) =>
+  const setImportance = (importance: Importance) =>
     void act(async () => {
-      await api.setGoal(id, goal);
-      await replanQuietly();
+      await api.setImportance(id, importance);
+      setRated(true);
     });
   const removeMaterial = (materialId: number, name: string) => {
     if (!window.confirm(`자료 "${name}"을(를) 지울까요?`)) return;
@@ -202,25 +203,25 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
       {error && <p className="error">{error}</p>}
 
       <section className="card">
-        <h2>목표와 성적 비율</h2>
+        <h2>중요도와 성적 비율</h2>
         <div className="inline-form">
-          <label className="field">
-            <span>목표</span>
-            <select value={course.info.goal} onChange={(e) => setGoal(e.target.value as Goal)}>
-              {Object.entries(GOALS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <ImportancePicker value={course.info.importance} onChange={setImportance} disabled={busy} />
           <p className="muted">
             {course.info.grading.length === 0
               ? '성적 비율이 없습니다.'
               : course.info.grading.map((g) => `${g.name} ${g.weight}%`).join(' · ')}
           </p>
         </div>
-        <p className="muted help">목표에 따라 플래너가 시험 범위 한 단원에 주는 시간이 달라집니다.</p>
+        <p className="muted help">
+          중요도가 높을수록 플래너가 시험 범위 한 단원에 시간을 더 주고 일찍 시작합니다. 시간이 모자라면 중요도가 낮은
+          과목일수록 더 많이 줄입니다.
+        </p>
+        {rated && (
+          <p className="notice">
+            중요도를 저장했습니다. 계획이 어떻게 바뀌는지 <a href="#/planner/replan">다시 짜기</a>에서 비교하고
+            적용하세요.
+          </p>
+        )}
       </section>
 
       <section className="card">

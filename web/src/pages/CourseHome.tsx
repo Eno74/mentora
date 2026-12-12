@@ -21,7 +21,6 @@ import type {
   CourseEvent,
   CourseHomeDetail,
   DateChange,
-  Goal,
   Job,
   Meeting,
   PlanItem,
@@ -30,8 +29,6 @@ import { Glyph, type GlyphName } from '../lib/shell.tsx';
 import type { AddTab } from './AddDialog.tsx';
 import { replanQuietly } from './CourseInfoPages.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
-
-export const GOALS: Record<Goal, string> = { '': '정하지 않음', a_plus: 'A+', pass: '패스' };
 
 /** "12월 15일 10:30", or '날짜 미정'. */
 export function when(date: string, time: string): string {
@@ -49,11 +46,10 @@ export function meetingsText(meetings: Meeting[]): string {
   return meetings.map((m) => `${WEEKDAYS[m.weekday]} ${m.start}–${m.end}${m.place && ` ${m.place}`}`).join(' · ');
 }
 
-/** "목표 A+ · 중간 30% · 기말 35%": the goal and the grading in one small line; '' when neither is set. */
+/** "중요도 4/5 · 중간 30% · 기말 35%": the course's importance and the grading in one small line. */
 export function gradeText(course: CourseHomeDetail): string {
-  const parts = course.info.grading.map((g) => `${g.name} ${g.weight}%`);
-  if (course.info.goal) parts.unshift(`목표 ${GOALS[course.info.goal]}`);
-  return parts.join(' · ');
+  const grading = course.info.grading.map((g) => `${g.name} ${g.weight}%`);
+  return [`중요도 ${course.info.importance}/5`, ...grading].join(' · ');
 }
 
 /** "과제 · 신뢰 구간", or the title alone when it already says what it is ("퀴즈 2"). */

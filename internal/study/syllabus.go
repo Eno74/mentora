@@ -261,7 +261,7 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 		return nil, fmt.Errorf("study: syllabus result: %w", err)
 	}
 	clean, _ := normalize(raw.Syllabus, false, nil)
-	clean.Goal = ""
+	clean.Importance = store.DefaultImportance // the student's to say, not the syllabus's
 	out.Title = cleanName(raw.Title, 200)
 	out.Syllabus = &clean
 	return json.Marshal(out)

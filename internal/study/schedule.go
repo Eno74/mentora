@@ -11,15 +11,18 @@ import (
 	"harness/internal/study/store"
 )
 
-// How much study a goal asks for: minutes per unit of an exam's scope, and
-// how many days before the exam the units are spread over.
+// How much study a course's importance (1 to 5) asks for: minutes per unit
+// of an exam's scope, and how many days before the exam the units are spread
+// over. 1, 3 and 5 are 45 minutes from a week before, an hour from two weeks
+// before and an hour and a half from three weeks before; 2 and 4 lie between.
+// web/src/pages/Importance.tsx tells the student the same numbers.
 type effort struct{ unit, window int }
 
-var efforts = map[string]effort{
-	"a_plus": {unit: 90, window: 21},
-	"pass":   {unit: 45, window: 7},
-	"":       {unit: 60, window: 14},
-}
+var efforts = [6]effort{1: {45, 7}, 2: {50, 10}, 3: {60, 14}, 4: {75, 18}, 5: {90, 21}}
+
+// When there is not time for every unit, a unit may be cut to a third of its
+// minutes; an assignment's pieces are not cut.
+const leastShare = 3
 
 const (
 	assignmentMinutes = 120 // an assignment without the student's estimate
@@ -63,13 +66,13 @@ func unitsOf(e store.Event, weeks []store.Week) []string {
 func deadlines(today planner.Day, courses []courseData, done map[string]bool) []planner.Deadline {
 	var out []planner.Deadline
 	for _, c := range courses {
-		eff := efforts[c.info.Goal]
+		eff := efforts[c.info.Importance]
 		for _, e := range c.events {
 			date, ok := planner.ParseDay(e.Date)
 			if !ok || date < today {
 				continue
 			}
-			d := planner.Deadline{CourseID: c.id, EventID: e.ID, Title: e.Title, Last: date - 1}
+			d := planner.Deadline{CourseID: c.id, EventID: e.ID, Title: e.Title, Last: date - 1, Importance: c.info.Importance}
 			prefix := fmt.Sprintf("e%d:", e.ID)
 			switch e.Kind {
 			case "exam", "quiz":
@@ -83,7 +86,7 @@ func deadlines(today planner.Day, courses []courseData, done map[string]bool) []
 					if seen[unit]++; seen[unit] > 1 {
 						key += fmt.Sprintf("#%d", seen[unit])
 					}
-					d.Parts = append(d.Parts, planner.Part{Key: key, Title: unit, Minutes: eff.unit})
+					d.Parts = append(d.Parts, planner.Part{Key: key, Title: unit, Minutes: eff.unit, Least: eff.unit / leastShare})
 				}
 			case "assignment":
 				d.Kind, d.Window = "assignment", assignmentWindow
@@ -162,12 +165,25 @@ func freeTime(settings store.PlannerSettings, blocks []store.Block, courses []co
 }
 
 // PlanProposal is a new plan before it is saved: every stretch from today,
-// the stretches of the old plan that were missed, and what found no time.
+// the stretches of the old plan that were missed, what found no time, and
+// each course's share.
 type PlanProposal struct {
 	Today    string           `json:"today"`
 	Items    []store.PlanItem `json:"items"`
 	Missed   []store.PlanItem `json:"missed"`
 	Unplaced []store.Unplaced `json:"unplaced"`
+	Courses  []PlanCourse     `json:"courses"`
+}
+
+// PlanCourse is one course's share of a plan, in minutes of work not done
+// yet: what its importance asks for, what the new plan gives it (less when
+// time is short), and what the saved plan gave it.
+type PlanCourse struct {
+	CourseID   int64 `json:"course_id"`
+	Importance int   `json:"importance"`
+	Wanted     int   `json:"wanted"`
+	Planned    int   `json:"planned"`
+	Saved      int   `json:"saved"`
 }
 
 // ProposePlan makes the plan from today on without saving it. today is the
@@ -225,9 +241,16 @@ func (s *Service) ProposePlan(ctx context.Context, us *store.UserStore, today st
 		Free:      freeTime(settings, blocks, data, done, day, now),
 		DailyMax:  settings.DailyMax,
 	})
-	out := PlanProposal{Today: today, Items: []store.PlanItem{}, Unplaced: []store.Unplaced{}}
+	out := PlanProposal{Today: today, Items: []store.PlanItem{}, Unplaced: []store.Unplaced{}, Courses: make([]PlanCourse, len(data))}
+	share := map[int64]*PlanCourse{}
+	for i, c := range data {
+		out.Courses[i] = PlanCourse{CourseID: c.id, Importance: c.info.Importance}
+		share[c.id] = &out.Courses[i]
+	}
 	for _, p := range res.Placed {
 		d := p.Task.Deadline
+		share[d.CourseID].Wanted += p.Task.Wanted
+		share[d.CourseID].Planned += p.Task.Part.Minutes
 		for _, span := range p.Spans {
 			out.Items = append(out.Items, store.PlanItem{
 				CourseID: d.CourseID, EventID: d.EventID, Task: p.Task.Part.Key, Kind: d.Kind,
@@ -240,13 +263,25 @@ func (s *Service) ProposePlan(ctx context.Context, us *store.UserStore, today st
 	})
 	for _, t := range res.Unplaced {
 		d := t.Deadline
+		share[d.CourseID].Wanted += t.Wanted
 		out.Unplaced = append(out.Unplaced, store.Unplaced{CourseID: d.CourseID, EventID: d.EventID, Title: d.Title + " · " + t.Part.Title, Minutes: t.Part.Minutes, Due: d.Last.String()})
 	}
-	missed, err := us.PlanItems(ctx, "0000-01-01", (day - 1).String())
+	saved, err := us.PlanItems(ctx, "0000-01-01", "9999-12-31")
 	if err != nil {
 		return PlanProposal{}, err
 	}
-	out.Missed = slices.DeleteFunc(missed, func(p store.PlanItem) bool { return p.Done })
+	out.Missed = []store.PlanItem{}
+	for _, p := range saved {
+		if p.Done {
+			continue
+		}
+		if p.Date < today {
+			out.Missed = append(out.Missed, p)
+		}
+		if c := share[p.CourseID]; c != nil {
+			c.Saved += p.End - p.Start
+		}
+	}
 	return out, nil
 }
 

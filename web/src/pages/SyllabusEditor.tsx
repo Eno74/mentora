@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react';
 import { WEEKDAYS } from '../lib/dates.ts';
 import type { CourseEvent, EventKind, Grade, Material, Meeting, Syllabus, Week } from '../lib/model.ts';
+import { ImportancePicker } from './Importance.tsx';
 
 export const EVENT_KINDS: Record<EventKind, string> = { exam: '시험', quiz: '퀴즈', assignment: '과제', other: '기타' };
 
@@ -195,6 +196,8 @@ export function SyllabusEditor({
             <input maxLength={60} value={s.professor} onChange={(e) => set({ professor: e.target.value })} />
           </label>
         </div>
+        <ImportancePicker value={s.importance} onChange={(importance) => set({ importance })} />
+        <p className="muted">중요도가 높을수록 플래너가 시험 범위 한 단원에 시간을 더 주고 일찍 시작합니다.</p>
         <h3>수업 시간</h3>
         <MeetingsFields meetings={s.meetings} onChange={(meetings) => set({ meetings })} />
       </section>
