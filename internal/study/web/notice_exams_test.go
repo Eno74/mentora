@@ -14,6 +14,7 @@ import (
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/lms/lmstest"
+	"harness/internal/semester"
 	"harness/internal/study"
 	"harness/internal/study/store"
 )
@@ -37,7 +38,7 @@ func noticeSetup(t *testing.T, alice *client, site *lmstest.ILOS) int64 {
 	t.Helper()
 	ctx := context.Background()
 	us := alice.e.svc.Store.ForUser(alice.userID)
-	if _, err := us.ApplyTimetable(ctx, []store.TimetableCourse{{Name: "자료구조", Code: "109829 01"}}); err != nil {
+	if _, err := us.ApplyTimetable(ctx, []store.TimetableCourse{{Name: "자료구조", Code: "109829 01"}}, semester.Term{}); err != nil {
 		t.Fatal(err)
 	}
 	courses, _ := us.Courses(ctx)
