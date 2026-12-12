@@ -45,6 +45,10 @@ func installDirs(vars ...string) func(string) []string {
 //     which leaves reads inside the working directory; no MCP servers
 //     (--strict-mcp-config, mcp__*); no user or local settings, so no hooks
 //     or allow rules of the user's widen it; nothing is saved as a session.
+//   - Output: CLAUDE_CODE_MAX_OUTPUT_TOKENS (env-vars reference) raises the
+//     limit of one answer from Claude Code's default; it lowers a value above
+//     the model's own limit to that limit. Codex and Antigravity have no such
+//     setting: they ask for the model's own limit.
 var claude = &cli{
 	name: Claude, label: "Claude Code (이 PC)", program: "claude",
 	dirs:   installDirs("HOME/.local/bin", "APPDATA/npm"),
@@ -86,6 +90,7 @@ var claude = &cli{
 		}
 		return append(args, "--disallowedTools", "mcp__*")
 	},
+	env:   []string{"CLAUDE_CODE_MAX_OUTPUT_TOKENS=128000"},
 	stdin: func(prompt string) []byte { return []byte(prompt) },
 	event: func(line []byte, o *outcome) {
 		var e struct {
@@ -125,6 +130,8 @@ var claude = &cli{
 				o.hint = codeLogin
 			case "billing_error", "rate_limit":
 				o.hint = codeLimit
+			case "max_output_tokens":
+				o.hint = codeOutput
 			}
 		case "result":
 			o.finished = true

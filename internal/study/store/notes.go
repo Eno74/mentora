@@ -46,6 +46,10 @@ type NoteBlock struct {
 	PageTo   int
 	Markdown string
 	Skipped  string // why the pages are left out; then Markdown is empty
+	// Failed marks a page whose note could not be written: the model's answer
+	// was too long even for that page alone. It holds the page's place
+	// (PageFrom = PageTo), with no Markdown, until a job writes it again.
+	Failed bool
 }
 
 const noteColumns = `id, material_id, version, job_id, pages, pages_done, title, provider, model, rules, input_tokens, output_tokens, created_at, finished_at`
@@ -120,6 +124,79 @@ func (u *UserStore) ResumeLectureNote(ctx context.Context, noteID int64, provide
 	return note, err
 }
 
+// RetryNotePage hands a failed page of a lecture note to a new job, which
+// writes it again and, when the note is unfinished, goes on after the pages
+// already written. ErrConflict when the page is not a failed one or the
+// note's current job still runs (running says which).
+func (u *UserStore) RetryNotePage(ctx context.Context, noteID int64, page int, provider string, running func(tx tenant.DB, jobID int64) (bool, error),
+	enqueue func(tx tenant.DB) (int64, error)) (LectureNote, error) {
+	var note LectureNote
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		current, err := scanNote(tx.QueryRow(ctx, `SELECT `+noteColumns+` FROM lecture_notes WHERE user_id = ?1 AND id = ?2`, noteID))
+		if err != nil {
+			return err
+		}
+		var failed bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM lecture_note_blocks WHERE user_id = ?1 AND note_id = ?2 AND page_from = ?3 AND failed = 1)`,
+			noteID, page).Scan(&failed); err != nil {
+			return err
+		}
+		if !failed {
+			return ErrConflict
+		}
+		busy, err := running(tx, current.JobID)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return ErrConflict
+		}
+		jobID, err := enqueue(tx)
+		if err != nil {
+			return err
+		}
+		note, err = scanNote(tx.QueryRow(ctx, `UPDATE lecture_notes SET job_id = ?3, provider = ?4 WHERE user_id = ?1 AND id = ?2 RETURNING `+noteColumns,
+			noteID, jobID, provider))
+		return err
+	})
+	return note, err
+}
+
+// WriteNotePage puts block, written by the note's current job, in the place
+// of the failed block of its page (block.PageFrom). A block that failed again
+// leaves the page failed; the tokens are counted either way. ErrNotFound when
+// the note is gone, ErrConflict when it is no longer this job's or the page
+// is not a failed one.
+func (u *UserStore) WriteNotePage(ctx context.Context, noteID int64, block NoteBlock, part NotePart) (LectureNote, error) {
+	var note LectureNote
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		current, err := scanNote(tx.QueryRow(ctx, `SELECT `+noteColumns+` FROM lecture_notes WHERE user_id = ?1 AND id = ?2`, noteID))
+		if err != nil {
+			return err
+		}
+		if current.JobID != part.JobID || block.PageTo != block.PageFrom {
+			return ErrConflict
+		}
+		res, err := tx.Exec(ctx, `UPDATE lecture_note_blocks SET markdown = ?4, skipped = ?5, failed = ?6
+			WHERE user_id = ?1 AND note_id = ?2 AND page_from = ?3 AND failed = 1`, noteID, block.PageFrom, block.Markdown, block.Skipped, block.Failed)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		title := current.Title
+		if title == "" {
+			title = part.Title
+		}
+		note, err = scanNote(tx.QueryRow(ctx, `UPDATE lecture_notes SET title = ?3, model = ?4, input_tokens = input_tokens + ?5, output_tokens = output_tokens + ?6
+			WHERE user_id = ?1 AND id = ?2 RETURNING `+noteColumns,
+			noteID, title, part.Model, part.InputTokens, part.OutputTokens))
+		return err
+	})
+	return note, err
+}
+
 // LectureNote returns one version of a lecture note of the user.
 func (u *UserStore) LectureNote(ctx context.Context, id int64) (LectureNote, error) {
 	return scanNote(u.db.QueryRow(ctx, `SELECT `+noteColumns+` FROM lecture_notes WHERE user_id = ?1 AND id = ?2`, id))
@@ -146,7 +223,7 @@ func (u *UserStore) LectureNotes(ctx context.Context, materialID int64) ([]Lectu
 
 // NoteBlocks returns the blocks of a lecture note in order.
 func (u *UserStore) NoteBlocks(ctx context.Context, noteID int64) ([]NoteBlock, error) {
-	rows, err := u.db.Query(ctx, `SELECT page_from, page_to, markdown, skipped FROM lecture_note_blocks WHERE user_id = ?1 AND note_id = ?2 ORDER BY seq`, noteID)
+	rows, err := u.db.Query(ctx, `SELECT page_from, page_to, markdown, skipped, failed FROM lecture_note_blocks WHERE user_id = ?1 AND note_id = ?2 ORDER BY seq`, noteID)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +231,7 @@ func (u *UserStore) NoteBlocks(ctx context.Context, noteID int64) ([]NoteBlock, 
 	var out []NoteBlock
 	for rows.Next() {
 		var b NoteBlock
-		if err := rows.Scan(&b.PageFrom, &b.PageTo, &b.Markdown, &b.Skipped); err != nil {
+		if err := rows.Scan(&b.PageFrom, &b.PageTo, &b.Markdown, &b.Skipped, &b.Failed); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -193,8 +270,8 @@ func (u *UserStore) AddNotePart(ctx context.Context, noteID int64, from int, par
 		}
 		for _, b := range part.Blocks {
 			seq++
-			if _, err := tx.Exec(ctx, `INSERT INTO lecture_note_blocks (user_id, note_id, seq, page_from, page_to, markdown, skipped) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
-				noteID, seq, b.PageFrom, b.PageTo, b.Markdown, b.Skipped); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO lecture_note_blocks (user_id, note_id, seq, page_from, page_to, markdown, skipped, failed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+				noteID, seq, b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed); err != nil {
 				return err
 			}
 		}

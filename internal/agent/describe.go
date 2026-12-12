@@ -55,11 +55,26 @@ func Describe(err error) (code, message string) {
 			return code, "The provider rejected the request."
 		case llm.KindNetwork:
 			return code, "The provider could not be reached."
+		case llm.KindTimeout:
+			return code, "The model's answer did not come within the time one call may take."
 		case llm.KindProtocol:
 			return code, "The provider sent a response that could not be read."
 		}
 	}
 	return "internal", "Internal error."
+}
+
+// TooLong reports whether a run ended because one answer did not fit one
+// call: the model's output was cut at its limit, or the call did not end
+// within llm.CallTimeout. The same work asked for in smaller pieces may
+// succeed.
+func TooLong(err error) bool {
+	var stop *StopError
+	if errors.As(err, &stop) {
+		return stop.Reason == ReasonOutput
+	}
+	var provider *llm.Error
+	return errors.As(err, &provider) && provider.Kind == llm.KindTimeout
 }
 
 // Describer is an error that names its own code and sentence, such as the

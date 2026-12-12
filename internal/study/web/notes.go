@@ -38,6 +38,8 @@ type blockView struct {
 	To       int    `json:"to"`
 	Markdown string `json:"markdown"`
 	Skipped  string `json:"skipped,omitempty"`
+	// Failed: the page could not be written, and can be tried again.
+	Failed bool `json:"failed,omitempty"`
 }
 
 // noteFields is a note without the state of its job.
@@ -51,14 +53,24 @@ func noteFields(n store.LectureNote) noteView {
 // viewNote shapes a note with the state of the job writing it. jobs must read
 // in the snapshot n was read in: a job that ends after the note was read
 // would make the note look failed (see snapshot). A finished note is done
-// whatever became of its job.
+// whatever became of its job, except while a job writes a failed page of it
+// again; when that job failed, its error comes with the done note.
 func viewNote(ctx context.Context, jobs *queue.UserQueue, n store.LectureNote) (noteView, error) {
 	v := noteFields(n)
+	job, err := jobs.Get(ctx, n.JobID)
 	if n.FinishedAt != 0 {
 		v.Status = string(queue.Done)
+		switch {
+		case errors.Is(err, queue.ErrNotFound):
+		case err != nil:
+			return noteView{}, err
+		case job.Status == queue.Queued || job.Status == queue.Running:
+			v.Status = string(job.Status)
+		case job.Status == queue.Failed:
+			v.Error = &jobError{job.ErrorCode, job.ErrorMessage}
+		}
 		return v, nil
 	}
-	job, err := jobs.Get(ctx, n.JobID)
 	switch {
 	case errors.Is(err, queue.ErrNotFound):
 		v.Status, v.Error = string(queue.Failed), &jobError{"interrupted", "The job writing this note is gone. Resume it."}
@@ -212,6 +224,27 @@ func (s *Server) startNote(w http.ResponseWriter, r *http.Request, a account) {
 	writeJSON(w, http.StatusCreated, queuedNote(n))
 }
 
+// retryNotePage starts a job that writes a failed page of a note again.
+func (s *Server) retryNotePage(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Provider string `json:"provider"`
+		Page     int    `json:"page"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	n, err := s.svc.RetryNotePage(r.Context(), a.us, id, in.Page, in.Provider)
+	if err != nil {
+		fail(w, "retry note page", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, queuedNote(n))
+}
+
 func (s *Server) resumeNote(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -259,7 +292,7 @@ func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
 		}
 		v.Blocks = make([]blockView, len(list))
 		for i, b := range list {
-			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped}
+			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed}
 		}
 		return nil
 	})

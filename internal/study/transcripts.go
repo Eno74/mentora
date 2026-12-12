@@ -16,6 +16,7 @@ import (
 
 	"harness/internal/agent"
 	"harness/internal/llm"
+	"harness/internal/llm/providers"
 	"harness/internal/queue"
 	"harness/internal/study/store"
 	"harness/internal/study/transcript"
@@ -31,7 +32,9 @@ import (
 // model, in a job the student starts after seeing what it is expected to
 // cost; it saves each part as it goes, so a failed or cancelled job is
 // resumed with what is still open, and a job that runs out of time hands the
-// rest to a new one.
+// rest to a new one. A run whose answer does not fit one call is asked again
+// for each half of its paragraphs; a paragraph that does not fit on its own
+// is marked failed and left open, and the job goes on with the rest.
 //
 // Transcripts are the student's own: nothing about them is shared, and the
 // uploaded file is not kept.
@@ -96,10 +99,11 @@ The transcript was made by speech recognition: expect misheard words, missing pu
 	},
 	Limits: agent.Limits{
 		// submit, and room for corrections.
-		MaxSteps:        4,
-		MaxTokens:       300_000,
-		MaxOutputTokens: 8_000,
-		MaxToolOutput:   1 << 16,
+		MaxSteps:  4,
+		MaxTokens: 300_000,
+		// MaxOutputTokens is the model's own limit (jobModel.input): models
+		// that think may think at length over which page a paragraph is on.
+		MaxToolOutput: 1 << 16,
 	},
 }
 
@@ -232,7 +236,7 @@ func (s *Service) StartTranscriptJob(ctx context.Context, us *store.UserStore, i
 		return store.Transcript{}, err
 	}
 	jobs := s.Queue.ForUser(us.UserID())
-	t, err = s.enqueueTranscript(ctx, us, t, provider, func(tx tenant.DB, jobID int64) (bool, error) {
+	t, err = s.enqueueTranscript(ctx, us, t, provider, true, func(tx tenant.DB, jobID int64) (bool, error) {
 		job, err := jobs.In(tx).Get(ctx, jobID)
 		if errors.Is(err, queue.ErrNotFound) {
 			return false, nil
@@ -249,14 +253,15 @@ func (s *Service) StartTranscriptJob(ctx context.Context, us *store.UserStore, i
 }
 
 // enqueueTranscript queues a job placing the open paragraphs of t, unless busy
-// says its current job still holds it (store.ErrConflict).
-func (s *Service) enqueueTranscript(ctx context.Context, us *store.UserStore, t store.Transcript, provider string, busy func(tx tenant.DB, jobID int64) (bool, error)) (store.Transcript, error) {
+// says its current job still holds it (store.ErrConflict); again for the
+// paragraphs a model could not place too.
+func (s *Service) enqueueTranscript(ctx context.Context, us *store.UserStore, t store.Transcript, provider string, again bool, busy func(tx tenant.DB, jobID int64) (bool, error)) (store.Transcript, error) {
 	jobs := s.Queue.ForUser(us.UserID())
 	ids := make([]int64, len(t.Materials))
 	for i, m := range t.Materials {
 		ids[i] = m.ID
 	}
-	return us.StartTranscriptJob(ctx, t.ID, provider, busy, func(tx tenant.DB) (int64, error) {
+	return us.StartTranscriptJob(ctx, t.ID, provider, again, busy, func(tx tenant.DB) (int64, error) {
 		job, err := jobs.In(tx).Enqueue(ctx, TranscriptMap.Name, CourseSubject(t.CourseID),
 			JobInput{CourseID: t.CourseID, MaterialIDs: ids, Provider: provider, TranscriptID: t.ID})
 		return job.ID, err
@@ -327,16 +332,17 @@ func (s *Service) loadTranscriptWork(ctx context.Context, us *store.UserStore, i
 	return w, nil
 }
 
-// batches splits the open paragraphs into runs for a model with the given
-// context window.
-func (w transcriptWork) batches(window int) [][]int {
-	budget := min(partBudget(window, TranscriptMap.Limits.MaxOutputTokens), notePartTokens)
-	return planTranscript(w.paragraphs, w.pages, budget)
+// batches splits the open paragraphs into runs for model on the provider of
+// info; with failed, the ones a model could not place too.
+func (w transcriptWork) batches(info providers.Info, model string, failed bool) [][]int {
+	maxOutput := info.MaxOutput(model)
+	budget := min(partBudget(info.ContextWindow(model), maxOutput), notePartTokens)
+	return planTranscript(w.paragraphs, w.pages, budget, maxOutput/outputShare, failed)
 }
 
-// task is what run i of n, over batch, is given.
-func (w transcriptWork) task(batch []int, i, n int) string {
-	return fmt.Sprintf("%s\nThis run places %d paragraphs (part %d of %d still to place).\n\n%s%s", w.heading, len(batch), i+1, n, w.memory, transcriptTask(w.paragraphs, batch, w.pages))
+// task is what a run over batch is given.
+func (w transcriptWork) task(batch []int) string {
+	return fmt.Sprintf("%s\nThis run places %d paragraphs.\n\n%s%s", w.heading, len(batch), w.memory, transcriptTask(w.paragraphs, batch, w.pages))
 }
 
 // TranscriptEstimate is what placing the open paragraphs of a transcript is
@@ -374,11 +380,12 @@ func (s *Service) EstimateTranscript(ctx context.Context, us *store.UserStore, i
 	}
 	schema, _ := json.Marshal(TranscriptMap.Result)
 	fixed := llm.EstimateTokens(TranscriptMap.System) + llm.EstimateTokens(string(schema))
-	batches := w.batches(info.ContextWindow(model))
+	// Starting the job clears the failed marks: those paragraphs are tried again.
+	batches := w.batches(info, model, true)
 	out := TranscriptEstimate{Runs: len(batches)}
-	for i, batch := range batches {
+	for _, batch := range batches {
 		out.Paragraphs += len(batch)
-		out.InputTokens += fixed + llm.EstimateTokens(w.task(batch, i, len(batches)))
+		out.InputTokens += fixed + llm.EstimateTokens(w.task(batch))
 		out.OutputTokens += transcriptCall + placedTokens*len(batch)
 	}
 	return out, nil
@@ -408,62 +415,99 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		return nil, err
 	}
 	out.Model = m.model
-	batches := w.batches(m.info.ContextWindow(m.model))
-	out.Parts = len(batches)
 	deadline, timed := ctx.Deadline()
 	suggested := false
+	// spent is what the runs since the last save cost; the next save counts
+	// it, so a run whose answer was too long is in the transcript's tokens too.
+	var spent llm.Usage
+	// saves counts what this job saved: a job hands over only after it got
+	// somewhere, so the next one does not start over a batch it split.
+	saves := 0
 
-	for i, batch := range batches {
-		if i > 0 && timed && time.Until(deadline) < transcriptHandover {
-			next, err := s.handOverTranscript(ctx, us, job, w.t, in.Provider)
-			if err != nil {
-				return nil, err
-			}
-			out.Next = next
-			return json.Marshal(out)
+	// place places the paragraphs of batch and saves what was decided. An
+	// answer that does not fit one call is asked for again for each half of
+	// the batch; a paragraph that does not fit on its own is saved as failed.
+	var place func(batch []int) error
+	place = func(batch []int) error {
+		if saves > 0 && timed && time.Until(deadline) < transcriptHandover {
+			return errHandOver
 		}
+		out.Parts++
 		res, err := agent.Run(ctx, m.input(agent.Input{
 			Kind:  TranscriptMap,
-			Task:  w.task(batch, i, len(batches)),
+			Task:  w.task(batch),
 			Check: func(raw json.RawMessage) error { return checkPlaced(raw, w.paragraphs, batch) },
 		}))
 		if res != nil {
 			out.InputTokens += res.Usage.InputTokens
 			out.OutputTokens += res.Usage.OutputTokens
+			spent.InputTokens += res.Usage.InputTokens
+			spent.OutputTokens += res.Usage.OutputTokens
 		}
-		if err != nil {
-			return nil, failure(job, err)
+		part := store.TranscriptPart{JobID: job.ID, Model: m.model}
+		switch {
+		case agent.TooLong(err) && len(batch) > 1:
+			half := len(batch) / 2
+			if err := place(batch[:half]); err != nil {
+				return err
+			}
+			return place(batch[half:])
+		case agent.TooLong(err):
+			part.Failed = []int{w.paragraphs[batch[0]].Seq}
+		case err != nil:
+			return failure(job, err)
+		default:
+			var result placedResult
+			if err := json.Unmarshal(res.Value, &result); err != nil {
+				return fmt.Errorf("study: transcript result: %w", err)
+			}
+			for _, p := range result.Placed {
+				part.Placed = append(part.Placed, store.Placed{Seq: p.Paragraph, Page: p.Page, Kind: p.Kind})
+			}
+			if !suggested && strings.TrimSpace(result.Memory) != "" {
+				suggested = true
+				s.suggest(ctx, us, store.MemorySuggestion{CourseID: w.t.CourseID, Kind: "exam", Text: result.Memory, Source: "transcript", Origin: w.t.Name})
+			}
 		}
-		var result placedResult
-		if err := json.Unmarshal(res.Value, &result); err != nil {
-			return nil, fmt.Errorf("study: transcript result: %w", err)
-		}
-		part := store.TranscriptPart{JobID: job.ID, Model: m.model, InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens}
-		for _, p := range result.Placed {
-			part.Placed = append(part.Placed, store.Placed{Seq: p.Paragraph, Page: p.Page, Kind: p.Kind})
-		}
+		part.InputTokens, part.OutputTokens = spent.InputTokens, spent.OutputTokens
 		_, err = us.PlaceParagraphs(ctx, w.t.ID, part)
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, gone
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return gone
+		case errors.Is(err, store.ErrConflict):
+			return &queue.Failure{Code: "transcript_busy", Message: "Another job took over this transcript."}
+		case err != nil:
+			return err
 		}
-		if errors.Is(err, store.ErrConflict) {
-			return nil, &queue.Failure{Code: "transcript_busy", Message: "Another job took over this transcript."}
+		spent = llm.Usage{}
+		saves++
+		return nil
+	}
+
+	for _, batch := range w.batches(m.info, m.model, false) {
+		err := place(batch)
+		if errors.Is(err, errHandOver) {
+			next, err := s.handOverTranscript(ctx, us, job, w.t, in.Provider)
+			if err != nil {
+				return nil, err
+			}
+			out.Next = next
+			break
 		}
 		if err != nil {
 			return nil, err
-		}
-		if !suggested && strings.TrimSpace(result.Memory) != "" {
-			suggested = true
-			s.suggest(ctx, us, store.MemorySuggestion{CourseID: w.t.CourseID, Kind: "exam", Text: result.Memory, Source: "transcript", Origin: w.t.Name})
 		}
 	}
 	return json.Marshal(out)
 }
 
+// errHandOver: a transcript job has too little time left for another run.
+var errHandOver = errors.New("study: hand the rest of the transcript to a new job")
+
 // handOverTranscript queues the job that goes on placing the transcript after
 // job, and makes it the transcript's job. It returns the new job's ID.
 func (s *Service) handOverTranscript(ctx context.Context, us *store.UserStore, job queue.Job, t store.Transcript, provider string) (int64, error) {
-	t, err := s.enqueueTranscript(ctx, us, t, provider, func(_ tenant.DB, current int64) (bool, error) {
+	t, err := s.enqueueTranscript(ctx, us, t, provider, false, func(_ tenant.DB, current int64) (bool, error) {
 		return current != job.ID, nil
 	})
 	switch {
@@ -481,8 +525,10 @@ func (s *Service) handOverTranscript(ctx context.Context, us *store.UserStore, j
 
 // planTranscript groups the pending paragraphs, in order, into runs of at most
 // transcriptBatch paragraphs that together show at most transcriptPages pages
-// and budget estimated tokens. Each batch holds indexes into paragraphs.
-func planTranscript(paragraphs []store.TranscriptParagraph, pages []string, budget int) [][]int {
+// and budget estimated tokens, and are expected to take at most output tokens
+// of answer. Paragraphs a model could not place are left out unless failed is
+// set. Each batch holds indexes into paragraphs.
+func planTranscript(paragraphs []store.TranscriptParagraph, pages []string, budget, output int, failed bool) [][]int {
 	var batches [][]int
 	var batch []int
 	shown := map[int]bool{}
@@ -500,11 +546,12 @@ func planTranscript(paragraphs []store.TranscriptParagraph, pages []string, budg
 		return tokens, added
 	}
 	for i, p := range paragraphs {
-		if p.Decided != string(transcript.Pending) {
+		if p.Decided != string(transcript.Pending) || (p.Failed && !failed) {
 			continue
 		}
 		t, added := cost(i)
-		if len(batch) > 0 && (len(batch) >= transcriptBatch || len(shown)+added > transcriptPages || tokens+t > budget) {
+		if len(batch) > 0 && (len(batch) >= transcriptBatch || len(shown)+added > transcriptPages || tokens+t > budget ||
+			transcriptCall+placedTokens*(len(batch)+1) > output) {
 			batches = append(batches, batch)
 			batch, shown, tokens = nil, map[int]bool{}, 0
 			t, _ = cost(i)

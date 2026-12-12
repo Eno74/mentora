@@ -33,7 +33,6 @@ const (
 	MaxChatImageBytes  = 2 << 20 // one picture cut out of a page
 	maxChatTitle       = 60
 
-	chatOutputTokens  = 4_000
 	chatPageTokens    = 24_000 // pages of the material given with a question
 	chatHistoryTokens = 40_000 // the conversation before the question, at most
 )
@@ -64,7 +63,8 @@ var ChatAnswer = agent.Kind{
 			"answer": {Type: "string", Description: "The answer to the student's question, in Markdown, citing pages as [p.N].", MaxLength: 40_000},
 		},
 	},
-	Limits: agent.Limits{MaxSteps: 2, MaxTokens: 400_000, MaxOutputTokens: chatOutputTokens, MaxToolOutput: 1 << 16},
+	// No MaxOutputTokens: the AI CLI sets the output limit of its answer.
+	Limits: agent.Limits{MaxSteps: 2, MaxTokens: 400_000, MaxToolOutput: 1 << 16},
 }
 
 // ChatAsk is a question as the student sends it.
@@ -448,7 +448,9 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 			text(out.Answer)
 		}
 	} else {
-		req := llm.Request{Model: cm.model, System: system, Messages: chatTurns(conversation, images, false, chatHistoryTokens), MaxTokens: chatOutputTokens}
+		// Thinking counts toward the limit: a model may think at length
+		// before a short answer.
+		req := llm.Request{Model: cm.model, System: system, Messages: chatTurns(conversation, images, false, chatHistoryTokens), MaxTokens: cm.info.MaxOutput(cm.model)}
 		var resp *llm.Response
 		resp, err = llm.Answer(run, cm.provider, req, func(piece string) {
 			written.WriteString(piece)

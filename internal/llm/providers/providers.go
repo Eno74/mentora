@@ -34,6 +34,9 @@ type Info struct {
 	// windows holds the context window, in tokens, of the models whose size was
 	// read from the provider's documentation.
 	windows map[string]int
+	// outputs holds the most output tokens, reasoning included, that one call
+	// of these models may ask for, from the provider's documentation.
+	outputs map[string]int
 	// images names the models whose documentation says they take image input.
 	// A model that is not named gets text only.
 	images map[string]bool
@@ -44,19 +47,36 @@ type Info struct {
 // parts, planning for too much makes the provider reject the request.
 const unknownWindow = 128_000
 
+// unknownOutput is the output limit asked for with a model that is not in a
+// provider's outputs. Every model of the supported providers takes it.
+const unknownOutput = 32_000
+
 // Windows as documented on 2026-11-25: DeepSeek "Models & Pricing" (1M for both
 // models), Deploy "Models & Pricing" (1M for both, text and image input),
 // Anthropic "Models overview" (1M), OpenRouter's model list for the OpenAI and
 // OpenRouter defaults. Image input from the same pages; DeepSeek's API takes
 // text only.
+//
+// Output limits as documented on 2026-12-12: DeepSeek "Models & Pricing"
+// (maximum 384K for both models), Anthropic's model pages (128K on the
+// Messages API for all four), OpenAI's model page of gpt-6.2-astra (128,000),
+// OpenRouter's model list (max_completion_tokens 128,000 for both defaults).
+// Deploy gives no limit on its model pages; its own setup guide for agent
+// harnesses sets 32,768 for DeepSeek-V4.1-Flash-1017, and GLM-5.3-Flash is
+// left at unknownOutput.
 var list = []Info{
 	{Name: "deepseek", Label: "DeepSeek", DefaultModel: "deepseek-flash", windows: map[string]int{
 		"deepseek-flash":  1_000_000,
 		"deepseek-v4-pro": 1_000_000,
+	}, outputs: map[string]int{
+		"deepseek-flash":  384_000,
+		"deepseek-v4-pro": 384_000,
 	}},
 	{Name: "deploy", Label: "Deploy", DefaultModel: "deepseek-ai/deepseek-v4.1-flash-1017", windows: map[string]int{
 		"deepseek-ai/deepseek-v4.1-flash-1017": 1_000_000,
 		"zai-org/glm-5.3-flash":                1_000_000,
+	}, outputs: map[string]int{
+		"deepseek-ai/deepseek-v4.1-flash-1017": 32_768,
 	}, images: map[string]bool{
 		"deepseek-ai/deepseek-v4.1-flash-1017": true,
 		"zai-org/glm-5.3-flash":                true,
@@ -66,6 +86,11 @@ var list = []Info{
 		"claude-opus-5-5":   1_000_000,
 		"claude-sonnet-5-5": 1_000_000,
 		"claude-haiku-5-5":  1_000_000,
+	}, outputs: map[string]int{
+		"claude-fable-5-2":  128_000,
+		"claude-opus-5-5":   128_000,
+		"claude-sonnet-5-5": 128_000,
+		"claude-haiku-5-5":  128_000,
 	}, images: map[string]bool{
 		"claude-fable-5-2":  true,
 		"claude-opus-5-5":   true,
@@ -74,10 +99,13 @@ var list = []Info{
 	}},
 	{Name: "openai", Label: "OpenAI", DefaultModel: "gpt-6.2-astra", windows: map[string]int{
 		"gpt-6.2-astra": 1_050_000,
-	}, images: map[string]bool{"gpt-6.2-astra": true}},
+	}, outputs: map[string]int{"gpt-6.2-astra": 128_000}, images: map[string]bool{"gpt-6.2-astra": true}},
 	{Name: "openrouter", Label: "OpenRouter", DefaultModel: "anthropic/claude-sonnet-5.5", windows: map[string]int{
 		"anthropic/claude-sonnet-5.5": 1_000_000,
 		"openai/gpt-6.2-astra":        1_050_000,
+	}, outputs: map[string]int{
+		"anthropic/claude-sonnet-5.5": 128_000,
+		"openai/gpt-6.2-astra":        128_000,
 	}, images: map[string]bool{
 		"anthropic/claude-sonnet-5.5": true,
 		"openai/gpt-6.2-astra":        true,
@@ -136,6 +164,15 @@ func (i Info) ContextWindow(model string) int {
 		return i.window
 	}
 	return unknownWindow
+}
+
+// MaxOutput is the output limit, reasoning included, to ask for in one call
+// of model on this provider. A local CLI sets its own; it is not asked for.
+func (i Info) MaxOutput(model string) int {
+	if n, ok := i.outputs[model]; ok {
+		return n
+	}
+	return unknownOutput
 }
 
 // Images reports whether model takes image input on this provider.

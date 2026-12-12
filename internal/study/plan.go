@@ -17,6 +17,11 @@ import (
 // and one model call over a very long input is slow and expensive to repeat.
 const partTokens = 100_000
 
+// outputShare: a run is planned to write at most 1/outputShare of what the
+// model may write in one answer. The rest is room for thinking, which counts
+// toward the same limit, and for estimates that fall short.
+const outputShare = 4
+
 // overheadTokens is set aside in the window for instructions, tool definitions
 // and the model's own turns.
 const overheadTokens = 8_000
@@ -93,6 +98,30 @@ func Plan(materials []store.MaterialText, budget int) []Part {
 		}
 	}
 	flush()
+	return parts
+}
+
+// halve cuts a part into smaller parts of about half its size, in order, at
+// the same places Plan cuts at. A part too small to cut comes back alone.
+func halve(p Part) []Part {
+	texts := make([]store.MaterialText, len(p.Segments))
+	for i, s := range p.Segments {
+		texts[i] = store.MaterialText{Material: s.Material, Text: s.Text}
+	}
+	parts := Plan(texts, max(p.Tokens/2, 1))
+	// Plan counts from the start of each segment's text; a part holds at most
+	// one stretch of each material, so the material says where that is.
+	from := make(map[int64]int, len(p.Segments))
+	for _, s := range p.Segments {
+		from[s.Material.ID] = s.From
+	}
+	for _, part := range parts {
+		for i := range part.Segments {
+			s := &part.Segments[i]
+			s.From += from[s.Material.ID]
+			s.To += from[s.Material.ID]
+		}
+	}
 	return parts
 }
 

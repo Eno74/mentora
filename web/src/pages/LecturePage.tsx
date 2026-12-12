@@ -808,7 +808,27 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                   >
                     원문 {pageLabel(block)}
                   </button>
-                  {block.skipped ? <p className="muted">생략: {block.skipped}</p> : <Notes markdown={block.markdown} />}
+                  {block.failed ? (
+                    <div className="note-failed">
+                      <p className="error">
+                        모델의 답이 한 번에 쓸 수 있는 길이를 넘어, 이 쪽을 문단으로 나눠서도 정리하지 못했습니다.
+                      </p>
+                      {note && keys.length > 0 && (
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={busy || active}
+                          onClick={() => act(() => api.retryNotePage(note.id, block.from, provider))}
+                        >
+                          {block.from}쪽 다시 시도
+                        </button>
+                      )}
+                    </div>
+                  ) : block.skipped ? (
+                    <p className="muted">생략: {block.skipped}</p>
+                  ) : (
+                    <Notes markdown={block.markdown} />
+                  )}
                   <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
                 </div>
               ))}
@@ -877,7 +897,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
 /** The first heading of a note block (or its first line), as a short label for its pages in the page list. */
 function blockLabel(block: NoteBlock): string {
-  if (block.skipped) return '';
+  if (block.skipped || block.failed) return '';
   const lines = block.markdown.split('\n').map((line) => line.trim());
   const line = lines.find((l) => /^#{1,6}\s/.test(l)) ?? lines.find((l) => l !== '') ?? '';
   return line
@@ -989,6 +1009,7 @@ function NoteControls({
   onCancel: () => void;
 }) {
   const active = note?.status === 'queued' || note?.status === 'running';
+  const failedPages = note?.blocks?.filter((b) => b.failed).length ?? 0;
   return (
     <div className="note-controls">
       {material.notes.length > 0 && (
@@ -1006,7 +1027,8 @@ function NoteControls({
       {note && (
         <p className="muted">
           <span className={`badge badge-${note.status}`}>{statusText(note.status)}</span> {note.pages_done} /{' '}
-          {note.pages}쪽 작성{note.model && ` · ${note.model}`}
+          {note.pages}쪽 작성{failedPages > 0 && ` · 정리하지 못한 쪽 ${failedPages}개`}
+          {note.model && ` · ${note.model}`}
           {note.input_tokens + note.output_tokens > 0 &&
             ` · 토큰 ${(note.input_tokens + note.output_tokens).toLocaleString('ko-KR')}개`}
         </p>
@@ -1015,6 +1037,9 @@ function NoteControls({
         <p className="error">
           {failureText({ error: note.error })} {note.pages_done}쪽까지는 저장돼 있어 이어서 만들 수 있습니다.
         </p>
+      )}
+      {note?.status === 'done' && note.error && (
+        <p className="error">쪽을 다시 쓰지 못했습니다. {failureText({ error: note.error })}</p>
       )}
       {material.kind !== 'pdf' ? null : keys.length === 0 ? (
         <p className="notice">

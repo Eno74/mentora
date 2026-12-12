@@ -29,6 +29,7 @@ type transcriptView struct {
 	Masked       int                      `json:"masked"`
 	Paragraphs   int                      `json:"paragraphs"`
 	Pending      int                      `json:"pending"`
+	Failed       int                      `json:"failed"` // of the pending, those a model could not place
 	JobID        int64                    `json:"job_id"`
 	Status       string                   `json:"status"` // ready (nothing started), queued, running, done or failed
 	Error        *jobError                `json:"error,omitempty"`
@@ -70,7 +71,7 @@ func transcriptFields(t store.Transcript) transcriptView {
 	}
 	return transcriptView{
 		ID: t.ID, Materials: materials, Name: t.Name, Format: t.Format,
-		RollCalls: t.RollCalls, Names: t.Names, Masked: t.Masked, Paragraphs: t.Paragraphs, Pending: t.Pending,
+		RollCalls: t.RollCalls, Names: t.Names, Masked: t.Masked, Paragraphs: t.Paragraphs, Pending: t.Pending, Failed: t.Failed,
 		JobID: t.JobID, Provider: t.Provider, Model: t.Model, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
 		CreatedAt: t.CreatedAt, FinishedAt: t.FinishedAt,
 	}
@@ -96,6 +97,10 @@ func viewTranscript(ctx context.Context, jobs *queue.UserQueue, t store.Transcri
 		v.Status, v.Error = string(queue.Failed), &jobError{"interrupted", "The job placing this transcript is gone. Resume it."}
 	case err != nil:
 		return transcriptView{}, err
+	case job.Status == queue.Done && t.Failed == t.Pending:
+		// What is still open is what a model could not place; it can be
+		// tried again.
+		v.Status = string(queue.Done)
 	case job.Status == queue.Done:
 		// The job ended with paragraphs still open; it cannot, but say so.
 		v.Status, v.Error = string(queue.Failed), &jobError{"internal", "Internal error."}

@@ -281,6 +281,8 @@ func TestFailuresAreNamed(t *testing.T) {
 		{"claude login expired, said by the SDK", Claude, `echo '{"type":"assistant","error":"authentication_failed","message":{}}'
 echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error"}'`, "cli_login"},
 		{"claude cut at max turns", Claude, `echo '{"type":"result","subtype":"error_max_turns","is_error":true}'`, "cli_failed"},
+		{"claude cut at the output limit", Claude, `echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error: Claude'"'"'s response exceeded the 32000 output token maximum. To configure this behavior, set the CLAUDE_CODE_MAX_OUTPUT_TOKENS environment variable."}'`, "output_limit"},
+		{"codex cut at the output limit", Codex, `echo '{"type":"turn.failed","error":{"message":"Incomplete response returned, reason: max_output_tokens"}}'; exit 1`, "output_limit"},
 		{"codex usage limit", Codex, `echo '{"type":"turn.failed","error":{"message":"You'"'"'ve hit your usage limit. Upgrade to Pro or try again in 2 hours."}}'; exit 1`, "cli_limit"},
 		{"codex signed out", Codex, `echo "Error: 401 Unauthorized: please sign in again" >&2; exit 1`, "cli_login"},
 		{"antigravity signed out", Antigravity, `echo '{"event":"result","result":{"status":"ERROR","error":"authentication required"}}'; exit 1`, "cli_login"},
@@ -304,6 +306,10 @@ echo '{"type":"result","subtype":"success","is_error":true,"result":"API Error"}
 			code, message := agent.Describe(err)
 			if code != tc.code || strings.Contains(message+err.Error(), "limit · ") || strings.Contains(message+err.Error(), "401") {
 				t.Fatalf("described as %s %q (%v)", code, message, err)
+			}
+			// An answer cut at its limit is asked for again in smaller pieces.
+			if agent.TooLong(err) != (tc.code == "output_limit") {
+				t.Fatalf("too long: %v", agent.TooLong(err))
 			}
 		})
 	}

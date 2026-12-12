@@ -257,6 +257,9 @@ export const api = {
     json<LectureNote>('POST', `/api/materials/${materialId}/notes`, { provider }),
   resumeNote: (noteId: number, provider: string) =>
     json<LectureNote>('POST', `/api/notes/${noteId}/resume`, { provider }),
+  /** Writes a failed page of a note again, then goes on with the rest of the note when it is unfinished. */
+  retryNotePage: (noteId: number, page: number, provider: string) =>
+    json<LectureNote>('POST', `/api/notes/${noteId}/retry`, { provider, page }),
   note: (id: number) => send<LectureNote>('GET', `/api/notes/${id}`),
   /** Keeps where the student is in the material; `keepalive` while the page is being left. */
   savePlace: (materialId: number, place: Omit<ReadingPlace, 'material_id' | 'updated_at'>, keepalive = false) =>

@@ -118,7 +118,7 @@ func (r *Runner) Run(ctx context.Context, name, model string, t Task) (Output, e
 	o := &outcome{onText: t.OnText}
 	lines := &lineWriter{left: maxStdout, line: func(l []byte) { c.event(l, o) }, over: overLimit}
 	stderr := &tail{max: maxStderr}
-	err = run(limitCtx, process{path: path, args: c.args(j), dir: dir, stdin: c.stdin(t.Prompt), stdout: lines, stderr: stderr})
+	err = run(limitCtx, process{path: path, args: c.args(j), env: c.env, dir: dir, stdin: c.stdin(t.Prompt), stdout: lines, stderr: stderr})
 	lines.flush()
 	switch {
 	case ctx.Err() != nil:
@@ -193,6 +193,7 @@ func (o *outcome) fail(text string) {
 type process struct {
 	path   string
 	args   []string
+	env    []string // added to the environment; a name already set takes this value
 	dir    string
 	stdin  []byte
 	stdout io.Writer
@@ -204,7 +205,7 @@ type process struct {
 func run(ctx context.Context, p process) error {
 	cmd := exec.Command(p.path, p.args...)
 	cmd.Dir = p.dir
-	cmd.Env = environment()
+	cmd.Env = append(environment(), p.env...)
 	cmd.Stdin = bytes.NewReader(p.stdin)
 	cmd.Stdout = p.stdout
 	cmd.Stderr = p.stderr

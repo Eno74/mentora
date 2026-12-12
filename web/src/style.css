@@ -2533,6 +2533,19 @@ html.resizing * {
   background: none;
 }
 
+.note-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  max-width: 44rem;
+  margin: 0.5rem 0;
+}
+
+.note-failed p {
+  margin: 0;
+}
+
 .note-page {
   min-height: 1.75rem;
   padding: 0.05rem 0.6rem;

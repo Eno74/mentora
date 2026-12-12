@@ -543,6 +543,8 @@ export interface NoteBlock {
   markdown: string;
   /** Why these pages are left out of the note; then markdown is empty. */
   skipped?: string;
+  /** The page could not be written (the model's answer was too long even for it alone); it can be tried again. */
+  failed?: boolean;
 }
 
 /** One version of the lecture note of a PDF material. */
@@ -610,6 +612,8 @@ export interface Transcript {
   paragraphs: number;
   /** Paragraphs the text and the order left open, for the model. */
   pending: number;
+  /** Of those, the ones the model could not place (its answer was too long even for one); a new run tries them again. */
+  failed: number;
   job_id: number;
   /** 'ready': nothing started yet. */
   status: JobStatus | 'ready';

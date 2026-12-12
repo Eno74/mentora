@@ -59,8 +59,8 @@ Write one notes_md in Markdown, in the language of the partial notes, with the s
 		// One run reads at most partTokens of material (estimated) and sends it
 		// once or twice; this is several times that.
 		MaxTokens: 800_000,
-		// Reasoning counts toward this on providers that think by default.
-		MaxOutputTokens: 32_000,
+		// MaxOutputTokens is the model's own limit (jobModel.input).
+
 		// Above the largest part in bytes, so a part is never cut by this.
 		MaxToolOutput: 1 << 20,
 	},

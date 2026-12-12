@@ -81,7 +81,8 @@ Write overview, topics and questions in the language of the syllabus.
 			"events":   {Type: "array", Items: &event, MaxItems: maxEvents},
 		},
 	},
-	Limits: agent.Limits{MaxSteps: 4, MaxTokens: 400_000, MaxOutputTokens: 32_000, MaxToolOutput: 1 << 16},
+	// MaxOutputTokens is the model's own limit (jobModel.input).
+	Limits: agent.Limits{MaxSteps: 4, MaxTokens: 400_000, MaxToolOutput: 1 << 16},
 }
 
 // ImportView is an upload as the page sees it.
@@ -226,7 +227,7 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	if im.Tokens+Syllabus.Limits.MaxOutputTokens+overheadTokens > m.info.ContextWindow(m.model) {
+	if im.Tokens+m.maxOutput()+overheadTokens > m.info.ContextWindow(m.model) {
 		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
 	}
 	heading, _ := json.Marshal(map[string]string{"course": course.Name, "today": in.Today, "file": im.Name})

@@ -28,14 +28,27 @@ import (
 //
 // The PDF is read again for the note (extract.ReadLecture): bold, covered text
 // and pictures are not in the stored text a summary reads. It is read in parts
-// of a few pages; each part is saved as soon as it is written, so a failed or
-// cancelled job is resumed from the first page not yet written.
+// of a few pages, sized by the note they are expected to take; each part is
+// saved as soon as it is written, so a failed or cancelled job is resumed from
+// the first page not yet written.
+//
+// A part whose note does not fit one answer (cut at the model's output limit,
+// or not done within one call's time) is written again as its two halves, down
+// to a single page, and a page as pieces of its paragraphs and pictures. A
+// page whose pieces do not fit either is kept as failed, in its place, for the
+// student to try again, and the job goes on with the next page.
 
 // Bounds of a lecture note job.
 const (
 	notePartPages  = 10     // pages per run at most
 	notePartTokens = 12_000 // estimated tokens of page text per run at most
 	notePartImages = 20     // pictures per run at most
+	// noteOutputTokens caps the note a run is expected to write (noteTokens),
+	// whatever the model may write in one answer.
+	noteOutputTokens = 16_000
+	// pictureNoteTokens is what the note of one picture is expected to take:
+	// the text inside it, written out.
+	pictureNoteTokens = 300
 
 	noteImages     = 300      // pictures taken from one PDF
 	noteImageBytes = 48 << 20 // bytes of those pictures
@@ -99,9 +112,9 @@ Format:
 		MaxSteps: 4,
 		// A part is at most notePartTokens of text plus its pictures, sent once
 		// per step.
-		MaxTokens:       600_000,
-		MaxOutputTokens: 32_000,
-		MaxToolOutput:   1 << 16,
+		MaxTokens: 600_000,
+		// MaxOutputTokens is the model's own limit (jobModel.input).
+		MaxToolOutput: 1 << 16,
 	},
 }
 
@@ -161,20 +174,53 @@ func (s *Service) ResumeLectureNote(ctx context.Context, us *store.UserStore, no
 		return store.LectureNote{}, err
 	}
 	jobs := s.Queue.ForUser(us.UserID())
-	note, err = us.ResumeLectureNote(ctx, noteID, provider,
-		func(tx tenant.DB, jobID int64) (bool, error) {
-			job, err := jobs.In(tx).Get(ctx, jobID)
-			if errors.Is(err, queue.ErrNotFound) {
-				return false, nil
-			}
-			return job.Status == queue.Queued || job.Status == queue.Running, err
-		},
+	note, err = us.ResumeLectureNote(ctx, noteID, provider, jobRunning(ctx, jobs),
 		func(tx tenant.DB) (int64, error) {
 			job, err := jobs.In(tx).Enqueue(ctx, LectureNote.Name, CourseSubject(m.CourseID),
 				JobInput{CourseID: m.CourseID, MaterialIDs: []int64{m.ID}, Provider: provider, NoteID: noteID})
 			return job.ID, err
 		})
 	return note, noteError(err)
+}
+
+// RetryNotePage starts a job that writes a page of a lecture note again whose
+// note could not be written, and then goes on with the rest of the note when
+// it is unfinished.
+func (s *Service) RetryNotePage(ctx context.Context, us *store.UserStore, noteID int64, page int, provider string) (store.LectureNote, error) {
+	note, err := us.LectureNote(ctx, noteID)
+	if err != nil {
+		return store.LectureNote{}, storeError(err)
+	}
+	m, _, err := us.MaterialFile(ctx, note.MaterialID)
+	if err != nil {
+		return store.LectureNote{}, storeError(err)
+	}
+	if err := s.checkProvider(ctx, us, provider); err != nil {
+		return store.LectureNote{}, err
+	}
+	jobs := s.Queue.ForUser(us.UserID())
+	note, err = us.RetryNotePage(ctx, noteID, page, provider, jobRunning(ctx, jobs),
+		func(tx tenant.DB) (int64, error) {
+			job, err := jobs.In(tx).Enqueue(ctx, LectureNote.Name, CourseSubject(m.CourseID),
+				JobInput{CourseID: m.CourseID, MaterialIDs: []int64{m.ID}, Provider: provider, NoteID: noteID, Page: page})
+			return job.ID, err
+		})
+	if errors.Is(err, store.ErrConflict) {
+		return store.LectureNote{}, problem(http.StatusConflict, "note_busy", "This page is written already, or the note is being written.")
+	}
+	return note, noteError(err)
+}
+
+// jobRunning tells whether the job with the given ID still holds its work:
+// queued or running.
+func jobRunning(ctx context.Context, jobs *queue.UserQueue) func(tx tenant.DB, jobID int64) (bool, error) {
+	return func(tx tenant.DB, jobID int64) (bool, error) {
+		job, err := jobs.In(tx).Get(ctx, jobID)
+		if errors.Is(err, queue.ErrNotFound) {
+			return false, nil
+		}
+		return job.Status == queue.Queued || job.Status == queue.Running, err
+	}
 }
 
 func noteError(err error) error {
@@ -213,7 +259,8 @@ func (s *Service) OpenMaterialFile(ctx context.Context, us *store.UserStore, id 
 	return m, f, nil
 }
 
-// runLectureNote writes a lecture note from its first unwritten page on.
+// runLectureNote writes a lecture note from its first unwritten page on, after
+// the failed page it was started for, if any.
 func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMessage, error) {
 	var in JobInput
 	if err := json.Unmarshal(job.Payload, &in); err != nil {
@@ -262,69 +309,221 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	images := jm.info.Images(jm.model)
-	budget := min(partBudget(jm.info.ContextWindow(jm.model), LectureNote.Limits.MaxOutputTokens), notePartTokens)
-	parts := planNote(lecture.Pages, note.PagesDone+1, budget, images)
-	out := JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model, Parts: len(parts)}
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": m.Name, "pages": note.Pages})
-	suggested := false
-
-	for i, part := range parts {
-		k := LectureNote
-		k.Limits.MaxTokens = min(k.Limits.MaxTokens, jobTokenLimit-out.InputTokens-out.OutputTokens)
-		if k.Limits.MaxTokens <= 0 {
-			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
-		}
-		task, pictures := noteTask(string(heading), note.Rules, lecture.Pages, part, images)
-		res, err := agent.Run(ctx, jm.input(agent.Input{
-			Kind:   k,
-			Task:   fmt.Sprintf("%s\nThis run covers pages %d to %d of %d (part %d of %d still to write).\n\n%s", heading, part.from, part.to, note.Pages, i+1, len(parts), task),
-			Images: pictures,
-			Check:  func(raw json.RawMessage) error { return checkNote(raw, part.from, part.to) },
-		}))
-		if res != nil {
-			out.InputTokens += res.Usage.InputTokens
-			out.OutputTokens += res.Usage.OutputTokens
-		}
-		if err != nil {
+	w := &noteWriter{s: s, job: job, us: us, note: note, pages: lecture.Pages, jm: jm, images: jm.info.Images(jm.model), heading: string(heading),
+		course: in.CourseID, origin: m.Name, out: JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model}}
+	if in.Page > 0 {
+		if err := w.retry(ctx, in.Page); err != nil {
 			return nil, failure(job, err)
 		}
-		var result noteResult
-		if err := json.Unmarshal(res.Value, &result); err != nil {
-			return nil, fmt.Errorf("study: note result: %w", err)
-		}
-		saved, err := us.AddNotePart(ctx, note.ID, part.from, store.NotePart{
-			JobID: job.ID, Title: cleanName(result.Title, 200), Model: jm.model, Blocks: noteBlocks(result, lecture.Pages),
-			PagesDone: part.to, InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens,
-		})
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, gone
-		}
-		if errors.Is(err, store.ErrConflict) {
-			return nil, &queue.Failure{Code: "note_busy", Message: "Another job took over this note."}
-		}
-		if err != nil {
-			return nil, err
-		}
-		out.Title = saved.Title
-		if !suggested && strings.TrimSpace(result.Memory) != "" {
-			suggested = true
-			s.suggest(ctx, us, store.MemorySuggestion{CourseID: in.CourseID, Kind: "exam", Text: result.Memory, Source: "note", Origin: m.Name})
+	}
+	if note.FinishedAt == 0 {
+		maxOutput := jm.maxOutput()
+		budget := min(partBudget(jm.info.ContextWindow(jm.model), maxOutput), notePartTokens)
+		for _, part := range planNote(lecture.Pages, note.PagesDone+1, budget, min(maxOutput/outputShare, noteOutputTokens), w.images) {
+			if err := w.write(ctx, part); err != nil {
+				return nil, failure(job, err)
+			}
 		}
 	}
-	return json.Marshal(out)
+	return json.Marshal(w.out)
+}
+
+// noteWriter is one job writing a lecture note.
+type noteWriter struct {
+	s       *Service
+	job     queue.Job
+	us      *store.UserStore
+	note    store.LectureNote
+	pages   []extract.LecturePage
+	jm      jobModel
+	images  bool // whether the model sees the pictures
+	heading string
+	course  int64  // the course a memory the model suggests is for
+	origin  string // the material's name, where such a memory comes from
+	out     JobOutput
+	// spent is what the runs since the last save cost; the next save counts
+	// it, so a run whose answer was too long is in the note's tokens too.
+	spent     llm.Usage
+	suggested bool
+}
+
+// errPieceTooLong: the note of one piece of a page does not fit one answer.
+var errPieceTooLong = errors.New("study: the note of one piece of a page is too long")
+
+// write writes the pages of part and saves them, in page order. A part whose
+// note does not fit one answer is written as its two halves, one after the
+// other; a single page by pageNote.
+func (w *noteWriter) write(ctx context.Context, part notePart) error {
+	if part.from == part.to {
+		block, title, err := w.pageNote(ctx, part.from)
+		if err != nil {
+			return err
+		}
+		return w.save(ctx, part, []store.NoteBlock{block}, title)
+	}
+	task, pictures := noteTask(w.note.Rules, w.pages, part, w.images)
+	result, err := w.run(ctx, part, "", task, pictures)
+	if agent.TooLong(err) {
+		mid := (part.from + part.to) / 2
+		if err := w.write(ctx, notePart{part.from, mid}); err != nil {
+			return err
+		}
+		return w.write(ctx, notePart{mid + 1, part.to})
+	}
+	if err != nil {
+		return err
+	}
+	return w.save(ctx, part, noteBlocks(result, w.pages), result.Title)
+}
+
+// pageNote writes the note of page n as one block: from the whole page, or,
+// when that does not fit one answer, from its pieces (pagePieces), half of
+// them at a time for as long as an answer does not fit. A page whose single
+// piece does not fit either becomes a failed block.
+func (w *noteWriter) pageNote(ctx context.Context, n int) (store.NoteBlock, string, error) {
+	part := notePart{n, n}
+	task, pictures := noteTask(w.note.Rules, w.pages, part, w.images)
+	result, err := w.run(ctx, part, "", task, pictures)
+	if err == nil {
+		return pageBlock(n, []noteResult{result}, w.pages), result.Title, nil
+	}
+	if !agent.TooLong(err) {
+		return store.NoteBlock{}, "", err
+	}
+	failed := store.NoteBlock{PageFrom: n, PageTo: n, Failed: true}
+	pieces := pagePieces(w.pages[n-1], w.images)
+	if len(pieces) < 2 {
+		return failed, "", nil
+	}
+	results, err := w.pieces(ctx, n, pieces, 0, len(pieces))
+	if errors.Is(err, errPieceTooLong) {
+		return failed, "", nil
+	}
+	if err != nil {
+		return store.NoteBlock{}, "", err
+	}
+	return pageBlock(n, results, w.pages), results[0].Title, nil
+}
+
+// pieces writes the note of pieces lo to hi of page n, each half again when
+// it does not fit one answer.
+func (w *noteWriter) pieces(ctx context.Context, n int, all []piece, lo, hi int) ([]noteResult, error) {
+	task, pictures := pieceTask(w.note.Rules, w.pages[n-1], n, all, lo, hi, w.images)
+	result, err := w.run(ctx, notePart{n, n}, fmt.Sprintf(" Only part of page %d is below: the note of the whole page does not fit one answer, so the page is written in parts, each by a run of its own. Write the note of what is below and of nothing else of the page.", n), task, pictures)
+	switch {
+	case err == nil:
+		return []noteResult{result}, nil
+	case !agent.TooLong(err):
+		return nil, err
+	case hi-lo == 1:
+		return nil, errPieceTooLong
+	}
+	mid := (lo + hi) / 2
+	first, err := w.pieces(ctx, n, all, lo, mid)
+	if err != nil {
+		return nil, err
+	}
+	rest, err := w.pieces(ctx, n, all, mid, hi)
+	if err != nil {
+		return nil, err
+	}
+	return append(first, rest...), nil
+}
+
+// run asks the model for the note of the pages of part, given as task; more
+// says what is special about this run. What the run cost is counted whether it
+// succeeds or not.
+func (w *noteWriter) run(ctx context.Context, part notePart, more, task string, pictures []llm.Image) (noteResult, error) {
+	k := LectureNote
+	k.Limits.MaxTokens = min(k.Limits.MaxTokens, jobTokenLimit-w.out.InputTokens-w.out.OutputTokens)
+	if k.Limits.MaxTokens <= 0 {
+		return noteResult{}, &agent.StopError{Reason: agent.ReasonTokens}
+	}
+	res, err := agent.Run(ctx, w.jm.input(agent.Input{
+		Kind:   k,
+		Task:   fmt.Sprintf("%s\nThis run covers pages %d to %d of %d.%s\n\n%s", w.heading, part.from, part.to, len(w.pages), more, task),
+		Images: pictures,
+		Check:  func(raw json.RawMessage) error { return checkNote(raw, part.from, part.to) },
+	}))
+	if res != nil {
+		w.out.InputTokens += res.Usage.InputTokens
+		w.out.OutputTokens += res.Usage.OutputTokens
+		w.spent.InputTokens += res.Usage.InputTokens
+		w.spent.OutputTokens += res.Usage.OutputTokens
+	}
+	if err != nil {
+		return noteResult{}, err
+	}
+	var result noteResult
+	if err := json.Unmarshal(res.Value, &result); err != nil {
+		return noteResult{}, fmt.Errorf("study: note result: %w", err)
+	}
+	if !w.suggested && strings.TrimSpace(result.Memory) != "" {
+		w.suggested = true
+		w.s.suggest(ctx, w.us, store.MemorySuggestion{CourseID: w.course, Kind: "exam", Text: result.Memory, Source: "note", Origin: w.origin})
+	}
+	return result, nil
+}
+
+// save appends the blocks of the pages of part to the note.
+func (w *noteWriter) save(ctx context.Context, part notePart, blocks []store.NoteBlock, title string) error {
+	saved, err := w.us.AddNotePart(ctx, w.note.ID, part.from, store.NotePart{
+		JobID: w.job.ID, Title: cleanName(title, 200), Model: w.jm.model, Blocks: blocks,
+		PagesDone: part.to, InputTokens: w.spent.InputTokens, OutputTokens: w.spent.OutputTokens,
+	})
+	return w.saved(saved, err)
+}
+
+// retry writes the failed page n again, in its place.
+func (w *noteWriter) retry(ctx context.Context, n int) error {
+	block, title, err := w.pageNote(ctx, n)
+	if err != nil {
+		return err
+	}
+	saved, err := w.us.WriteNotePage(ctx, w.note.ID, block, store.NotePart{
+		JobID: w.job.ID, Title: cleanName(title, 200), Model: w.jm.model, InputTokens: w.spent.InputTokens, OutputTokens: w.spent.OutputTokens,
+	})
+	return w.saved(saved, err)
+}
+
+// saved takes in what a save returned.
+func (w *noteWriter) saved(note store.LectureNote, err error) error {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return &queue.Failure{Code: "material_missing", Message: "The material or its note no longer exists."}
+	case errors.Is(err, store.ErrConflict):
+		return &queue.Failure{Code: "note_busy", Message: "Another job took over this note."}
+	case err != nil:
+		return err
+	}
+	w.spent = llm.Usage{}
+	w.out.Title = note.Title
+	w.out.Parts++
+	return nil
 }
 
 // notePart is the pages one run writes: from to to, counted from 1.
 type notePart struct{ from, to int }
 
+// noteTokens is what the note of a page is expected to take: every sentence
+// of the page again, in Markdown, and the text inside its pictures.
+func noteTokens(p extract.LecturePage, images bool) int {
+	t := llm.EstimateTokens(p.Text)*3/2 + 100
+	if images {
+		t += len(p.Images) * pictureNoteTokens
+	}
+	return t
+}
+
 // planNote splits the pages from `from` on into runs of at most notePartPages
-// pages, budget estimated tokens of text and notePartImages pictures. A page
-// larger than that is a run of its own; pages are never cut.
-func planNote(pages []extract.LecturePage, from, budget int, images bool) []notePart {
+// pages, budget estimated tokens of text, notePartImages pictures and output
+// estimated tokens of note (noteTokens). A page larger than that is a run of
+// its own; pages are never cut.
+func planNote(pages []extract.LecturePage, from, budget, output int, images bool) []notePart {
 	var parts []notePart
 	current := notePart{}
-	tokens, pictures := 0, 0
+	tokens, pictures, note := 0, 0, 0
 	for n := from; n <= len(pages); n++ {
 		t := llm.EstimateTokens(pages[n-1].Text) + 20
 		p := 0
@@ -332,9 +531,10 @@ func planNote(pages []extract.LecturePage, from, budget int, images bool) []note
 			p = len(pages[n-1].Images)
 			t += p * imageTokens
 		}
-		if current.from != 0 && (n-current.from >= notePartPages || tokens+t > budget || pictures+p > notePartImages) {
+		o := noteTokens(pages[n-1], images)
+		if current.from != 0 && (n-current.from >= notePartPages || tokens+t > budget || pictures+p > notePartImages || note+o > output) {
 			parts = append(parts, current)
-			current, tokens, pictures = notePart{}, 0, 0
+			current, tokens, pictures, note = notePart{}, 0, 0, 0
 		}
 		if current.from == 0 {
 			current.from = n
@@ -342,6 +542,7 @@ func planNote(pages []extract.LecturePage, from, budget int, images bool) []note
 		current.to = n
 		tokens += t
 		pictures += p
+		note += o
 	}
 	if current.from != 0 {
 		parts = append(parts, current)
@@ -349,9 +550,97 @@ func planNote(pages []extract.LecturePage, from, budget int, images bool) []note
 	return parts
 }
 
+// piece is what may be written of a page on its own: a paragraph of its text,
+// or one of its pictures.
+type piece struct {
+	text  string
+	image int // index into the page's Images; -1 for text
+}
+
+// pagePieces cuts a page into pieces: its paragraphs (text between blank
+// lines, or its lines when it has no blank line), then its pictures when the
+// model sees them.
+func pagePieces(p extract.LecturePage, images bool) []piece {
+	paragraphs := strings.Split(p.Text, "\n\n")
+	if len(paragraphs) < 2 {
+		paragraphs = strings.Split(p.Text, "\n")
+	}
+	var out []piece
+	for _, t := range paragraphs {
+		if strings.TrimSpace(t) != "" {
+			out = append(out, piece{text: t, image: -1})
+		}
+	}
+	if images {
+		for i := range p.Images {
+			out = append(out, piece{image: i})
+		}
+	}
+	return out
+}
+
+// pieceTask writes pieces lo to hi of page n for the model the way noteTask
+// writes whole pages. What the page as a whole says (pictures it cannot see,
+// covered text) goes with the first.
+func pieceTask(rules string, p extract.LecturePage, n int, all []piece, lo, hi int, images bool) (string, []llm.Image) {
+	var b strings.Builder
+	if rules != "" {
+		b.WriteString(rules + "\n\n")
+	}
+	var text, numbers []string
+	var pictures []llm.Image
+	for _, pc := range all[lo:hi] {
+		if pc.image < 0 {
+			text = append(text, pc.text)
+			continue
+		}
+		img := p.Images[pc.image]
+		pictures = append(pictures, llm.Image{MediaType: img.MediaType, Data: img.Data})
+		numbers = append(numbers, fmt.Sprintf("#%d", len(pictures)))
+	}
+	fmt.Fprintf(&b, "=== page %d ===\n%s\n", n, strings.Join(text, "\n\n"))
+	if len(numbers) > 0 {
+		fmt.Fprintf(&b, "[This part of the page shows the attached pictures %s.]\n", strings.Join(numbers, ", "))
+	}
+	if lo == 0 {
+		unseen := p.ImagesLeft
+		if !images {
+			unseen += len(p.Images)
+		}
+		if unseen > 0 {
+			fmt.Fprintf(&b, "[This page shows %d pictures you cannot see.]\n", unseen)
+		}
+		if p.Covered > 0 {
+			fmt.Fprintf(&b, "[%d stretches of text on this page were hidden under annotations or boxes; they are marked as covered.]\n", p.Covered)
+		}
+	}
+	fmt.Fprintf(&b, "=== end of page %d ===\n\n", n)
+	return b.String(), pictures
+}
+
+// pageBlock is the one block of page n from the results of its runs, in
+// order: their notes one after another, or the page skipped when every run
+// skipped it.
+func pageBlock(n int, results []noteResult, pages []extract.LecturePage) store.NoteBlock {
+	var notes []string
+	skipped := ""
+	for _, r := range results {
+		for _, b := range r.Blocks {
+			notes = append(notes, b.Markdown)
+		}
+		if skipped == "" && len(r.Skipped) > 0 {
+			skipped = r.Skipped[0].Reason
+		}
+	}
+	if len(notes) == 0 {
+		return store.NoteBlock{PageFrom: n, PageTo: n, Skipped: cleanName(skipped, 200)}
+	}
+	return store.NoteBlock{PageFrom: n, PageTo: n, Markdown: cleanNote(strings.Join(notes, "\n\n"), pages[n-1:n])}
+}
+
 // noteTask writes the pages of a part for the model, and returns the pictures
 // to attach in the order the text numbers them.
-func noteTask(heading, rules string, pages []extract.LecturePage, part notePart, images bool) (string, []llm.Image) {
+func noteTask(rules string, pages []extract.LecturePage, part notePart, images bool) (string, []llm.Image) {
 	var b strings.Builder
 	if rules != "" {
 		b.WriteString(rules + "\n\n")

@@ -153,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/materials/{id}/notes", s.authed(s.startNote))
 	mux.HandleFunc("GET /api/notes/{id}", s.authed(s.getNote))
 	mux.HandleFunc("POST /api/notes/{id}/resume", s.authed(s.resumeNote))
+	mux.HandleFunc("POST /api/notes/{id}/retry", s.authed(s.retryNotePage))
 	s.chatRoutes(mux)
 
 	mux.HandleFunc("POST /api/materials/{id}/transcripts", s.authed(s.uploadTranscript))
