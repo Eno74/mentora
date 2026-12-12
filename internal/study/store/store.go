@@ -376,6 +376,10 @@ type Material struct {
 	// CourseBy and WeekBy are "user" when the student placed the material in
 	// its course or week by hand, "" otherwise.
 	CourseBy, WeekBy string
+	// EventID is the course's assignment, exam or project the material
+	// belongs to (0: none); EventBy is "user" when the student said so.
+	EventID int64
+	EventBy string
 }
 
 // NewMaterial is a file that has been stored on disk and turned into text.
@@ -394,12 +398,12 @@ type NewMaterial struct {
 	CourseBy, WeekBy string
 }
 
-const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at, category, course_by, week_by`
+const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at, category, course_by, week_by, event_id, event_by`
 
 func scanMaterial(row interface{ Scan(...any) error }, extra ...any) (Material, error) {
 	var m Material
 	dest := append([]any{&m.ID, &m.CourseID, &m.Name, &m.Kind, &m.Size, &m.Pages, &m.TextPages, &m.Chars, &m.Tokens, &m.CreatedAt,
-		&m.Category, &m.CourseBy, &m.WeekBy}, extra...)
+		&m.Category, &m.CourseBy, &m.WeekBy, &m.EventID, &m.EventBy}, extra...)
 	return m, row.Scan(dest...)
 }
 

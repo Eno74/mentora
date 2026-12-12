@@ -255,7 +255,8 @@ export const api = {
   organize: (courseId?: number) => send<Organizing>('GET', `/api/organize${courseId ? `?course=${courseId}` : ''}`),
   /** Moves materials and has transcripts cover other PDFs; a transcript linked anew is placed again by its words. */
   applyOrganize: (
-    moves: { material_id: number; course_id: number; week: number }[],
+    /** `event_id`: the course's assignment or exam it goes with; left out, it keeps what it goes with. */
+    moves: { material_id: number; course_id: number; week: number; event_id?: number }[],
     transcripts: { transcript_id: number; material_ids: number[] }[],
   ) => json<void>('POST', '/api/organize/apply', { moves, transcripts }),
   undoOrganize: () => send<{ restored: number }>('POST', '/api/organize/undo'),

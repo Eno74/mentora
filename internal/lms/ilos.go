@@ -676,6 +676,18 @@ func ilosActivities(body []byte) ([]ilosActivity, error) {
 	return out, nil
 }
 
+// ilosState is the submission state a week's list shows of an item:
+// "미제출"/"미응시" missing, "제출완료"/"제출함"/"응시완료" submitted.
+func ilosState(info string) string {
+	switch t := strings.Join(strings.Fields(info), ""); {
+	case strings.Contains(t, "미제출") || strings.Contains(t, "미응시"):
+		return StateMissing
+	case strings.Contains(t, "제출완료") || strings.Contains(t, "제출함") || strings.Contains(t, "응시완료"):
+		return StateSubmitted
+	}
+	return ""
+}
+
 // ilosActivityKind is what an item of a week is, by its menu.
 func ilosActivityKind(menu, title string) string {
 	m := strings.ToLower(menu)
@@ -733,8 +745,9 @@ func (a *ILOS) weeks(ctx context.Context, out *Content, read func(string) bool, 
 			view, err = a.view(ctx, ilosLectureItem, url.Values{"ARTL_NUM": {it.id}})
 		case KindAssignment, KindExam, KindQuiz, KindOther:
 			due, dated := dueOf(it.info, now)
+			state := ilosState(it.info)
 			if dated {
-				out.Deadlines = append(out.Deadlines, Deadline{ID: key, Kind: it.kind, Title: it.title, Due: due, URL: home})
+				out.Deadlines = append(out.Deadlines, Deadline{ID: key, Kind: it.kind, Title: it.title, Due: due, URL: home, State: state})
 			}
 			if !strings.Contains(strings.ToLower(it.menu), "report") || read(key) {
 				continue
@@ -742,7 +755,7 @@ func (a *ILOS) weeks(ctx context.Context, out *Content, read func(string) bool, 
 			view, err = a.view(ctx, ilosReportView, url.Values{"RT_SEQ": {it.id}})
 			if err == nil && !dated {
 				if due, ok := ilosViewDue(view.Body, now); ok {
-					out.Deadlines = append(out.Deadlines, Deadline{ID: key, Kind: it.kind, Title: it.title, Due: due, URL: home})
+					out.Deadlines = append(out.Deadlines, Deadline{ID: key, Kind: it.kind, Title: it.title, Due: due, URL: home, State: state})
 				}
 			}
 		default:

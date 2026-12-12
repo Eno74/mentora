@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardSections, currentWeek, itemMatches, nextExam, upcomingEvents } from './courseBoard.ts';
+import { boardSections, currentWeek, itemMatches, nextExam } from './courseBoard.ts';
 import type { CourseEvent, CourseHomeDetail, Job, Material } from './model.ts';
 
 const material = (id: number): Material => ({
@@ -13,6 +13,8 @@ const material = (id: number): Material => ({
   category: 'lecture',
   course_by: '',
   week_by: '',
+  event_id: 0,
+  event_by: '',
   created_at: 0,
 });
 
@@ -78,6 +80,7 @@ function course(over: Partial<CourseHomeDetail> = {}): CourseHomeDetail {
     lms_videos: [],
     week_pages: [],
     notice_exams: [],
+    task_lms: [],
     ...over,
   };
 }
@@ -89,7 +92,7 @@ describe('boardSections', () => {
     expect(keys(course())).toEqual([
       [1, ['1:m1', 'e10']],
       [2, ['2:m2', 'e11']],
-      [0, ['0:m3', 'e12', 'e13']],
+      [0, ['0:m3']],
     ]);
   });
 
@@ -117,7 +120,7 @@ describe('boardSections', () => {
       [1, ['1:m1', 'e10']],
       [2, ['2:m2', 'e11', '2:v0']],
       [4, ['4:v1']],
-      [0, ['0:m3', 'e12', 'e13', '0:v2']],
+      [0, ['0:m3', '0:v2']],
     ]);
   });
 
@@ -133,10 +136,22 @@ describe('boardSections', () => {
       [1, ['e10']],
       [2, ['2:m2', '2:m1', 'e11']],
       [3, []],
-      [0, ['0:m3', 'e12', 'e13']],
+      [0, ['0:m3']],
     ]);
     const item = boardSections(c)[1]?.items[1];
     expect(item?.kind === 'material' && item.pages?.from).toBe(4);
+  });
+
+  // Assignments, exams and projects are listed at the top with their files; the weeks do not repeat them.
+  it('leaves out an event without a week and the files going with an event, not those of a deleted one', () => {
+    const c = course({
+      material_list: [material(1), { ...material(2), event_id: 10 }, { ...material(3), event_id: 99 }],
+    });
+    expect(keys(c)).toEqual([
+      [1, ['1:m1', 'e10']],
+      [2, ['e11']],
+      [0, ['0:m3']],
+    ]);
   });
 
   it('has only the last section without weeks, and none at all for an empty course', () => {
@@ -156,12 +171,12 @@ describe('itemMatches', () => {
   });
 
   it('keeps any of the chosen types', () => {
-    expect(pick(['exam'], [])).toEqual(['e11', 'e12']);
-    expect(pick(['exam', 'assignment'], [])).toEqual(['e10', 'e11', 'e12']);
+    expect(pick(['exam'], [])).toEqual(['e11']);
+    expect(pick(['exam', 'assignment'], [])).toEqual(['e10', 'e11']);
   });
 
   it('drops what is checked off for "not done", and a type and a status must both hold', () => {
-    expect(pick([], ['open'])).toEqual(['e10', '2:m2', '0:m3', 'e12', 'e13']);
+    expect(pick([], ['open'])).toEqual(['e10', '2:m2', '0:m3']);
     expect(pick(['material'], ['open'])).toEqual(['2:m2', '0:m3']);
     expect(pick([], ['active'])).toEqual([]);
   });
@@ -172,12 +187,6 @@ describe('dates of the home', () => {
     const sections = boardSections(course());
     expect(currentWeek(sections, '2026-09-14')).toBe(2);
     expect(currentWeek(sections, '2026-09-15')).toBe(0);
-  });
-
-  it('lists what is due in the next two weeks and not checked off', () => {
-    const c = course({ marks: { materials: [], events: [11] } });
-    expect(upcomingEvents(c, '2026-09-01').map((e) => e.id)).toEqual([10]);
-    expect(upcomingEvents(c, '2026-10-06').map((e) => e.id)).toEqual([12]);
   });
 
   it('skips a checked-off quiz for the next exam', () => {

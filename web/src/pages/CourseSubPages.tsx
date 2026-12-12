@@ -283,6 +283,7 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
                       courseId={id}
                       weeks={course.weeks}
                       week={course.weeks.find((w) => w.material_ids.includes(m.id))?.week ?? 0}
+                      events={course.events}
                       onChanged={refresh}
                     />
                   </span>

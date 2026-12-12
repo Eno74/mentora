@@ -3,7 +3,15 @@
 import { type FormEvent, useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from './api.ts';
 import { problemText } from './messages.ts';
-import type { Course, Material, MaterialCategory, MaterialDependents, Week } from './model.ts';
+import type {
+  Course,
+  CourseEvent,
+  Material,
+  MaterialCategory,
+  MaterialDependents,
+  MaterialEdit,
+  Week,
+} from './model.ts';
 import { PendingDeletes, type PendingDelete } from './pendingDeletes.ts';
 import { Dialog } from './popup.tsx';
 
@@ -87,6 +95,7 @@ export function MaterialMenu({
   courseId,
   weeks,
   week,
+  events,
   onChanged,
 }: {
   material: Material;
@@ -95,6 +104,8 @@ export function MaterialMenu({
   weeks: Week[];
   /** The week the material is in now; 0: none. */
   week: number;
+  /** The assignments, exams and projects of the material's course, which it may go with ('과제·시험'). */
+  events: CourseEvent[];
   onChanged: () => Promise<void>;
 }) {
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -103,6 +114,9 @@ export function MaterialMenu({
   const [target, setTarget] = useState(courseId);
   const [chosenWeek, setChosenWeek] = useState(week);
   const [category, setCategory] = useState(material.category);
+  // The event it goes with when its kind is '과제·시험'; 0: another kind.
+  const attached = events.some((e) => e.id === material.event_id) ? material.event_id : 0;
+  const [taskEvent, setTaskEvent] = useState(attached);
   const [dependents, setDependents] = useState<MaterialDependents | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -119,6 +133,7 @@ export function MaterialMenu({
     setTarget(courseId);
     setChosenWeek(week);
     setCategory(material.category);
+    setTaskEvent(attached);
     setDependents(null);
     setError('');
     setPanel('menu');
@@ -129,18 +144,21 @@ export function MaterialMenu({
     (panel === 'name' && name !== material.name) ||
     (panel === 'course' && target !== courseId) ||
     (panel === 'week' && chosenWeek !== week) ||
-    (panel === 'category' && category !== material.category);
+    (panel === 'category' && (category !== material.category || taskEvent !== attached));
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    const edit =
+    const edit: MaterialEdit =
       panel === 'name'
         ? { name }
         : panel === 'course'
           ? { course_id: target }
           : panel === 'week'
             ? { week: chosenWeek }
-            : { category };
+            : taskEvent > 0
+              ? { event_id: taskEvent }
+              : // Another kind: it no longer goes with the event it went with.
+                { category, ...(attached > 0 ? { event_id: 0 } : {}) };
     setBusy(true);
     setError('');
     try {
@@ -242,13 +260,40 @@ export function MaterialMenu({
               {panel === 'category' && (
                 <label className="field">
                   <span>종류</span>
-                  <select value={category} onChange={(e) => setCategory(e.target.value as MaterialCategory)}>
+                  <select
+                    value={taskEvent > 0 ? 'task' : category}
+                    onChange={(e) => {
+                      if (e.target.value === 'task') {
+                        setTaskEvent(attached || (events[0]?.id ?? 0));
+                        return;
+                      }
+                      setTaskEvent(0);
+                      setCategory(e.target.value as MaterialCategory);
+                    }}
+                  >
                     {(Object.keys(CATEGORY_TEXT) as MaterialCategory[]).map((c) => (
                       <option key={c} value={c}>
                         {CATEGORY_TEXT[c]}
                       </option>
                     ))}
+                    <option value="task" disabled={events.length === 0}>
+                      과제·시험{events.length === 0 ? ' (과목에 일정이 없음)' : ''}
+                    </option>
                   </select>
+                </label>
+              )}
+              {panel === 'category' && taskEvent > 0 && (
+                <label className="field">
+                  <span>어느 과제·시험</span>
+                  <select value={taskEvent} onChange={(e) => setTaskEvent(Number(e.target.value))}>
+                    {events.map((ev) => (
+                      <option key={ev.id} value={ev.id}>
+                        {ev.title}
+                        {ev.date ? ` · ${ev.date}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="muted">과목 홈 맨 위 과제·시험·프로젝트 칸에 붙고, 주차 목록에서는 빠집니다.</span>
                 </label>
               )}
               {(panel === 'course' || panel === 'week') && (

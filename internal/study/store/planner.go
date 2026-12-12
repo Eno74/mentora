@@ -482,6 +482,11 @@ func (u *UserStore) SaveCourse(ctx context.Context, courseID int64, s Syllabus) 
 			courseID, jsonText(keep)); err != nil {
 			return err
 		}
+		// The materials of a deleted event go with none.
+		if _, err := tx.Exec(ctx, `UPDATE materials SET event_id = 0, event_by = '' WHERE user_id = ?1 AND course_id = ?2 AND event_id != 0
+			AND event_id NOT IN (SELECT value FROM json_each(?3))`, courseID, jsonText(keep)); err != nil {
+			return err
+		}
 		for _, e := range s.Events {
 			was, ok := old[e.ID]
 			if e.ID == 0 {

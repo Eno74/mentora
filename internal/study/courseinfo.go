@@ -263,6 +263,9 @@ type CourseHome struct {
 	// NoticeExams are what the LMS's notices announce that waits for the
 	// student.
 	NoticeExams []NoticeExamView `json:"notice_exams"`
+	// TaskLMS is what the school's LMS says of the events that came from its
+	// deadlines: the submission's state and where it is opened.
+	TaskLMS []store.TaskLMS `json:"task_lms"`
 }
 
 // CourseHome reads the course's information. The caller checked the course.
@@ -295,6 +298,9 @@ func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID 
 		return h, err
 	}
 	h.NoticeExams = noticeExamViews(notices, h.Events)
+	if h.TaskLMS, err = us.TaskLMS(ctx, courseID); err != nil {
+		return h, err
+	}
 	h.LastPlace, err = us.LastPlace(ctx, courseID)
 	return h, err
 }
