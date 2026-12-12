@@ -34,13 +34,15 @@ type Meeting struct {
 // course number with its section (학수번호), by which a timetable imported
 // again recognizes the course.
 type CourseInfo struct {
-	Code      string    `json:"code"`
-	Professor string    `json:"professor"`
-	Overview  string    `json:"overview"`
-	Textbook  string    `json:"textbook"`
-	Goal      string    `json:"goal"` // "a_plus", "pass" or ""
-	Grading   []Grade   `json:"grading"`
-	Meetings  []Meeting `json:"meetings"`
+	Code      string `json:"code"`
+	Professor string `json:"professor"`
+	Overview  string `json:"overview"`
+	Textbook  string `json:"textbook"`
+	// Importance is how much the course matters to the student, 1 to 5: the
+	// planner's share of time for it.
+	Importance int       `json:"importance"`
+	Grading    []Grade   `json:"grading"`
+	Meetings   []Meeting `json:"meetings"`
 }
 
 // Week is a row of the week table.
@@ -124,10 +126,10 @@ func courseExists(ctx context.Context, db tenant.DB, courseID int64) error {
 func (u *UserStore) CourseInfo(ctx context.Context, courseID int64) (CourseInfo, error) {
 	var info CourseInfo
 	var grading, meetings string
-	err := u.db.QueryRow(ctx, `SELECT code, professor, overview, textbook, goal, grading, meetings FROM course_info WHERE user_id = ?1 AND course_id = ?2`, courseID).
-		Scan(&info.Code, &info.Professor, &info.Overview, &info.Textbook, &info.Goal, &grading, &meetings)
+	err := u.db.QueryRow(ctx, `SELECT code, professor, overview, textbook, importance, grading, meetings FROM course_info WHERE user_id = ?1 AND course_id = ?2`, courseID).
+		Scan(&info.Code, &info.Professor, &info.Overview, &info.Textbook, &info.Importance, &grading, &meetings)
 	if errors.Is(err, sql.ErrNoRows) {
-		return CourseInfo{Grading: []Grade{}, Meetings: []Meeting{}}, nil
+		return CourseInfo{Importance: DefaultImportance, Grading: []Grade{}, Meetings: []Meeting{}}, nil
 	}
 	if err != nil {
 		return CourseInfo{}, err
@@ -136,28 +138,29 @@ func (u *UserStore) CourseInfo(ctx context.Context, courseID int64) (CourseInfo,
 	return info, nil
 }
 
-// SetGoal records the student's target for a course.
-func (u *UserStore) SetGoal(ctx context.Context, courseID int64, goal string) error {
+// DefaultImportance is the importance of a course nobody rated: the middle
+// of 1 to 5.
+const DefaultImportance = 3
+
+// SetImportance records how much a course matters to the student, 1 to 5.
+func (u *UserStore) SetImportance(ctx context.Context, courseID int64, importance int) error {
 	return u.db.Tx(ctx, func(tx tenant.DB) error {
 		if err := courseExists(ctx, tx, courseID); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, goal, updated_at) VALUES (?1, ?2, ?3, ?4)
-			ON CONFLICT (user_id, course_id) DO UPDATE SET goal = excluded.goal, updated_at = excluded.updated_at`, courseID, goal, now())
+		_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, importance, updated_at) VALUES (?1, ?2, ?3, ?4)
+			ON CONFLICT (user_id, course_id) DO UPDATE SET importance = excluded.importance, updated_at = excluded.updated_at`, courseID, importance, now())
 		return err
 	})
 }
 
-func putInfo(ctx context.Context, tx tenant.DB, courseID int64, info CourseInfo, withGoal bool) error {
-	goalUpdate := ""
-	if withGoal {
-		goalUpdate = ", goal = excluded.goal"
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, code, professor, overview, textbook, goal, grading, meetings, updated_at)
+func putInfo(ctx context.Context, tx tenant.DB, courseID int64, info CourseInfo) error {
+	_, err := tx.Exec(ctx, `INSERT INTO course_info (user_id, course_id, code, professor, overview, textbook, importance, grading, meetings, updated_at)
 		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
 		ON CONFLICT (user_id, course_id) DO UPDATE SET code = excluded.code, professor = excluded.professor, overview = excluded.overview,
-		textbook = excluded.textbook, grading = excluded.grading, meetings = excluded.meetings, updated_at = excluded.updated_at`+goalUpdate,
-		courseID, info.Code, info.Professor, info.Overview, info.Textbook, info.Goal, jsonText(info.Grading), jsonText(info.Meetings), now())
+		textbook = excluded.textbook, importance = excluded.importance, grading = excluded.grading, meetings = excluded.meetings,
+		updated_at = excluded.updated_at`,
+		courseID, info.Code, info.Professor, info.Overview, info.Textbook, info.Importance, jsonText(info.Grading), jsonText(info.Meetings), now())
 	return err
 }
 
@@ -353,14 +356,13 @@ func putWeek(ctx context.Context, tx tenant.DB, courseID int64, w Week) error {
 
 // SaveCourse replaces the course's information, week table and events with
 // what the student edited: events with an ID are updated, those without are
-// added, and those left out are deleted with their part of the plan. The
-// goal is kept as it is in s.
+// added, and those left out are deleted with their part of the plan.
 func (u *UserStore) SaveCourse(ctx context.Context, courseID int64, s Syllabus) error {
 	return u.db.Tx(ctx, func(tx tenant.DB) error {
 		if err := courseExists(ctx, tx, courseID); err != nil {
 			return err
 		}
-		if err := putInfo(ctx, tx, courseID, s.CourseInfo, true); err != nil {
+		if err := putInfo(ctx, tx, courseID, s.CourseInfo); err != nil {
 			return err
 		}
 		weekNumbers := []int{}
@@ -440,7 +442,8 @@ func propose(ctx context.Context, tx tenant.DB, courseID int64, c Change) error 
 }
 
 // ApplySyllabus saves an extracted syllabus the student confirmed. The
-// course information and the texts of the week table are taken as they are.
+// course information (with the importance the student chose on the confirm
+// screen) and the texts of the week table are taken as they are.
 // A date is never overwritten: where the course already has a different date
 // for an event or a week, a change waits for the student instead. Events not
 // in s stay.
@@ -450,7 +453,7 @@ func (u *UserStore) ApplySyllabus(ctx context.Context, courseID int64, s Syllabu
 		if err := courseExists(ctx, tx, courseID); err != nil {
 			return err
 		}
-		if err := putInfo(ctx, tx, courseID, s.CourseInfo, false); err != nil {
+		if err := putInfo(ctx, tx, courseID, s.CourseInfo); err != nil {
 			return err
 		}
 		existing, err := weeks(ctx, tx, courseID)

@@ -1805,6 +1805,116 @@ a.row-title:hover {
   flex: none;
 }
 
+/* A course's importance, 1 to 5: five dots filled up to the rating. */
+.importance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.importance legend {
+  float: left;
+  margin-right: 0.25rem;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+
+.importance-dots {
+  display: inline-flex;
+  gap: 0.15rem;
+}
+
+.importance-dots label {
+  position: relative;
+  display: inline-flex;
+  padding: 0.2rem;
+  cursor: pointer;
+}
+
+.importance input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.importance-dot {
+  width: 1.05rem;
+  height: 1.05rem;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.importance-dot-on {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.importance input[type="radio"]:focus-visible + .importance-dot {
+  outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  outline-offset: 2px;
+}
+
+.importance:disabled .importance-dots label {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.importance-text {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Each course's importance and minutes on the replan screen. */
+.share-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.share-table th,
+.share-table td {
+  padding: 0.5rem 0.75rem 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.share-table thead th {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+
+.share-table .importance legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .compare {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));

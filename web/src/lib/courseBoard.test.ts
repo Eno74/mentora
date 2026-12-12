@@ -47,7 +47,7 @@ function course(over: Partial<CourseHomeDetail> = {}): CourseHomeDetail {
     material_list: [material(1), material(2), material(3)],
     transcripts: [],
     jobs: [],
-    info: { code: '', professor: '', overview: '', textbook: '', goal: '', grading: [], meetings: [] },
+    info: { code: '', professor: '', overview: '', textbook: '', importance: 3, grading: [], meetings: [] },
     weeks: [
       { week: 1, date: '2026-09-01', topic: '개요', question: '', material_ids: [1] },
       { week: 2, date: '2026-09-08', topic: '분포', question: '', material_ids: [2] },

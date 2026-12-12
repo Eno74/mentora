@@ -19,7 +19,8 @@ func TestStudyMarks(t *testing.T) {
 	course := alice.course("OS")
 	material := alice.material(course, "week1.txt", lecture)
 	expect[any](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", course), store.Syllabus{
-		Events: []store.Event{{Kind: "assignment", Title: "과제 1", Date: "2026-04-01"}},
+		CourseInfo: store.CourseInfo{Importance: store.DefaultImportance},
+		Events:     []store.Event{{Kind: "assignment", Title: "과제 1", Date: "2026-04-01"}},
 	}), http.StatusNoContent)
 	event := alice.courseHome(course).Events[0].ID
 

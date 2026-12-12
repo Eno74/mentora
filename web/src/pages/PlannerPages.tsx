@@ -15,9 +15,9 @@ import {
   weekStart,
 } from '../lib/dates.ts';
 import { problemText } from '../lib/messages.ts';
-import type { Block, BlockKind, Goal, Planner, PlanItem, PlanProposal } from '../lib/model.ts';
+import type { Block, BlockKind, Importance, Planner, PlanItem, PlanProposal } from '../lib/model.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
-import { GOALS } from './CourseHome.tsx';
+import { IMPORTANCE, ImportancePicker } from './Importance.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
 
 function usePlanner(from: string, to: string) {
@@ -53,7 +53,7 @@ function PlannerNav({ current }: { current: 'today' | 'calendar' | 'time' }) {
     <nav className="segmented" aria-label="플래너">
       {link('today', '#/planner', '오늘')}
       {link('calendar', '#/calendar', '캘린더')}
-      {link('time', '#/planner/time', '시간·목표 설정')}
+      {link('time', '#/planner/time', '시간·중요도 설정')}
     </nav>
   );
 }
@@ -149,7 +149,7 @@ export function PlannerPage() {
                 {planner.state.missed > 0 ? '밀린 일 다시 짜기' : '계획 다시 짜기'}
               </a>
               <a className="button" href="#/planner/time">
-                시간·목표 설정
+                시간·중요도 설정
               </a>
             </div>
           </section>
@@ -188,7 +188,8 @@ function itemLine(item: PlanItem) {
 
 /**
  * The new plan beside the old one: nothing changes until the student applies it. Parts checked off stay
- * done; the rest, missed days included, is spread over the days left around blocked time and classes.
+ * done; the rest, missed days included, is spread over the days left around blocked time and classes. Each
+ * course's importance can be changed here to see how the new plan shares the time out.
  */
 export function ReplanPage() {
   const day = today();
@@ -197,31 +198,49 @@ export function ReplanPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    Promise.all([api.proposePlan(day, nowMinutes()), api.planner(day, addDays(day, 62), day)]).then(
-      ([p, c]) => {
-        setProposal(p);
-        setCurrent(c);
-      },
-      (failure) => setError(problemText(failure)),
-    );
+  const load = useCallback(async () => {
+    try {
+      const [p, c] = await Promise.all([api.proposePlan(day, nowMinutes()), api.planner(day, addDays(day, 62), day)]);
+      setProposal(p);
+      setCurrent(c);
+    } catch (failure) {
+      setError(problemText(failure));
+    }
   }, [day]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   if (!proposal || !current) return error ? <p className="error">{error}</p> : <p className="muted">불러오는 중…</p>;
 
-  // Compare by task: where each task was in the old plan and where the new one puts it.
-  const firstOf = (items: PlanItem[]) => {
-    const m = new Map<string, PlanItem>();
-    for (const i of items) if (!m.has(i.task)) m.set(i.task, i);
+  // Compare by task: where each task was in the old plan and where the new one puts it, and for how long.
+  const byTask = (items: PlanItem[]) => {
+    const m = new Map<string, { first: PlanItem; minutes: number }>();
+    for (const i of items) {
+      const seen = m.get(i.task);
+      if (seen) seen.minutes += minutes(i);
+      else m.set(i.task, { first: i, minutes: minutes(i) });
+    }
     return m;
   };
-  const oldPlan = firstOf([...proposal.missed, ...current.items.filter((i) => !i.done)]);
-  const newPlan = firstOf(proposal.items);
+  const oldPlan = byTask([...proposal.missed, ...current.items.filter((i) => !i.done)]);
+  const newPlan = byTask(proposal.items);
   const moved = [...newPlan.values()].filter((n) => {
-    const o = oldPlan.get(n.task);
-    return !o || o.date !== n.date || o.start !== n.start;
+    const o = oldPlan.get(n.first.task);
+    return !o || o.first.date !== n.first.date || o.first.start !== n.first.start || o.minutes !== n.minutes;
   });
   const missedMinutes = proposal.missed.reduce((sum, i) => sum + minutes(i), 0);
+  const short = proposal.courses.some((c) => c.planned < c.wanted);
+
+  const setImportance = async (courseId: number, importance: Importance) => {
+    setError('');
+    try {
+      await api.setImportance(courseId, importance);
+      await load();
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
 
   const apply = async () => {
     setBusy(true);
@@ -251,19 +270,23 @@ export function ReplanPage() {
       <div className="compare">
         <section className="card">
           <h2>기존 계획</h2>
-          {moved.filter((n) => oldPlan.has(n.task)).length === 0 ? (
+          {moved.filter((n) => oldPlan.has(n.first.task)).length === 0 ? (
             <p className="muted">옮겨지는 것이 없습니다.</p>
           ) : (
             <ul className="list">
               {moved
-                .filter((n) => oldPlan.has(n.task))
+                .filter((n) => oldPlan.has(n.first.task))
                 .map((n) => {
-                  const o = oldPlan.get(n.task) as PlanItem;
+                  const o = oldPlan.get(n.first.task) as { first: PlanItem; minutes: number };
                   return (
-                    <li className="row" key={n.task}>
-                      <span className="muted">{itemLine(o)}</span>
-                      <span className="row-title grow">{o.title}</span>
-                      <span className="muted">{o.date < day ? '밀림' : ''}</span>
+                    <li className="row" key={n.first.task}>
+                      <span className="muted">{itemLine(o.first)}</span>
+                      <span className="row-title grow">
+                        {courseName(current, o.first.course_id)} {o.first.title}
+                      </span>
+                      <span className="muted">
+                        {o.minutes}분{o.first.date < day ? ' · 밀림' : ''}
+                      </span>
                     </li>
                   );
                 })}
@@ -277,12 +300,12 @@ export function ReplanPage() {
           ) : (
             <ul className="list">
               {moved.map((n) => (
-                <li className="row" key={n.task}>
-                  <span className="muted">{itemLine(n)}</span>
+                <li className="row" key={n.first.task}>
+                  <span className="muted">{itemLine(n.first)}</span>
                   <span className="row-title grow">
-                    {courseName(current, n.course_id)} {n.title}
+                    {courseName(current, n.first.course_id)} {n.first.title}
                   </span>
-                  <span className="muted">{minutes(n)}분</span>
+                  <span className="muted">{n.minutes}분</span>
                 </li>
               ))}
             </ul>
@@ -290,6 +313,43 @@ export function ReplanPage() {
           <p className="muted">막힌 시간과 수업 시간을 제외했습니다. 체크한 것은 그대로 둡니다.</p>
         </section>
       </div>
+      {proposal.courses.length > 0 && (
+        <section className="card">
+          <h2>과목별 중요도와 시간</h2>
+          <p className="muted">
+            중요도를 바꾸면 바로 저장되고 새 계획이 다시 계산됩니다. 계획은 '새 계획 적용'을 눌러야 바뀝니다.
+            {short && ' 시간이 모자라 단원 시간을 줄였습니다: 중요도가 낮은 과목일수록 더 많이 줄입니다.'}
+          </p>
+          <table className="share-table">
+            <thead>
+              <tr>
+                <th scope="col">과목</th>
+                <th scope="col">중요도</th>
+                <th scope="col">기존 계획</th>
+                <th scope="col">새 계획</th>
+              </tr>
+            </thead>
+            <tbody>
+              {proposal.courses.map((c) => (
+                <tr key={c.course_id}>
+                  <th scope="row">{courseName(current, c.course_id)}</th>
+                  <td>
+                    <ImportancePicker
+                      legend={`${courseName(current, c.course_id)} 중요도`}
+                      value={c.importance}
+                      onChange={(n) => void setImportance(c.course_id, n)}
+                    />
+                  </td>
+                  <td>{c.saved}분</td>
+                  <td>
+                    {c.planned}분{c.planned < c.wanted && <span className="muted"> (필요 {c.wanted}분에서 줄임)</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
       {proposal.unplaced.length > 0 && (
         <div className="notice">
           <p>마감 전에 넣을 시간이 없는 것:</p>
@@ -446,7 +506,7 @@ const BLOCK_KINDS: Record<BlockKind, string> = { sleep: '수면', work: '알바'
 // Shown Monday first; the bit of a weekday is 1 << (0 Sunday ... 6 Saturday).
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
 
-/** The student's time: the study day, blocked times (sleep, work, …) and each course's goal. */
+/** The student's time: the study day, blocked times (sleep, work, …) and each course's importance. */
 export function TimePage() {
   const day = today();
   const { planner, error: loadError, load } = usePlanner(day, day);
@@ -457,6 +517,7 @@ export function TimePage() {
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [rated, setRated] = useState(false);
 
   useEffect(() => {
     if (!planner) return;
@@ -491,12 +552,12 @@ export function TimePage() {
     }
   };
 
-  const setGoal = async (courseId: number, goal: Goal) => {
+  const setImportance = async (courseId: number, importance: Importance) => {
     setError('');
     try {
-      await api.setGoal(courseId, goal);
-      await replanQuietly();
+      await api.setImportance(courseId, importance);
       await load();
+      setRated(true);
     } catch (failure) {
       setError(problemText(failure));
     }
@@ -506,7 +567,7 @@ export function TimePage() {
     <>
       <PlannerNav current="time" />
       <p className="muted">플래너 설정</p>
-      <h1>시간·목표 설정</h1>
+      <h1>시간·중요도 설정</h1>
       {error && <p className="error">{error}</p>}
       <form onSubmit={save}>
         <section className="card">
@@ -616,23 +677,29 @@ export function TimePage() {
       </form>
 
       <section className="card">
-        <h2>과목별 목표</h2>
-        <p className="muted">A+는 단원마다 더 오래, 시험 3주 전부터 나눠 넣고, 패스는 짧게 1주 전부터 넣습니다.</p>
+        <h2>과목별 중요도</h2>
+        <p className="muted">
+          중요도(1~5)가 높을수록 시험 범위 한 단원에 시간을 더 주고 일찍 시작합니다: 1은 단원당 {IMPORTANCE[1].unit}분을
+          시험 {IMPORTANCE[1].days}일 전부터, 3은 {IMPORTANCE[3].unit}분을 {IMPORTANCE[3].days}일 전부터, 5는{' '}
+          {IMPORTANCE[5].unit}분을 {IMPORTANCE[5].days}일 전부터. 시간이 모자라면 중요도가 낮은 과목일수록 더 많이
+          줄입니다.
+        </p>
+        {rated && (
+          <p className="notice">
+            중요도를 저장했습니다. 계획이 어떻게 바뀌는지 <a href="#/planner/replan">다시 짜기</a>에서 비교하고
+            적용하세요.
+          </p>
+        )}
         {planner.courses.length === 0 ? (
           <p className="muted">과목이 없습니다.</p>
         ) : (
-          planner.courses.map((c) => (
-            <label className="field" key={c.id}>
-              <span>{c.name}</span>
-              <select value={c.goal} onChange={(e) => void setGoal(c.id, e.target.value as Goal)}>
-                {Object.entries(GOALS).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))
+          <ul className="list">
+            {planner.courses.map((c) => (
+              <li className="row" key={c.id}>
+                <ImportancePicker legend={c.name} value={c.importance} onChange={(n) => void setImportance(c.id, n)} />
+              </li>
+            ))}
+          </ul>
         )}
       </section>
     </>

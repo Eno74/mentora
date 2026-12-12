@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -149,7 +150,7 @@ func TestSyllabusIsConfirmedAndChangedDatesWaitForApproval(t *testing.T) {
 	edited := store.Syllabus{CourseInfo: bad.Info, Weeks: bad.Weeks, Events: bad.Events}
 	edited.Events[1].Date = "2026-13-01"
 	refused(t, "bad date", alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", course), edited), http.StatusBadRequest, "invalid_syllabus")
-	refused(t, "bob edits", bob.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", course), store.Syllabus{}), http.StatusNotFound, "not_found")
+	refused(t, "bob edits", bob.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", course), store.Syllabus{CourseInfo: store.CourseInfo{Importance: 3}}), http.StatusNotFound, "not_found")
 }
 
 type planView struct {
@@ -166,7 +167,7 @@ func TestPlanAroundBlockedTimeAndAfterAMissedDay(t *testing.T) {
 	alice := e.signIn("alice@example.com")
 	course := alice.course("OS")
 	info := store.Syllabus{
-		CourseInfo: store.CourseInfo{Goal: "pass", Grading: []store.Grade{}, Meetings: []store.Meeting{{Weekday: 1, Start: "09:00", End: "12:00"}}},
+		CourseInfo: store.CourseInfo{Importance: 1, Grading: []store.Grade{}, Meetings: []store.Meeting{{Weekday: 1, Start: "09:00", End: "12:00"}}},
 		Weeks:      []store.Week{{Week: 1, Topic: "개요"}, {Week: 2, Topic: "프로세스"}, {Week: 3, Topic: "스레드"}, {Week: 4, Topic: "동기화"}},
 		Events:     []store.Event{{Kind: "exam", Title: "중간고사", Date: "2026-04-10", ScopeFrom: 1, ScopeTo: 4}},
 	}
@@ -282,4 +283,86 @@ func TestTimetablePictureGoesToTheModelAsAPicture(t *testing.T) {
 	bob := e.signIn("bob@example.com")
 	bob.key("anthropic", testKey("bob"))
 	refused(t, "bob extracts", bob.do(http.MethodPost, fmt.Sprintf("/api/courses/%d/imports/%d/extract", course, id), map[string]string{"provider": "anthropic", "today": "2026-03-01"}), http.StatusNotFound, "not_found")
+}
+
+// A course's importance is set on its own, 1 to 5, by its owner only. When
+// two exams leave too little time, the proposal shows each course's share:
+// the more important one keeps more of what it asks for, and turning the
+// importance round shows the change against the saved plan.
+func TestImportanceSharesShortTime(t *testing.T) {
+	e := newEnv(t)
+	alice := e.signIn("alice@example.com")
+	major, minor := alice.course("Major"), alice.course("Minor")
+	for _, course := range []int64{major, minor} {
+		info := store.Syllabus{
+			CourseInfo: store.CourseInfo{Importance: 3, Grading: []store.Grade{}, Meetings: []store.Meeting{}},
+			Weeks:      []store.Week{{Week: 1, Topic: "하나"}, {Week: 2, Topic: "둘"}, {Week: 3, Topic: "셋"}, {Week: 4, Topic: "넷"}},
+			Events:     []store.Event{{Kind: "exam", Title: "중간고사", Date: "2026-04-06", ScopeFrom: 1, ScopeTo: 4}},
+		}
+		expect[any](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", course), info), http.StatusNoContent)
+	}
+	time := map[string]any{"settings": store.PlannerSettings{DayStart: 9 * 60, DayEnd: 22 * 60, DailyMax: 120}, "blocks": []store.Block{}}
+	expect[any](t, alice.do(http.MethodPut, "/api/planner/time", time), http.StatusNoContent)
+
+	setImportance := func(course int64, importance int) *httptest.ResponseRecorder {
+		return alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/importance", course), map[string]int{"importance": importance})
+	}
+	for _, bad := range []int{0, 6} {
+		refused(t, fmt.Sprint("importance ", bad), setImportance(minor, bad), http.StatusBadRequest, "invalid_syllabus")
+	}
+	bob := e.signIn("bob@example.com")
+	refused(t, "bob sets importance", bob.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/importance", major), map[string]int{"importance": 1}), http.StatusNotFound, "not_found")
+	expect[any](t, setImportance(major, 5), http.StatusNoContent)
+	expect[any](t, setImportance(minor, 1), http.StatusNoContent)
+
+	planner := expect[struct {
+		Courses []struct {
+			ID         int64 `json:"id"`
+			Importance int   `json:"importance"`
+		} `json:"courses"`
+	}](t, alice.do(http.MethodGet, "/api/planner?from=2026-04-01&to=2026-04-06&today=2026-04-01", nil), http.StatusOK)
+	rated := map[int64]int{}
+	for _, c := range planner.Courses {
+		rated[c.ID] = c.Importance
+	}
+	if len(rated) != 2 || rated[major] != 5 || rated[minor] != 1 {
+		t.Fatalf("planner courses: %+v", planner.Courses)
+	}
+
+	type share struct {
+		CourseID   int64 `json:"course_id"`
+		Importance int   `json:"importance"`
+		Wanted     int   `json:"wanted"`
+		Planned    int   `json:"planned"`
+		Saved      int   `json:"saved"`
+	}
+	type proposal struct {
+		planView
+		Courses []share `json:"courses"`
+	}
+	today := map[string]any{"today": "2026-04-01", "now": 0}
+	shares := func(p proposal) map[int64]share {
+		out := map[int64]share{}
+		for _, c := range p.Courses {
+			out[c.CourseID] = c
+		}
+		if len(p.Unplaced) != 0 {
+			t.Errorf("unplaced: %+v", p.Unplaced)
+		}
+		return out
+	}
+	first := shares(expect[proposal](t, alice.do(http.MethodPost, "/api/planner/apply", today), http.StatusOK))
+	// Four units each: 90 minutes at importance 5, 45 at 1; five days of 120 minutes cannot hold them whole.
+	if a, b := first[major], first[minor]; a.Wanted != 360 || b.Wanted != 180 || a.Planned+b.Planned > 600 ||
+		a.Planned >= a.Wanted && b.Planned >= b.Wanted || a.Planned*b.Wanted <= b.Planned*a.Wanted {
+		t.Fatalf("shares at 5 and 1: %+v", first)
+	}
+
+	expect[any](t, setImportance(major, 1), http.StatusNoContent)
+	expect[any](t, setImportance(minor, 5), http.StatusNoContent)
+	swapped := shares(expect[proposal](t, alice.do(http.MethodPost, "/api/planner/propose", today), http.StatusOK))
+	if a, b := swapped[major], swapped[minor]; a.Importance != 1 || b.Importance != 5 || a.Wanted != 180 || b.Wanted != 360 ||
+		a.Saved != first[major].Planned || b.Saved != first[minor].Planned || a.Planned >= a.Saved || b.Planned <= b.Saved {
+		t.Fatalf("shares after swapping: %+v, saved plan %+v", swapped, first)
+	}
 }

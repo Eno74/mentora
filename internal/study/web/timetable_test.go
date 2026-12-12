@@ -77,7 +77,7 @@ func TestEverytimeTimetableImport(t *testing.T) {
 	alice := e.signIn("alice@example.com")
 	old := alice.course("자료구조 (지난번)")
 	expect[any](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/info", old), store.Syllabus{CourseInfo: store.CourseInfo{
-		Code: "smp2010-01", Overview: "트리와 그래프", Goal: "a_plus",
+		Code: "smp2010-01", Overview: "트리와 그래프", Importance: 5,
 		Meetings: []store.Meeting{{Weekday: 5, Start: "15:00", End: "16:15", Place: "옛 강의실"}},
 	}}), http.StatusNoContent)
 
@@ -119,7 +119,7 @@ func TestEverytimeTimetableImport(t *testing.T) {
 		t.Fatalf("courses: %+v", courses)
 	}
 	updated := alice.courseHome(old).Info
-	if updated.Code != "SMP2010-01" || updated.Professor != "김표본" || len(updated.Meetings) != 2 || updated.Overview != "트리와 그래프" || updated.Goal != "a_plus" {
+	if updated.Code != "SMP2010-01" || updated.Professor != "김표본" || len(updated.Meetings) != 2 || updated.Overview != "트리와 그래프" || updated.Importance != 5 {
 		t.Fatalf("the updated course: %+v", updated)
 	}
 	created := alice.courseHome(courses[0].ID).Info

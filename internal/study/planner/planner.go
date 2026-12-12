@@ -8,7 +8,9 @@
 // days before the last day, and fits them into the free stretches of those
 // days. When deadlines crowd together (several exams in one week) there is
 // not room for all of them in their windows, so their parts move earlier,
-// before the window, rather than past the deadline.
+// before the window, rather than past the deadline; the more important
+// deadline's parts are the ones that move. When even that is not enough, the
+// parts that may shrink are cut, the less important deadlines' more.
 package planner
 
 import (
@@ -48,6 +50,9 @@ type Part struct {
 	Key     string
 	Title   string
 	Minutes int
+	// Least is the fewest minutes the part may be cut to when there is not
+	// time enough before its deadline; 0 keeps the part whole.
+	Least int
 }
 
 // Deadline is an exam, an assignment or anything else with parts of work to
@@ -62,17 +67,26 @@ type Deadline struct {
 	// Window is how many days up to Last the parts are spread over, if the
 	// time allows.
 	Window int
-	Parts  []Part
+	// Importance, 1 to 5, is how much the deadline matters. Parts that may
+	// shrink are cut in inverse proportion to it, and of deadlines due the
+	// same day the more important one's parts are moved earlier. It must be
+	// set for a deadline with parts that may shrink.
+	Importance int
+	Parts      []Part
 }
 
 // Task is one part of a deadline as the schedule sees it.
 type Task struct {
 	Deadline *Deadline
-	Part     Part
-	index    int // of the part within its deadline
-	order    int // in the input, to break ties the same way every time
-	ideal    Day // where an even spread over the window puts it
-	latest   Day // the last day it fits on with everything due after it
+	// Part is the part as planned: its Minutes are less than Wanted when
+	// time was short.
+	Part Part
+	// Wanted is the part's minutes as the deadline gave them.
+	Wanted int
+	index  int // of the part within its deadline
+	order  int // in the input, to break ties the same way every time
+	ideal  Day // where an even spread over the window puts it
+	latest Day // the last day it fits on with everything due after it
 }
 
 // Placement is a task in the plan: a day and one or more stretches of that
@@ -123,7 +137,7 @@ func Schedule(in Input) Result {
 		from := max(in.Today, d.Last-Day(max(d.Window, 1))+1)
 		days := int(d.Last-from) + 1
 		for j, p := range d.Parts {
-			t := &Task{Deadline: d, Part: p, index: j, order: len(tasks)}
+			t := &Task{Deadline: d, Part: p, Wanted: p.Minutes, index: j, order: len(tasks)}
 			if d.Last < in.Today {
 				out.Unplaced = append(out.Unplaced, t)
 				continue
@@ -136,15 +150,74 @@ func Schedule(in Input) Result {
 		last = max(last, d.Last)
 	}
 
-	day := newDays(in)
+	// Parts are cut to the free time there is (shrink). Free time in pieces
+	// that the parts do not fill exactly can still leave some out: then, for
+	// the earliest deadline with a part left out that could be cut, the least
+	// time held back from the days up to it that gets all of its parts in is
+	// searched for, which cuts the parts due by then further.
+	held := map[Day]int{}
+	run := func() ([]Placement, []*Task) {
+		for _, t := range tasks {
+			t.Part.Minutes = t.Wanted
+		}
+		day := newDays(in)
+		shrink(tasks, in.Today, func(d Day) int { return day(d).capacity() - held[d] })
+		return place(in, tasks, day, last)
+	}
+	// outBy reports whether a part that may shrink and is due by d was left out.
+	outBy := func(left []*Task, d Day) bool {
+		return slices.ContainsFunc(left, func(t *Task) bool { return t.Part.Least > 0 && t.Deadline.Last <= d })
+	}
+	placed, left := run()
+	searched := map[Day]bool{}
+	for {
+		due, found := last+1, false
+		for _, t := range left {
+			if t.Part.Least > 0 && !searched[t.Deadline.Last] && t.Deadline.Last < due {
+				due, found = t.Deadline.Last, true
+			}
+		}
+		if !found {
+			break
+		}
+		searched[due] = true
+		// Holding back all the work due by then cuts every part to its Least.
+		lo, hi := held[due], held[due]
+		for _, t := range tasks {
+			if t.Deadline.Last <= due {
+				hi += t.Wanted
+			}
+		}
+		for lo < hi {
+			held[due] = (lo + hi) / 2
+			if _, l := run(); outBy(l, due) {
+				lo = held[due] + 1
+			} else {
+				hi = held[due]
+			}
+		}
+		held[due] = hi
+		placed, left = run()
+	}
+	out.Placed = placed
+	out.Unplaced = append(out.Unplaced, left...)
+	slices.SortStableFunc(out.Unplaced, func(a, b *Task) int { return cmp.Compare(a.order, b.order) })
+	return out
+}
 
+// place puts tasks on days through last, and returns those it found no time
+// for before their deadline.
+func place(in Input, tasks []*Task, day func(Day) *dayState, last Day) (placed []Placement, left []*Task) {
 	// Backward: the latest day each task can go on, filling from the last
 	// deadline back, so that what is due later never needs room that
 	// something due earlier took. Crowded deadlines push each other back
-	// here, which is what moves their parts earlier.
+	// here, which is what moves their parts earlier; of deadlines due the
+	// same day the less important one fills first, so the more important
+	// one is moved earlier.
 	backward := slices.Clone(tasks)
 	slices.SortStableFunc(backward, func(a, b *Task) int {
-		return cmp.Or(cmp.Compare(b.Deadline.Last, a.Deadline.Last), cmp.Compare(b.index, a.index), cmp.Compare(b.order, a.order))
+		return cmp.Or(cmp.Compare(b.Deadline.Last, a.Deadline.Last), cmp.Compare(a.Deadline.Importance, b.Deadline.Importance),
+			cmp.Compare(b.index, a.index), cmp.Compare(b.order, a.order))
 	})
 	room := map[Day]int{}
 	for _, t := range backward {
@@ -171,7 +244,7 @@ func Schedule(in Input) Result {
 		for _, t := range pending {
 			switch {
 			case d > t.Deadline.Last:
-				out.Unplaced = append(out.Unplaced, t)
+				left = append(left, t)
 			case min(t.ideal, t.latest) <= d:
 				ready = append(ready, t)
 			default:
@@ -180,21 +253,78 @@ func Schedule(in Input) Result {
 		}
 		slices.SortStableFunc(ready, func(a, b *Task) int {
 			return cmp.Or(cmp.Compare(a.latest, b.latest), cmp.Compare(a.Deadline.Last, b.Deadline.Last),
-				cmp.Compare(a.ideal, b.ideal), cmp.Compare(a.order, b.order))
+				cmp.Compare(b.Deadline.Importance, a.Deadline.Importance), cmp.Compare(a.ideal, b.ideal), cmp.Compare(a.order, b.order))
 		})
 		today := day(d)
 		for _, t := range ready {
 			if spans, ok := today.take(t.Part.Minutes); ok {
-				out.Placed = append(out.Placed, Placement{Task: t, Day: d, Spans: spans})
+				placed = append(placed, Placement{Task: t, Day: d, Spans: spans})
 			} else {
 				waiting = append(waiting, t)
 			}
 		}
 		pending = waiting
 	}
-	out.Unplaced = append(out.Unplaced, pending...)
-	slices.SortStableFunc(out.Unplaced, func(a, b *Task) int { return cmp.Compare(a.order, b.order) })
-	return out
+	return placed, append(left, pending...)
+}
+
+// shrink cuts the parts that may shrink when there is not time for them.
+// Deadline by deadline, from the earliest, the work due by its last day must
+// fit in the free time from today to then. Where it does not, every part
+// due by then is cut to
+//
+//	Wanted − level × Wanted ÷ importance
+//
+// with one level for all of them, the least that makes the work fit: a
+// deadline twice as important loses half the share. A part cut further for an
+// earlier deadline keeps that cut, none goes below its Least, and minutes are
+// rounded down to 5. What still does not fit is left to come back unplaced.
+// capacity is the minutes a day can take.
+func shrink(tasks []*Task, today Day, capacity func(Day) int) {
+	byLast := slices.Clone(tasks)
+	slices.SortStableFunc(byLast, func(a, b *Task) int { return cmp.Compare(a.Deadline.Last, b.Deadline.Last) })
+	room, through, demand := 0, today-1, 0
+	for k, t := range byLast {
+		demand += t.Part.Minutes
+		if k+1 < len(byLast) && byLast[k+1].Deadline.Last == t.Deadline.Last {
+			continue // the horizon is the last task due that day
+		}
+		for ; through < t.Deadline.Last; through++ {
+			room += capacity(through + 1)
+		}
+		if demand <= room {
+			continue
+		}
+		due := byLast[:k+1]
+		cut := func(t *Task, level float64) int {
+			if t.Part.Least <= 0 {
+				return t.Part.Minutes
+			}
+			want := float64(t.Wanted) * (1 - level/float64(t.Deadline.Importance))
+			return max(t.Part.Least, min(t.Part.Minutes, int(want)/5*5))
+		}
+		total := func(level float64) int {
+			sum := 0
+			for _, t := range due {
+				sum += cut(t, level)
+			}
+			return sum
+		}
+		// At level 5 every part that may shrink is down to its Least.
+		lo, hi := 0.0, 5.0
+		for range 40 {
+			if mid := (lo + hi) / 2; total(mid) <= room {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		demand = 0
+		for _, t := range due {
+			t.Part.Minutes = cut(t, hi)
+			demand += t.Part.Minutes
+		}
+	}
 }
 
 // dayState is the free time of one day as the plan fills it.

@@ -65,19 +65,19 @@ func (s *Server) applySyllabus(w http.ResponseWriter, r *http.Request, a account
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) setGoal(w http.ResponseWriter, r *http.Request, a account) {
+func (s *Server) setImportance(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
 	var in struct {
-		Goal string `json:"goal"`
+		Importance int `json:"importance"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.svc.SetGoal(r.Context(), a.us, id, in.Goal); err != nil {
-		fail(w, "set goal", err)
+	if err := s.svc.SetImportance(r.Context(), a.us, id, in.Importance); err != nil {
+		fail(w, "set importance", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -167,10 +167,10 @@ func planRange(w http.ResponseWriter, r *http.Request) (from, to, today string, 
 }
 
 type plannerCourse struct {
-	ID       int64           `json:"id"`
-	Name     string          `json:"name"`
-	Goal     string          `json:"goal"`
-	Meetings []store.Meeting `json:"meetings"`
+	ID         int64           `json:"id"`
+	Name       string          `json:"name"`
+	Importance int             `json:"importance"`
+	Meetings   []store.Meeting `json:"meetings"`
 }
 
 // getPlanner returns what the today, calendar and time screens show for a
@@ -210,7 +210,7 @@ func (s *Server) getPlanner(w http.ResponseWriter, r *http.Request, a account) {
 		if err = e; err != nil {
 			return
 		}
-		out.Courses = append(out.Courses, plannerCourse{ID: c.ID, Name: c.Name, Goal: info.Goal, Meetings: info.Meetings})
+		out.Courses = append(out.Courses, plannerCourse{ID: c.ID, Name: c.Name, Importance: info.Importance, Meetings: info.Meetings})
 	}
 	events, err := a.us.AllEvents(ctx)
 	if err != nil {

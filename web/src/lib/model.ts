@@ -206,7 +206,8 @@ export interface WidgetToken {
 // Course information and the planner (internal/study/store/planner.go). Dates are 'YYYY-MM-DD' in the
 // student's own calendar, '' when unknown; class times are 'HH:MM'; plan times are minutes after midnight.
 
-export type Goal = '' | 'a_plus' | 'pass';
+/** How much a course matters to the student: the planner's share of time for it (default 3). */
+export type Importance = 1 | 2 | 3 | 4 | 5;
 
 export interface Grade {
   name: string;
@@ -227,7 +228,7 @@ export interface CourseInfo {
   professor: string;
   overview: string;
   textbook: string;
-  goal: Goal;
+  importance: Importance;
   grading: Grade[];
   meetings: Meeting[];
 }
@@ -402,7 +403,7 @@ export interface Unplaced {
 export interface PlannerCourse {
   id: number;
   name: string;
-  goal: Goal;
+  importance: Importance;
   meetings: Meeting[];
 }
 
@@ -415,12 +416,25 @@ export interface Planner {
   state: { built_on: string; unplaced: Unplaced[]; missed: number };
 }
 
+/**
+ * One course's share of a plan, in minutes of work not done yet: what its importance asks for, what the new plan
+ * gives it (less when time is short) and what the saved plan gave it.
+ */
+export interface PlanCourse {
+  course_id: number;
+  importance: Importance;
+  wanted: number;
+  planned: number;
+  saved: number;
+}
+
 /** A plan made from today on: before it is saved (propose) or as saved (apply). */
 export interface PlanProposal {
   today: string;
   items: PlanItem[];
   missed: PlanItem[];
   unplaced: Unplaced[];
+  courses: PlanCourse[];
 }
 
 /** One block of a lecture note: the note of original pages `from` to `to`. */
