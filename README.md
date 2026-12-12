@@ -1,6 +1,6 @@
 # Mentora
 
-강의 자료를 올리면 각자 가져온 LLM API 키로 학습 노트를 만들어 주는 공부 서비스. 웹(study.eno74.party)과 윈도우 앱이 같은 코드와 화면을 쓴다.
+강의 자료를 올리면 각자 가져온 LLM API 키로 학습 노트를 만들어 주는 공부 서비스. 웹(study.eno74.party)과 윈도우 앱이 같은 코드와 화면을 쓴다. 지금은 웹만 한다: 윈도우 앱은 보류(오너 결정, 12-12). 코드는 남겨 두고 CI에서 앱 빌드·테스트는 수동 실행만 한다.
 
 ## 지금 되는 것
 
@@ -169,7 +169,7 @@ npm --prefix web run compile && npm --prefix web test && npm --prefix web run li
 - **Go 테스트는 `go test`가 아니라 `scripts/test.sh`로만 돌린다**(CI도 같다). 테스트가 자식 프로세스를 띄우므로, 잘못되면 기계가 아니라 테스트가 죽도록 메모리 3G·태스크 150·전체 600초·패키지당 2분 한도 안에 가두고, 끝난 뒤 남은 프로세스를 죽이고 실패로 알린다. ser8은 운영 서비스와 같이 쓰는 기계다. 한도 없이 돌린 테스트 하나가 메모리를 다 써 다른 서비스가 죽은 적이 있다.
 - systemd 사용자 관리자가 없으면 rlimit 방식으로 떨어진다. 그때 `-race`는 메모리 한도와 같이 쓸 수 없어 빼고 돌린다. 스크립트는 Linux용이다(Windows에서는 WSL).
 - 제공자 구현과 Google 로그인은 로컬 테스트 서버로, 에이전트 루프와 큐는 가짜 제공자로, 드라이브는 `internal/desktop/gdrive/gdrivetest`의 가짜 Google 서버로 시험한다. 실제 제공자에 요청을 보내는 테스트는 없다.
-- CI: `.github/workflows/ci.yml`(위 검사 전체, 컨테이너 이미지와 Quadlet 유닛), `.github/workflows/desktop.yml`(Windows에서 앱 테스트·빌드).
+- CI: `.github/workflows/ci.yml`(위 검사 전체, 컨테이너 이미지와 Quadlet 유닛). `.github/workflows/desktop.yml`(Windows에서 앱 테스트·빌드)은 윈도우 앱 보류로 수동 실행(**Run workflow**)만 한다.
 
 ## 배포
 
@@ -189,7 +189,7 @@ deploy/podman/deploy.sh study --rollback   # 직전 이미지로 되돌림
 
 ### 윈도우 앱
 
-`main`에 앱에 닿는 변경(`desktop/`, `web/`, `cmd/mentora/`, `internal/` …)이 들어가면 GitHub Actions의 Desktop 워크플로가 설치 파일을 빌드해 초안 릴리스 `desktop-build-<번호>`와 아티팩트 `mentora-windows`로 올린다(수동 실행도 된다). PR은 빌드·테스트만 한다. 오너가 설치 파일을 써 본 뒤 초안을 게시한다. 코드 서명은 아직 없다. 자세한 것은 [desktop/README.md](desktop/README.md).
+보류 중이다(웹만). Desktop 워크플로는 푸시·PR로 돌지 않고, 수동 실행(**Run workflow**, branch: main)만 설치 파일을 빌드해 초안 릴리스 `desktop-build-<번호>`와 아티팩트 `mentora-windows`로 올린다. 오너가 설치 파일을 써 본 뒤 초안을 게시한다. 코드 서명은 아직 없다. 자세한 것은 [desktop/README.md](desktop/README.md).
 
 ## 설정 변수
 
