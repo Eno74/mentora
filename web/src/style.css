@@ -1946,6 +1946,14 @@ html.resizing * {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
+/* The region picked, kept on the page until it is asked about; the text under it can still be selected. */
+.pdf-region-marked {
+  z-index: 1;
+  border-style: solid;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+
 @media (max-width: 30rem) {
   .inline-form .button {
     width: 100%;

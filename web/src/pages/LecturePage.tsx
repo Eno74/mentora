@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.ts';
+import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
 import { MAX_QUOTE } from '../lib/chat.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
 import {
@@ -34,7 +35,7 @@ import type {
   Transcript,
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
-import { PdfView, type Region } from '../lib/PdfView.tsx';
+import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import {
   BAR_WIDTH,
@@ -72,11 +73,16 @@ const KEY_STEP_BIG = 96;
 /** A question carries at most this many attachments (the server's limit). */
 const MAX_DRAFTS = 4;
 
-/** A selection or a cut-out region that can be asked about, and where its "질문하기" button goes. */
+/**
+ * A selection or a cut-out region that can be asked about. Its "질문하기" button stays beside it, also while it is
+ * scrolled, until it is asked about, Esc is pressed, the pointer goes down anywhere else, or something else is picked.
+ */
 interface Ask {
   attachment: DraftAttachment;
-  x: number;
-  y: number;
+  /** The selected text (a copy of the selection's range, which the browser may change). */
+  range?: Range;
+  /** The region cut out, marked on its page meanwhile. */
+  mark?: RegionMark;
 }
 
 const windowWidth = () => document.documentElement.clientWidth;
@@ -128,7 +134,11 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const [drafts, setDrafts] = useState<DraftAttachment[]>([]);
   const [askFocus, setAskFocus] = useState(0);
   const [pending, setPending] = useState<Ask | null>(null);
+  const picked = useRef(pending);
+  picked.current = pending;
   const [regionMode, setRegionMode] = useState(false);
+  // Something scrolled: the "질문하기" button is placed again beside what it asks about.
+  const [, scrolled] = useReducer((n: number) => n + 1, 0);
   const chatOpen = sheet ? sheetOpen : docked;
   const sidebar = useContext(SidebarSlot);
   const fold = useContext(SidebarFold);
@@ -281,7 +291,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           setPending((p) => (p?.attachment.kind === 'text' ? null : p));
           return;
         }
-        const rect = range.getBoundingClientRect();
         setPending({
           attachment: {
             kind: 'text',
@@ -289,18 +298,41 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             page: Number(marked.dataset.askPage) || 0,
             text: text.slice(0, MAX_QUOTE),
           },
-          x: rect.right,
-          y: rect.top,
+          range: range.cloneRange(),
         });
       }, 0);
     };
+    // The pointer going down anywhere but on the button lets go of what was picked; a drag that picks something new
+    // picks it when the pointer is released (above, or the region's own handler).
+    const onPress = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.('.ask-button')) return;
+      setPending(null);
+    };
+    // Esc lets go of what was picked, and of region mode.
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (picked.current?.range) window.getSelection()?.removeAllRanges();
+      setPending(null);
+      setRegionMode(false);
+    };
     document.addEventListener('pointerup', onRelease);
     document.addEventListener('keyup', onRelease);
+    document.addEventListener('pointerdown', onPress, true);
+    document.addEventListener('keydown', onEscape);
     return () => {
       document.removeEventListener('pointerup', onRelease);
       document.removeEventListener('keyup', onRelease);
+      document.removeEventListener('pointerdown', onPress, true);
+      document.removeEventListener('keydown', onEscape);
     };
   }, []);
+
+  // While something is picked, its button follows it as the panes or the page scroll.
+  useEffect(() => {
+    if (!pending) return;
+    document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', scrolled, { capture: true });
+  }, [pending]);
 
   // Bring the note to the paragraph the state points at.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when asked to
@@ -398,10 +430,26 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     setRegionMode(false);
     setPending({
       attachment: { kind: 'image', source: 'pdf', page: region.page, media_type: region.mediaType, data: region.data },
-      x: region.rect.right,
-      y: region.rect.top,
+      mark: { page: region.page, box: region.box },
     });
   };
+  // Where the "질문하기" button goes, beside the selection or the region; nowhere while that is out of sight.
+  const askAt = (() => {
+    if (!pending) return null;
+    let target: Box | null = null;
+    let from: Element | null = null;
+    if (pending.range) {
+      target = pending.range.getBoundingClientRect();
+      const start = pending.range.startContainer;
+      from = start instanceof Element ? start : start.parentElement;
+    } else if (pending.mark) {
+      from = pdfSide.current?.querySelector(`[data-page="${pending.mark.page}"]`) ?? null;
+      if (from) target = boxOnScreen(from.getBoundingClientRect(), pending.mark.box);
+    }
+    if (!target) return null;
+    const pane = from?.closest('.pdf-pane, .note-pane')?.getBoundingClientRect() ?? null;
+    return askButtonAt(target, pane, { width: document.documentElement.clientWidth, height: window.innerHeight });
+  })();
 
   const onPage = blocksOfPage(blocks, state.page);
   const onPageRemarks = pageRemarks(transcripts, state.page, state.page);
@@ -500,12 +548,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           />,
           sidebar,
         )}
-      <div
-        className="lecture-main"
-        ref={lecture}
-        // The "질문하기" button stays where the selection was; once the text moves away, it goes.
-        onScrollCapture={() => setPending((p) => (p ? null : p))}
-      >
+      <div className="lecture-main" ref={lecture}>
         <div className="lecture-crumb">
           {fold?.folded && (
             <button type="button" className="button button-quiet side-unfold" onClick={fold.open}>
@@ -609,6 +652,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                 onPage={(page) => dispatch({ type: 'pdf-scrolled', page })}
                 regionMode={regionMode}
                 onRegion={onRegion}
+                mark={pending?.mark}
                 hold={resizing}
               />
             ) : (
@@ -691,14 +735,11 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         )}
       </div>
 
-      {pending && (
+      {askAt && (
         <button
           type="button"
           className="button button-primary ask-button"
-          style={{
-            left: Math.min(pending.x + 4, document.documentElement.clientWidth - 120),
-            top: Math.max(8, pending.y - 48),
-          }}
+          style={askAt}
           // Pressing the button must not clear the selection it asks about.
           onPointerDown={(e) => e.preventDefault()}
           onClick={ask}
