@@ -139,14 +139,15 @@ export function ChatPanel({
     window.setTimeout(() => input.current?.focus(), 0);
   }, [focus]);
 
-  // The box grows with what is typed, up to its max-height; past that it scrolls inside itself.
+  // The box grows with what is typed, up to its max-height; past that it scrolls inside itself. A hidden tab has no
+  // height to measure: the box is measured once the tab shows.
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text changes
   useLayoutEffect(() => {
     const box = input.current;
-    if (!box) return;
+    if (!box || !shown) return;
     box.style.height = 'auto';
     box.style.height = `${box.scrollHeight}px`;
-  }, [text, mode]);
+  }, [text, mode, shown]);
 
   // Keep the newest message in view, unless the student scrolled up to read.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the conversation grows
