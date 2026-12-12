@@ -178,6 +178,20 @@ func TestDueOf(t *testing.T) {
 	}
 }
 
+func TestILOSState(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026.03.09 ~ 2026.03.16 23:59 미 제출": StateMissing,
+		"제출 완료 2026.03.16":                   StateSubmitted,
+		"응시완료":                               StateSubmitted,
+		"미응시":                                StateMissing,
+		"2026.03.09 ~ 2026.03.16 23:59":      "",
+	} {
+		if got := ilosState(in); got != want {
+			t.Errorf("ilosState(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestFirstTime(t *testing.T) {
 	now := time.Date(2026, 9, 20, 9, 0, 0, 0, Seoul)
 	cases := []struct{ in, want string }{

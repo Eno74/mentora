@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 
@@ -19,12 +20,18 @@ type MaterialEdit struct {
 	Category *string `json:"category"`
 	CourseID *int64  `json:"course_id"`
 	Week     *int    `json:"week"`
+	// EventID is the course's assignment, exam or project the material goes
+	// with; 0 none.
+	EventID *int64 `json:"event_id"`
 }
 
 // EditMaterial renames, recategorizes or moves the user's material. A course
 // or week set here is the student's own: automatic sorting leaves it alone.
 func (s *Service) EditMaterial(ctx context.Context, us *store.UserStore, id int64, in MaterialEdit) (store.Material, error) {
-	c := store.MaterialChange{Category: in.Category, Course: in.CourseID, Week: in.Week}
+	c := store.MaterialChange{Category: in.Category, Course: in.CourseID, Week: in.Week, Event: in.EventID}
+	if in.EventID != nil && *in.EventID < 0 {
+		return store.Material{}, problem(http.StatusBadRequest, "invalid_request", "Unknown event.")
+	}
 	if in.Name != nil {
 		name := cleanName(*in.Name, 200)
 		if name == "" {
@@ -72,6 +79,11 @@ type Proposal struct {
 	Confidence float64 `json:"confidence"`
 	Locked     bool    `json:"locked"`
 	Estimated  bool    `json:"estimated"`
+	// ToEvent is the course's assignment, exam or project the material
+	// would go with (its course and week stay), 0 for a move; EventTitle
+	// names it.
+	ToEvent    int64  `json:"to_event"`
+	EventTitle string `json:"event_title"`
 }
 
 // Organizing is what the "자동 정리" screen shows.
@@ -133,9 +145,20 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 		if len(materials) == 0 {
 			continue
 		}
-		ids := make([]int64, len(materials))
-		for i, m := range materials {
-			ids[i] = m.ID
+		tasks, err := taskProposals(ctx, us, c.ID, materials, placeOf)
+		if err != nil {
+			return Organizing{}, err
+		}
+		out.Proposals = append(out.Proposals, tasks...)
+		ids := make([]int64, 0, len(materials))
+		for _, m := range materials {
+			// One that goes with an event (or would) is not in the weeks.
+			if m.EventID == 0 && !slices.ContainsFunc(tasks, func(p Proposal) bool { return p.MaterialID == m.ID }) {
+				ids = append(ids, m.ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
 		}
 		texts, err := us.MaterialTexts(ctx, c.ID, ids)
 		if err != nil {
@@ -211,11 +234,94 @@ func (s *Service) OrganizeMaterials(ctx context.Context, us *store.UserStore, co
 	return out, err
 }
 
+// taskProposals are the course's materials that go with one of its
+// assignments, exams or projects and do not yet: those the LMS posted with
+// it (sure), and files said to be something else ('기타') whose name names
+// it. One the student placed by hand is shown, not ticked.
+func taskProposals(ctx context.Context, us *store.UserStore, courseID int64, materials []store.Material, placeOf map[int64]store.MaterialPlace) ([]Proposal, error) {
+	events, err := us.Events(ctx, courseID)
+	if err != nil || len(events) == 0 {
+		return nil, err
+	}
+	files, err := us.TaskFiles(ctx, courseID)
+	if err != nil {
+		return nil, err
+	}
+	posted := map[int64]int64{}
+	for _, f := range files {
+		posted[f.MaterialID] = f.EventID
+	}
+	var out []Proposal
+	for _, m := range materials {
+		if m.EventID != 0 {
+			continue
+		}
+		at := placeOf[m.ID]
+		p := Proposal{MaterialID: m.ID, Name: m.Name, FromCourse: courseID, FromWeek: at.Week, ToCourse: courseID, ToWeek: at.Week,
+			Locked: at.EventBy == "user" || at.WeekBy == "user"}
+		var e *store.Event
+		if id := posted[m.ID]; id > 0 {
+			e = eventByID(events, id)
+			p.Reason, p.Confidence = "LMS에 이 일정과 함께 올라온 파일", 0.95
+		} else if m.Category == "other" {
+			e = taskOfName(events, m.Name)
+			p.Reason, p.Confidence = "파일 이름이 일정 이름과 맞음", 0.7
+		}
+		if e == nil {
+			continue
+		}
+		p.ToEvent, p.EventTitle = e.ID, e.Title
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func eventByID(events []store.Event, id int64) *store.Event {
+	for i := range events {
+		if events[i].ID == id {
+			return &events[i]
+		}
+	}
+	return nil
+}
+
+// taskOfName is the only event a file's name names: its whole name in the
+// file's ("과제 2" in "과제2 안내문.pdf"), else the same exam of the term
+// (중간, 기말, 퀴즈 2, 발표).
+func taskOfName(events []store.Event, name string) *store.Event {
+	file := nameKey(strings.TrimSuffix(name, path.Ext(name)))
+	var found *store.Event
+	for _, match := range []func(store.Event) bool{
+		func(e store.Event) bool {
+			k := nameKey(e.Title)
+			return len([]rune(k)) >= 2 && strings.Contains(file, k)
+		},
+		func(e store.Event) bool { t := examTerm(e.Title); return t != "" && t == examTerm(name) },
+	} {
+		for i, e := range events {
+			if !match(e) {
+				continue
+			}
+			if found != nil {
+				return nil // two of them: neither surely
+			}
+			found = &events[i]
+		}
+		if found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
 // OrganizeMove is one change of "자동 정리" the student applies.
 type OrganizeMove struct {
 	MaterialID int64 `json:"material_id"`
 	CourseID   int64 `json:"course_id"`
 	Week       int   `json:"week"`
+	// EventID is the course's event the material goes with; none keeps
+	// what it goes with now.
+	EventID *int64 `json:"event_id"`
 }
 
 // ApplyOrganizing applies the moves and transcript links the student kept,
@@ -231,7 +337,13 @@ func (s *Service) ApplyOrganizing(ctx context.Context, us *store.UserStore, move
 		if m.Week < 0 || m.Week > maxWeeks {
 			return problem(http.StatusBadRequest, "invalid_request", "The week is 0 to %d.", maxWeeks)
 		}
-		list[i] = store.MaterialPlace{ID: m.MaterialID, Course: m.CourseID, Week: m.Week}
+		list[i] = store.MaterialPlace{ID: m.MaterialID, Course: m.CourseID, Week: m.Week, Event: -1}
+		if m.EventID != nil {
+			if *m.EventID < 0 {
+				return problem(http.StatusBadRequest, "invalid_request", "Unknown event.")
+			}
+			list[i].Event = *m.EventID
+		}
 	}
 	links := make([]store.TranscriptLink, len(relinks))
 	for i, r := range relinks {

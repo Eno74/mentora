@@ -1,7 +1,8 @@
 // What the course's home lays out: its weeks with their materials, notes and dates, the filter over them, the alerts
 // above them and the semester the course is in. Pure, so the page only draws it.
-import { addDays, daysBetween } from './dates.ts';
+import { addDays } from './dates.ts';
 import { isActive } from './messages.ts';
+import { withEvent } from './courseTasks.ts';
 import type { CourseEvent, CourseHomeDetail, Job, LmsVideo, Material, Transcript, WeekPages } from './model.ts';
 
 /** What the filter chips pick: an item's types. A material with a lecture note is also a note, with a transcript also a transcript. */
@@ -59,12 +60,14 @@ function eventType(e: CourseEvent): ItemType[] {
  * The course's weeks in order, each with its materials, the summary notes made from them, the events dated in it and
  * the school LMS's online lectures of that week, and a last section (week 0) with what no week holds. Weeks with
  * nothing in them are kept: the syllabus names them. A week the table lacks but an online lecture names is added. A
- * lecture PDF that runs over several weeks is in each week it has pages in, with those pages, and only there.
+ * lecture PDF that runs over several weeks is in each week it has pages in, with those pages, and only there. The
+ * assignments, exams and projects have a list of their own at the top (courseTasks.ts), with the files that go with
+ * them: an event without a week of its own and those files are not here.
  */
 export function boardSections(course: CourseHomeDetail): BoardSection[] {
   const studied = new Set(course.marks.materials);
   const done = new Set(course.marks.events);
-  const byId = new Map(course.material_list.map((m) => [m.id, m]));
+  const byId = new Map(course.material_list.filter((m) => !withEvent(m, course.events)).map((m) => [m.id, m] as const));
 
   const split = new Set(course.week_pages.map((p) => p.material_id));
   const materialItem = (m: Material, week: number, pages?: WeekPages): BoardItem => {
@@ -152,9 +155,8 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
   });
 
   const rest: BoardItem[] = [
-    ...course.material_list.filter((m) => !placedMaterials.has(m.id)).map((m) => materialItem(m, 0)),
+    ...[...byId.values()].filter((m) => !placedMaterials.has(m.id)).map((m) => materialItem(m, 0)),
     ...summaries.filter((j) => !placedJobs.has(j.id)).map((j) => summaryItem(j, 0)),
-    ...course.events.filter((e) => !placedEvents.has(e.id)).map(eventItem),
     ...(videosByWeek.get(0) ?? []),
   ];
   if (rest.length > 0) sections.push({ week: 0, from: '', to: '', topic: '', question: '', items: rest });
@@ -176,18 +178,6 @@ export function itemMatches(item: BoardItem, types: ReadonlySet<ItemType>, statu
 /** The section holding `day`, the week to open the page at. */
 export function currentWeek(sections: readonly BoardSection[], day: string): number {
   return sections.find((s) => s.from && s.from <= day && day <= s.to)?.week ?? 0;
-}
-
-/** Exams, quizzes and assignments not checked off, due from today to `days` days on, soonest first. */
-export function upcomingEvents(course: CourseHomeDetail, day: string, days = 14): CourseEvent[] {
-  const done = new Set(course.marks.events);
-  return course.events
-    .filter((e) => e.kind !== 'other' && e.date && !done.has(e.id))
-    .filter((e) => {
-      const n = daysBetween(day, e.date);
-      return n >= 0 && n <= days;
-    })
-    .sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
 }
 
 /** The nearest exam or quiz from today on that is not checked off. */

@@ -522,6 +522,10 @@ func (s *Service) ApplyNoticeExam(ctx context.Context, us *store.UserStore, id i
 	if out.Event, err = us.ApplyNoticeExam(ctx, id, e); err != nil {
 		return out, storeError(err)
 	}
+	// The notice's files go with the event.
+	if _, err := attachTaskFiles(ctx, us, out.Event.CourseID, func(f store.TaskFile) bool { return f.EventID == out.Event.ID }); err != nil {
+		return out, err
+	}
 	out.Replan, err = s.replan(ctx, us, today, now, func(p PlanProposal) error { return us.ReplacePlan(ctx, today, p.Items, p.Unplaced) })
 	return out, err
 }

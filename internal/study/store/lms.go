@@ -300,7 +300,7 @@ func (u *UserStore) LMSReadKeys(ctx context.Context, course string) (map[string]
 type LMSItem struct {
 	ID                                                       int64
 	Course, Kind, LMSID, Title, URL, ViewURL, Status, Reason string
-	At, DeadlineKind, SHA256, Body, Screened                 string
+	At, DeadlineKind, SHA256, Body, Screened, State          string
 	Week                                                     int
 	MaterialID, EventID, CourseID                            int64
 	Data                                                     []byte
@@ -374,9 +374,99 @@ func (u *UserStore) LMSDeadline(ctx context.Context, course, lmsID string) (LMSI
 
 // AddLMSDeadline records a new deadline for the student to decide on.
 func (u *UserStore) AddLMSDeadline(ctx context.Context, course string, it LMSItem) error {
-	_, err := u.db.Exec(ctx, `INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, view_url, at, deadline_kind, status, created_at)
-		VALUES (?1, ?2, 'deadline', ?3, ?4, ?5, ?6, ?7, 'pending', ?8)`, course, it.LMSID, it.Title, it.ViewURL, it.At, it.DeadlineKind, now())
+	_, err := u.db.Exec(ctx, `INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, view_url, at, deadline_kind, state, status, created_at)
+		VALUES (?1, ?2, 'deadline', ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9)`, course, it.LMSID, it.Title, it.ViewURL, it.At, it.DeadlineKind, it.State, now())
 	return err
+}
+
+// SetLMSDeadlineState records what the LMS shows of a deadline's submission.
+func (u *UserStore) SetLMSDeadlineState(ctx context.Context, course, lmsID, state string) error {
+	_, err := u.db.Exec(ctx, `UPDATE lms_items SET state = ?4 WHERE user_id = ?1 AND lms_course = ?2 AND kind = 'deadline' AND lms_id = ?3`,
+		course, lmsID, state)
+	return err
+}
+
+// TaskLMS is what the school's LMS says of an event of the course that came
+// from one of its deadlines: the submission's state and where it is opened.
+type TaskLMS struct {
+	EventID int64  `json:"event_id"`
+	State   string `json:"state"`
+	URL     string `json:"url"`
+}
+
+// TaskLMS lists it for the course's events that came from LMS deadlines.
+func (u *UserStore) TaskLMS(ctx context.Context, courseID int64) ([]TaskLMS, error) {
+	rows, err := u.db.Query(ctx, `SELECT i.event_id, i.state, i.view_url FROM lms_items i
+		JOIN lms_courses c ON c.user_id = ?1 AND c.lms_id = i.lms_course
+		WHERE i.user_id = ?1 AND c.course_id = ?2 AND i.kind = 'deadline' AND i.status = 'accepted' AND i.event_id > 0 ORDER BY i.id`, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TaskLMS{}
+	for rows.Next() {
+		var t TaskLMS
+		if err := rows.Scan(&t.EventID, &t.State, &t.URL); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// TaskFile is a material the LMS posted with one of the course's events:
+// an attachment of an assignment whose deadline became the event, or of a
+// notice whose exam was applied to it.
+type TaskFile struct {
+	MaterialID, EventID int64
+}
+
+// TaskFiles lists them for the course: one event per material, the first.
+func (u *UserStore) TaskFiles(ctx context.Context, courseID int64) ([]TaskFile, error) {
+	rows, err := u.db.Query(ctx, `SELECT f.material_id, MIN(e.id) FROM lms_items f
+		JOIN lms_courses c ON c.user_id = ?1 AND c.lms_id = f.lms_course
+		JOIN materials m ON m.user_id = ?1 AND m.id = f.material_id AND m.course_id = ?2
+		JOIN course_events e ON e.user_id = ?1 AND e.course_id = ?2 AND e.id IN (
+			SELECT d.event_id FROM lms_items d WHERE d.user_id = ?1 AND d.lms_course = f.lms_course AND d.kind = 'deadline'
+				AND d.status = 'accepted' AND substr(f.lms_id, 1, length(d.lms_id) + 1) = d.lms_id || ':'
+			UNION
+			SELECT n.event_id FROM notice_exams n WHERE n.user_id = ?1 AND n.lms_course = f.lms_course AND n.status = 'applied'
+				AND substr(f.lms_id, 1, length(n.notice) + 8) = 'notice:' || n.notice || ':')
+		WHERE f.user_id = ?1 AND c.course_id = ?2 AND f.kind = 'file' AND f.status IN ('imported', 'duplicate') AND f.material_id > 0
+		GROUP BY f.material_id ORDER BY f.material_id`, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TaskFile
+	for rows.Next() {
+		var t TaskFile
+		if err := rows.Scan(&t.MaterialID, &t.EventID); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// AttachTaskFiles puts each material with its event, unless the student
+// said where it goes (its event, or its week) or it goes with one already.
+// It returns how many it put.
+func (u *UserStore) AttachTaskFiles(ctx context.Context, files []TaskFile) (int, error) {
+	n := 0
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		for _, f := range files {
+			res, err := tx.Exec(ctx, `UPDATE materials SET event_id = ?3 WHERE user_id = ?1 AND id = ?2 AND event_id = 0 AND event_by = '' AND week_by = ''
+				AND EXISTS (SELECT 1 FROM course_events e WHERE e.user_id = ?1 AND e.id = ?3 AND e.course_id = materials.course_id)`, f.MaterialID, f.EventID)
+			if err != nil {
+				return err
+			}
+			changed, _ := res.RowsAffected()
+			n += int(changed)
+		}
+		return nil
+	})
+	return n, err
 }
 
 // SetLMSDeadline sets a deadline's date, title (when not ""), status and event.

@@ -393,6 +393,13 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 	if len(content.Deadlines) > 0 {
 		runLog.line(ctx, c.Name, "deadlines_new", added, "")
 	}
+	// The new files of an assignment or a notice the course has as an event
+	// go with it; those taken before are proposed by "자동 정리".
+	if n, err := attachTaskFiles(ctx, us, courseID, func(f store.TaskFile) bool { return tally.materials[f.MaterialID] }); err != nil {
+		return err
+	} else if n > 0 {
+		runLog.line(ctx, c.Name, "task_files", n, "")
+	}
 	if content.Syllabus != "" {
 		outcome, err := s.takeLMSSyllabus(ctx, us, r, c.ID, courseID, content.Syllabus, read)
 		if err != nil {
@@ -549,6 +556,8 @@ func (s *Service) linkLMSCourse(ctx context.Context, us *store.UserStore, c stor
 type lmsTally struct {
 	taken, duplicate, waiting int
 	links                     map[string]int // by reason
+	// materials are the materials the files taken or found again are.
+	materials map[int64]bool
 }
 
 func (t *lmsTally) link(reason string) {
@@ -639,6 +648,12 @@ func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, clien
 				tally.duplicate++
 			case "link":
 				tally.link(reason)
+			}
+			if material > 0 {
+				if tally.materials == nil {
+					tally.materials = map[int64]bool{}
+				}
+				tally.materials[material] = true
 			}
 			return us.SetLMSFile(ctx, p.ID, status, reason, sum, material)
 		}
@@ -752,12 +767,15 @@ func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string,
 			if d.Due.Before(now) {
 				continue // over already
 			}
-			if err := us.AddLMSDeadline(ctx, course, store.LMSItem{LMSID: d.ID, Title: d.Title, ViewURL: d.URL, At: at, DeadlineKind: d.Kind}); err != nil {
+			if err := us.AddLMSDeadline(ctx, course, store.LMSItem{LMSID: d.ID, Title: d.Title, ViewURL: d.URL, At: at, DeadlineKind: d.Kind, State: d.State}); err != nil {
 				return added, err
 			}
 			added++
 			continue
 		case err != nil:
+			return added, err
+		}
+		if err := us.SetLMSDeadlineState(ctx, course, d.ID, d.State); err != nil {
 			return added, err
 		}
 		if at == it.At {
@@ -878,7 +896,32 @@ func (s *Service) DecideLMSDeadline(ctx context.Context, us *store.UserStore, id
 	if err != nil {
 		return err
 	}
-	return us.SetLMSDeadline(ctx, id, it.At, "", "accepted", event)
+	if err := us.SetLMSDeadline(ctx, id, it.At, "", "accepted", event); err != nil {
+		return err
+	}
+	_, err = attachTaskFiles(ctx, us, it.CourseID, func(f store.TaskFile) bool { return f.EventID == event })
+	return err
+}
+
+// attachTaskFiles puts the course's materials the LMS posted with one of its
+// events (an assignment's attachments, an applied notice's files) with that
+// event, those keep says, unless the student placed them by hand. It
+// returns how many it put.
+func attachTaskFiles(ctx context.Context, us *store.UserStore, courseID int64, keep func(store.TaskFile) bool) (int, error) {
+	files, err := us.TaskFiles(ctx, courseID)
+	if err != nil {
+		return 0, err
+	}
+	var chosen []store.TaskFile
+	for _, f := range files {
+		if keep(f) {
+			chosen = append(chosen, f)
+		}
+	}
+	if len(chosen) == 0 {
+		return 0, nil
+	}
+	return us.AttachTaskFiles(ctx, chosen)
 }
 
 // addLMSDeadline puts a deadline in the course's events, or finds the event

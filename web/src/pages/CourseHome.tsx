@@ -11,7 +11,6 @@ import {
   type ItemType,
   itemMatches,
   nextExam,
-  upcomingEvents,
 } from '../lib/courseBoard.ts';
 import { clock, dayOf, dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
 import { CATEGORY_TEXT, HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
@@ -31,6 +30,7 @@ import {
 import { courseTerm, termLabel } from '../lib/semester.ts';
 import { Glyph, type GlyphName } from '../lib/shell.tsx';
 import type { AddTab } from './AddDialog.tsx';
+import { courseTasks, TASK_STATES, type Task, type TaskState } from '../lib/courseTasks.ts';
 import { noticeChanged } from '../lib/noticeExams.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
 import { NoticeSource } from './NoticeExamsPage.tsx';
@@ -164,6 +164,141 @@ function Mark({ done, label, onChange }: { done: boolean; label: string; onChang
   );
 }
 
+const STATE_BADGE: Record<Exclude<TaskState, ''>, string> = {
+  submitted: 'badge badge-done',
+  missing: 'badge badge-failed',
+  over: 'badge badge-explain',
+  done: 'badge badge-done',
+};
+
+/**
+ * "과제·시험·프로젝트" under the hero: the course's assignments, exams, quizzes, projects and presentations from the
+ * syllabus, the LMS's deadlines and notices or the student's own, nearest first, each with when it is, how far off,
+ * its submission as the LMS shows it, the scope and room of an exam, where it comes from and the files that go with
+ * it. The ones over or checked off are folded away.
+ */
+export function CourseTasks({ course, refresh }: { course: CourseHomeDetail; refresh: () => Promise<void> }) {
+  const day = today();
+  const [error, setError] = useState('');
+  const [showPast, setShowPast] = useState(false);
+  const tasks = courseTasks(course, day);
+  const changed = noticeChanged(course.notice_exams);
+  const fresh = course.notice_exams.filter((n) => n.event_id === 0).length;
+  const ahead = tasks.filter((t) => !t.past);
+  const past = tasks.filter((t) => t.past);
+  const mark = async (task: Task, done: boolean) => {
+    setError('');
+    try {
+      await api.markEventDone(task.event.id, done);
+      await refresh();
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  const row = (t: Task) => {
+    const e = t.event;
+    const exam = e.kind === 'exam' || e.kind === 'quiz';
+    return (
+      <li className="item-row" key={e.id}>
+        <span className={`item-icon item-icon-${eventGlyph(e)}`}>
+          <Glyph name={eventGlyph(e)} />
+        </span>
+        <span className="item-body">
+          <span className="row-title">
+            <span className="badge">{t.kind}</span> {e.title}{' '}
+            {t.state && <span className={STATE_BADGE[t.state]}>{TASK_STATES[t.state]}</span>}{' '}
+            {changed.has(e.id) && <NoticeBadge courseId={course.id} />}
+          </span>
+          <span className="item-meta">
+            {e.date
+              ? `${e.kind === 'assignment' ? '마감 ' : ''}${when(e.date, e.time)} · ${dDay(day, e.date)}`
+              : '날짜 미정'}
+            {exam && scopeText(e) && ` · 범위 ${scopeText(e)}`}
+            {exam && examFacts(e) && ` · ${examFacts(e)}`}
+          </span>
+          {(e.source_title || t.lmsUrl) && (
+            <span className="item-meta">
+              {e.source_title && <NoticeSource title={e.source_title} url={e.source_url} posted={e.source_at} />}
+              {e.source_title && t.lmsUrl && ' · '}
+              {t.lmsUrl && (
+                <a href={t.lmsUrl} target="_blank" rel="noreferrer">
+                  학교 LMS에서 보기
+                </a>
+              )}
+            </span>
+          )}
+          {t.files.length > 0 && (
+            <span className="item-meta week-links">
+              {t.files.map((m) => (
+                <span key={m.id}>
+                  <a href={`#/materials/${m.id}`}>{m.name}</a>
+                  <MaterialMenu
+                    material={m}
+                    courseId={course.id}
+                    weeks={course.weeks}
+                    week={course.weeks.find((w) => w.material_ids.includes(m.id))?.week ?? 0}
+                    events={course.events}
+                    onChanged={refresh}
+                  />
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+        <Mark
+          done={t.state === 'done' || course.marks.events.includes(e.id)}
+          label="끝남"
+          onChange={(done) => void mark(t, done)}
+        />
+      </li>
+    );
+  };
+
+  return (
+    <section className="card course-board course-tasks">
+      <div className="title-row">
+        <h2>과제·시험·프로젝트</h2>
+        <a className="button button-quiet" href={`#/courses/${course.id}/edit`}>
+          일정 고치기
+        </a>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {fresh > 0 && (
+        <p className="notice">
+          학교 LMS 공지에 아직 넣지 않은 일정이 {fresh}개 있습니다.{' '}
+          <a href={`#/courses/${course.id}/notices`}>확인하고 넣기</a>
+        </p>
+      )}
+      {tasks.length === 0 ? (
+        <p className="muted">
+          아직 없습니다. 강의계획서를 올리거나 학교 LMS를 연결하면 과제·시험 날짜를 읽어 오고, 일정 고치기에서 직접 넣을
+          수도 있습니다.
+        </p>
+      ) : (
+        <>
+          {ahead.length > 0 ? (
+            <ul className="board-list">{ahead.map(row)}</ul>
+          ) : (
+            <p className="muted">남은 과제·시험이 없습니다.</p>
+          )}
+          {past.length > 0 && (
+            <button
+              type="button"
+              className="button button-quiet"
+              aria-expanded={showPast}
+              onClick={() => setShowPast((open) => !open)}
+            >
+              지난 것 {past.length}개 {showPast ? '접기' : '보기'}
+            </button>
+          )}
+          {showPast && <ul className="board-list">{past.map(row)}</ul>}
+        </>
+      )}
+    </section>
+  );
+}
+
 function noteText(note: Job | undefined): string {
   if (!note) return '노트 없음';
   if (isActive(note)) return '노트 만드는 중';
@@ -229,7 +364,14 @@ function ItemRow({
           </span>
         </span>
         <Mark done={item.studied} label="공부함" onChange={(done) => onMark(item, done)} />
-        <MaterialMenu material={m} courseId={course.id} weeks={course.weeks} week={week} onChanged={refresh} />
+        <MaterialMenu
+          material={m}
+          courseId={course.id}
+          weeks={course.weeks}
+          week={week}
+          events={course.events}
+          onChanged={refresh}
+        />
       </li>
     );
   }
@@ -330,7 +472,6 @@ export function CourseBoard({
   const deleting = new Set(usePendingDeletes().map((p) => p.id));
   useAfterDelete(refresh);
   const sections = boardSections(course);
-  const changed = noticeChanged(course.notice_exams);
   const filtering = types.size > 0 || statuses.size > 0;
   const shown = sections
     .map((s) => ({ ...s, items: s.items.filter((i) => itemMatches(i, types, statuses)) }))
@@ -511,28 +652,6 @@ export function CourseBoard({
                 강의계획서 {j.status === 'done' ? '읽기 끝' : j.status === 'failed' ? '읽기 실패' : '읽는 중'}
               </span>
               <span className="item-meta">{j.result?.title || '저장하기 전에 확인 화면에서 고칠 수 있습니다.'}</span>
-            </Alert>
-          ))}
-          {upcomingEvents(course, day).map((e) => (
-            <Alert
-              key={`e${e.id}`}
-              glyph={eventGlyph(e)}
-              side={
-                <span className="alert-date">
-                  {when(e.date, e.time)} · <strong>{dDay(day, e.date)}</strong>
-                </span>
-              }
-            >
-              <span className="row-title">
-                {eventTitle(e)} {changed.has(e.id) && <NoticeBadge courseId={course.id} />}
-              </span>
-              {scopeText(e) && <span className="item-meta">범위 {scopeText(e)}</span>}
-              {examFacts(e) && <span className="item-meta">{examFacts(e)}</span>}
-              {e.source_title && (
-                <span className="item-meta">
-                  <NoticeSource title={e.source_title} url={e.source_url} posted={e.source_at} />
-                </span>
-              )}
             </Alert>
           ))}
           {examMentions > 0 && (

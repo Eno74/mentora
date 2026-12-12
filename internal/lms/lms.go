@@ -61,14 +61,23 @@ const (
 	KindOther      = "other"
 )
 
-// Deadline is a dated assignment, exam or quiz.
+// Deadline is a dated assignment, exam or quiz. State is what the LMS shows
+// of the student's submission: StateSubmitted, StateMissing, or "" when it
+// shows nothing.
 type Deadline struct {
 	ID    string    `json:"id"`
 	Kind  string    `json:"kind"`
 	Title string    `json:"title"`
 	Due   time.Time `json:"due"` // in the school's time zone
 	URL   string    `json:"url,omitempty"`
+	State string    `json:"state,omitempty"`
 }
+
+// The states of a deadline's submission.
+const (
+	StateSubmitted = "submitted"
+	StateMissing   = "missing"
+)
 
 // Notice is an announcement of a course. Body is its text, read when the
 // notice is new or its title changed ("" otherwise, and for an LMS whose

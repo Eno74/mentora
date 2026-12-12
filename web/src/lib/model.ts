@@ -98,6 +98,9 @@ export interface Material {
   /** "user" when the student placed it in its course or week by hand; automatic sorting leaves it alone. */
   course_by: '' | 'user';
   week_by: '' | 'user';
+  /** The course's assignment, exam or project it goes with (0: none); "user" when the student said so. */
+  event_id: number;
+  event_by: '' | 'user';
 }
 
 export type MaterialCategory = 'lecture' | 'transcript' | 'syllabus' | 'other';
@@ -131,6 +134,8 @@ export interface MaterialEdit {
   category?: MaterialCategory;
   course_id?: number;
   week?: number;
+  /** The course's assignment, exam or project it goes with; 0 none. */
+  event_id?: number;
 }
 
 /** Where "자동 정리" would put a material. locked: placed by hand. estimated: no week table, read off the file. */
@@ -145,6 +150,9 @@ export interface Proposal {
   confidence: number;
   locked: boolean;
   estimated: boolean;
+  /** The course's assignment, exam or project it would go with (course and week stay); 0 for a move. */
+  to_event: number;
+  event_title: string;
 }
 
 /**
@@ -496,6 +504,15 @@ export interface CourseHomeDetail extends CourseDetail {
   week_pages: WeekPages[];
   /** What the LMS's notices announce that waits for the student. */
   notice_exams: NoticeExam[];
+  /** What the school LMS says of the events that came from its deadlines. */
+  task_lms: TaskLms[];
+}
+
+/** An event that came from an LMS deadline: what the LMS shows of the submission, and where it is opened. */
+export interface TaskLms {
+  event_id: number;
+  state: '' | 'submitted' | 'missing';
+  url: string;
 }
 
 /** What a week's pages were worked out from: the student, the week's class transcript, the LMS, a model, or an estimate. */

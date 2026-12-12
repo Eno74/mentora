@@ -197,10 +197,14 @@ type materialView struct {
 	Category string `json:"category"`
 	CourseBy string `json:"course_by"`
 	WeekBy   string `json:"week_by"`
+	// EventID is the course's assignment, exam or project it goes with (0:
+	// none); EventBy is "user" when the student said so.
+	EventID int64  `json:"event_id"`
+	EventBy string `json:"event_by"`
 }
 
 func viewMaterial(m store.Material) materialView {
-	return materialView{m.ID, m.Name, m.Kind, m.Size, m.Pages, m.TextPages, m.Chars, m.CreatedAt, m.Category, m.CourseBy, m.WeekBy}
+	return materialView{m.ID, m.Name, m.Kind, m.Size, m.Pages, m.TextPages, m.Chars, m.CreatedAt, m.Category, m.CourseBy, m.WeekBy, m.EventID, m.EventBy}
 }
 
 type jobError struct {

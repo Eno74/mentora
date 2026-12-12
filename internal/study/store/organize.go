@@ -22,13 +22,16 @@ var ErrShared = errors.New("store: transcript shared with other materials")
 var Categories = []string{"lecture", "transcript", "syllabus", "other"}
 
 // MaterialPlace is where a material is: its course, the week of the course's
-// table it is in (0: none), and who chose each ("user" or "").
+// table it is in (0: none), the course's event it belongs to (0: none), and
+// who chose each ("user" or "").
 type MaterialPlace struct {
 	ID       int64  `json:"id"`
 	Course   int64  `json:"course"`
 	Week     int    `json:"week"`
+	Event    int64  `json:"event"`
 	CourseBy string `json:"course_by"`
 	WeekBy   string `json:"week_by"`
+	EventBy  string `json:"event_by"`
 }
 
 // weekOf is the first week of the course's table the material is in, or 0.
@@ -47,7 +50,8 @@ func weekOf(ctx context.Context, tx tenant.DB, courseID, id int64) (int, error) 
 
 func placeOf(ctx context.Context, tx tenant.DB, id int64) (MaterialPlace, error) {
 	p := MaterialPlace{ID: id}
-	err := tx.QueryRow(ctx, `SELECT course_id, course_by, week_by FROM materials WHERE user_id = ?1 AND id = ?2`, id).Scan(&p.Course, &p.CourseBy, &p.WeekBy)
+	err := tx.QueryRow(ctx, `SELECT course_id, course_by, week_by, event_id, event_by FROM materials WHERE user_id = ?1 AND id = ?2`, id).
+		Scan(&p.Course, &p.CourseBy, &p.WeekBy, &p.Event, &p.EventBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -128,6 +132,26 @@ func place(ctx context.Context, tx tenant.DB, to MaterialPlace) error {
 			}
 		}
 	}
+	// The events of another course are not this one's; one deleted since is
+	// no event.
+	if to.Course != from.Course && to.Event == from.Event {
+		to.Event = 0
+	}
+	if to.Event > 0 {
+		var one int
+		err := tx.QueryRow(ctx, `SELECT 1 FROM course_events WHERE user_id = ?1 AND id = ?2 AND course_id = ?3`, to.Event, to.Course).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			to.Event = 0
+		} else if err != nil {
+			return err
+		}
+	}
+	if to.Event == 0 && to.EventBy != "user" {
+		to.EventBy = ""
+	}
+	if _, err := tx.Exec(ctx, `UPDATE materials SET event_id = ?2, event_by = ?3 WHERE user_id = ?1 AND id = ?4`, to.Event, to.EventBy, to.ID); err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `UPDATE materials SET course_by = ?2, week_by = ?3 WHERE user_id = ?1 AND id = ?4`, to.CourseBy, to.WeekBy, to.ID)
 	return err
 }
@@ -140,6 +164,9 @@ type MaterialChange struct {
 	Category *string
 	Course   *int64
 	Week     *int
+	// Event is the course's event the material belongs to, 0 none: the
+	// student's choice either way.
+	Event *int64
 }
 
 // UpdateMaterial changes the user's material. ErrNotFound when the material or
@@ -162,7 +189,7 @@ func (u *UserStore) UpdateMaterial(ctx context.Context, id int64, c MaterialChan
 				return err
 			}
 		}
-		if c.Course != nil || c.Week != nil {
+		if c.Course != nil || c.Week != nil || c.Event != nil {
 			to := at
 			if c.Course != nil {
 				to.Course, to.CourseBy = *c.Course, "user"
@@ -172,6 +199,19 @@ func (u *UserStore) UpdateMaterial(ctx context.Context, id int64, c MaterialChan
 			}
 			if c.Week != nil {
 				to.Week, to.WeekBy = *c.Week, "user"
+			}
+			if c.Event != nil {
+				if *c.Event > 0 {
+					var one int
+					err := tx.QueryRow(ctx, `SELECT 1 FROM course_events WHERE user_id = ?1 AND id = ?2 AND course_id = ?3`, *c.Event, to.Course).Scan(&one)
+					if errors.Is(err, sql.ErrNoRows) {
+						return ErrNotFound
+					}
+					if err != nil {
+						return err
+					}
+				}
+				to.Event, to.EventBy = *c.Event, "user"
 			}
 			if err := place(ctx, tx, to); err != nil {
 				return err
@@ -366,8 +406,9 @@ func relink(ctx context.Context, tx tenant.DB, l TranscriptLink, busy func(tx te
 	return nil
 }
 
-// ApplyOrganize moves materials where an automatic sorting says, each keeping
-// who placed it, and makes transcripts cover the PDFs links say, and keeps
+// ApplyOrganize moves materials where an automatic sorting says (a move's
+// Event -1 keeps the event the material goes with), each keeping who placed
+// it, and makes transcripts cover the PDFs links say, and keeps
 // how it all was so UndoOrganize can put it back. All changes succeed or
 // none; busy tells whether a transcript's job still runs (ErrConflict).
 func (u *UserStore) ApplyOrganize(ctx context.Context, moves []MaterialPlace, links []TranscriptLink, busy func(tx tenant.DB, jobID int64) (bool, error)) error {
@@ -379,7 +420,10 @@ func (u *UserStore) ApplyOrganize(ctx context.Context, moves []MaterialPlace, li
 				return err
 			}
 			before.Materials = append(before.Materials, at)
-			m.CourseBy, m.WeekBy = at.CourseBy, at.WeekBy
+			m.CourseBy, m.WeekBy, m.EventBy = at.CourseBy, at.WeekBy, at.EventBy
+			if m.Event < 0 {
+				m.Event = at.Event // the move does not say
+			}
 			if err := place(ctx, tx, m); err != nil {
 				return err
 			}

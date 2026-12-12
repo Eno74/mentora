@@ -6,7 +6,7 @@ import { type ChatSession, type Config, type PlanItem, paged } from '../lib/mode
 import { Glyph } from '../lib/shell.tsx';
 import { AddDialog, type AddTab } from './AddDialog.tsx';
 import { CourseLoading, CourseNav, useCourseDetail } from './CourseFrame.tsx';
-import { CourseAside, CourseBoard, CourseHero, recentEntries } from './CourseHome.tsx';
+import { CourseAside, CourseBoard, CourseHero, CourseTasks, recentEntries } from './CourseHome.tsx';
 
 /** How many of the course's lectures the right column asks for their conversations. */
 const CHAT_MATERIALS = 12;
@@ -77,6 +77,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
         <a href="#/">과목</a>
       </p>
       <CourseHero course={course} />
+      <CourseTasks course={course} refresh={refresh} />
       <CourseNav id={id} current="home">
         <button type="button" className="button button-primary add-button" onClick={() => setAdding('many')}>
           <Glyph name="plus" />

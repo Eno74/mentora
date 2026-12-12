@@ -77,7 +77,12 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
   const apply = () =>
     void run(async () => {
       await api.applyOrganize(
-        chosen.map((r) => ({ material_id: r.material_id, course_id: r.to_course, week: r.to_week })),
+        chosen.map((r) => ({
+          material_id: r.material_id,
+          course_id: r.to_course,
+          week: r.to_week,
+          ...(r.to_event > 0 ? { event_id: r.to_event } : {}),
+        })),
         linked.map((r) => ({ transcript_id: r.transcript_id, material_ids: r.material_ids })),
       );
       const said = [
@@ -247,24 +252,30 @@ export function OrganizePage({ courseId }: { courseId?: number }) {
                           </select>
                         )}
                       </td>
-                      <td>
-                        <select
-                          aria-label={`${r.name}의 주차`}
-                          value={r.to_week}
-                          onChange={(e) => update(r.material_id, { to_week: Number(e.target.value), estimated: false })}
-                        >
-                          <option value={0}>없음</option>
-                          {weeks.map((w) => (
-                            <option key={w.week} value={w.week}>
-                              {weekLabel(target, w.week)}
-                            </option>
-                          ))}
-                          {r.to_week > 0 && !weeks.some((w) => w.week === r.to_week) && (
-                            <option value={r.to_week}>{r.to_week}주차</option>
-                          )}
-                        </select>
-                        {r.estimated && <span className="inbox-by inbox-by-model">추정</span>}
-                      </td>
+                      {r.to_event > 0 ? (
+                        <td>과제·시험 · {r.event_title}</td>
+                      ) : (
+                        <td>
+                          <select
+                            aria-label={`${r.name}의 주차`}
+                            value={r.to_week}
+                            onChange={(e) =>
+                              update(r.material_id, { to_week: Number(e.target.value), estimated: false })
+                            }
+                          >
+                            <option value={0}>없음</option>
+                            {weeks.map((w) => (
+                              <option key={w.week} value={w.week}>
+                                {weekLabel(target, w.week)}
+                              </option>
+                            ))}
+                            {r.to_week > 0 && !weeks.some((w) => w.week === r.to_week) && (
+                              <option value={r.to_week}>{r.to_week}주차</option>
+                            )}
+                          </select>
+                          {r.estimated && <span className="inbox-by inbox-by-model">추정</span>}
+                        </td>
+                      )}
                       <td className="inbox-reason">{r.reason}</td>
                       <td>
                         <span className={unsure ? 'inbox-confidence inbox-confidence-low' : 'inbox-confidence'}>
