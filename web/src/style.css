@@ -364,6 +364,44 @@ kbd {
   max-width: 96rem;
 }
 
+/* The lecture folds the sidebar away: the page takes the whole window, and a button above the lecture opens the sidebar
+   again (a button in the sidebar folds it). On a phone the sidebar is the bar over the page and never folds. */
+.button.side-fold,
+.button.side-unfold {
+  display: none;
+}
+
+@media (min-width: 960px) {
+  .app.side-folded {
+    grid-template-columns: minmax(0, 1fr);
+    background: none;
+  }
+
+  .app.side-folded > .sidebar {
+    display: none;
+  }
+
+  .button.side-fold,
+  .button.side-unfold {
+    display: inline-flex;
+    justify-content: flex-start;
+    min-height: 2rem;
+    padding: 0.2rem 0.5rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+  }
+
+  .button.side-fold {
+    align-self: flex-start;
+  }
+}
+
+.lecture-crumb {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
 /* The lecture's pages in the sidebar. */
 .page-index {
   display: flex;

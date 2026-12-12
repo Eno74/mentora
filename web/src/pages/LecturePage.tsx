@@ -27,14 +27,18 @@ import type {
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region } from '../lib/PdfView.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
-import { SidebarSlot } from '../lib/shell.tsx';
+import { PanelIcon, SidebarFold, SidebarSlot } from '../lib/shell.tsx';
 import { isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
-/** Below this width of the lecture area the PDF and the note are tabs; from it on they can be side by side. */
+/**
+ * The room of the lecture is the window less the sidebar (folded away on the lecture unless the student opens it) and
+ * less the chat panel docked beside it. Below SPLIT_MIN_WIDTH of room the PDF and the note are tabs; from it on they
+ * can be side by side: from a window of 960 with the chat closed or as a sheet, from 1400 with the chat docked.
+ */
 const SPLIT_MIN_WIDTH = 960;
-/** The chat panel beside the lecture; below CHAT_CONTENT_MIN of room left for the lecture, it opens as a sheet over it. */
+/** The chat panel beside the lecture; below CHAT_CONTENT_MIN of window left beside it, it opens as a sheet over it. */
 const CHAT_WIDTH = 440;
 const CHAT_CONTENT_MIN = 960;
 const CHAT_CLOSED_KEY = 'mentora.chat.closed';
@@ -91,6 +95,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const [regionMode, setRegionMode] = useState(false);
   const chatOpen = sheet ? sheetOpen : docked;
   const sidebar = useContext(SidebarSlot);
+  const fold = useContext(SidebarFold);
 
   const blocks = note?.blocks ?? noBlocks;
   const split = wide && splitWanted;
@@ -183,7 +188,15 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   useLayoutEffect(() => {
     const el = area.current;
     if (!loaded || !el) return;
-    const observer = new ResizeObserver(() => setWide(el.clientWidth >= SPLIT_MIN_WIDTH));
+    const main = el.closest('main');
+    if (!main) return;
+    const measure = () => {
+      const docked = main.querySelector<HTMLElement>('.chat-panel:not(.chat-sheet)');
+      setWide(main.clientWidth - (docked?.offsetWidth ?? 0) >= SPLIT_MIN_WIDTH);
+    };
+    const observer = new ResizeObserver(measure);
+    // The page follows the window and the sidebar; the lecture area follows the chat panel opening and closing.
+    observer.observe(main);
     observer.observe(el);
     return () => observer.disconnect();
   }, [loaded]);
@@ -365,9 +378,17 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         // The "질문하기" button stays where the selection was; once the text moves away, it goes.
         onScrollCapture={() => setPending((p) => (p ? null : p))}
       >
-        <p className="crumb">
-          <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name} / {state.page}쪽
-        </p>
+        <div className="lecture-crumb">
+          {fold?.folded && (
+            <button type="button" className="button button-quiet side-unfold" onClick={fold.open}>
+              <PanelIcon />
+              <span>메뉴·쪽 목록</span>
+            </button>
+          )}
+          <p className="crumb">
+            <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name} / {state.page}쪽
+          </p>
+        </div>
         <div className="title-row">
           <h1>{note?.title || material.name}</h1>
           <div className="actions">

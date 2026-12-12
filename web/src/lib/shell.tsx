@@ -6,6 +6,21 @@ import { createContext } from 'react';
  */
 export const SidebarSlot = createContext<HTMLElement | null>(null);
 
+/**
+ * The lecture folds the sidebar away so the PDF and the note have the whole window; `open` brings it back. Null where
+ * the sidebar is never folded.
+ */
+export const SidebarFold = createContext<{ folded: boolean; open: () => void } | null>(null);
+
+export function PanelIcon() {
+  return (
+    <svg className="icon" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
+      <rect x="3" y="4" width="14" height="12" rx="2.5" />
+      <path d="M8 4v12" />
+    </svg>
+  );
+}
+
 const stroke = {
   fill: 'none',
   stroke: 'currentColor',
