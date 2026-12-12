@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"harness/internal/everytime"
+	"harness/internal/semester"
 	"harness/internal/study/store"
 )
 
@@ -104,8 +105,10 @@ func (s *Service) EverytimeTimetable(ctx context.Context, us *store.UserStore, l
 }
 
 // ApplyTimetable saves the subjects of a timetable the student checked and
-// corrected on the confirm screen, all or none.
-func (s *Service) ApplyTimetable(ctx context.Context, us *store.UserStore, in []store.TimetableCourse) (store.TimetableApplied, error) {
+// corrected on the confirm screen, all or none. year and semester are the
+// timetable's as Everytime gave them (Timetable); its courses are put in
+// that semester when it is known.
+func (s *Service) ApplyTimetable(ctx context.Context, us *store.UserStore, in []store.TimetableCourse, year int, sem string) (store.TimetableApplied, error) {
 	invalid := func(format string, args ...any) error {
 		return problem(http.StatusBadRequest, "invalid_timetable", format, args...)
 	}
@@ -134,6 +137,7 @@ func (s *Service) ApplyTimetable(ctx context.Context, us *store.UserStore, in []
 		c.Meetings = meetings
 		clean = append(clean, c)
 	}
-	out, err := us.ApplyTimetable(ctx, clean)
+	term, _ := semester.Everytime(year, sem)
+	out, err := us.ApplyTimetable(ctx, clean, term)
 	return out, storeError(err)
 }

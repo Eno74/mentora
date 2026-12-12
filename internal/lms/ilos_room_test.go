@@ -3,6 +3,8 @@ package lms
 import (
 	"errors"
 	"testing"
+
+	"harness/internal/semester"
 )
 
 // The classroom is the course asked for when the page's course key is that
@@ -28,6 +30,26 @@ func TestILOSCheckRoom(t *testing.T) {
 		err := ilosCheckRoom(&Page{Body: []byte(c.page)}, c.c)
 		if c.want == nil && err != nil || c.want != nil && !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+	}
+}
+
+// A course's semester is what its classroom writes, else what its key says;
+// a page naming several semesters (a list of them) is left to the key.
+func TestILOSTerm(t *testing.T) {
+	cases := []struct {
+		page, key string
+		want      semester.Term
+	}{
+		{`<div class="lecture_title">자료구조 (2026-2학기)</div>`, "A20263109829011001", semester.Term{Year: 2026, Season: semester.Second}},
+		{`<div class="lecture_title">자료구조</div>`, "A20261109829011001", semester.Term{Year: 2026, Season: semester.First}},
+		{`<select><option>2026-1학기</option><option>2026-2학기</option></select>`, "A20262109829011001", semester.Term{Year: 2026, Season: semester.Summer}},
+		{`<div>강의실</div>`, "A20254109829011001", semester.Term{Year: 2025, Season: semester.Winter}},
+		{`<div>강의실</div>`, "12345", semester.Term{}},
+	}
+	for _, c := range cases {
+		if got := ilosTerm(&Page{Body: []byte(c.page)}, c.key); got != c.want {
+			t.Errorf("%s %s: %v, want %v", c.page, c.key, got, c.want)
 		}
 	}
 }

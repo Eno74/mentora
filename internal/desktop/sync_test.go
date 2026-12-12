@@ -103,7 +103,7 @@ func newDevice(t *testing.T, name string) *device {
 
 func (d *device) course(name string) int64 {
 	d.t.Helper()
-	c, err := d.svc.CreateCourse(context.Background(), d.us, name, 0)
+	c, err := d.svc.CreateCourse(context.Background(), d.us, name, 0, nil)
 	if err != nil {
 		d.t.Fatal(err)
 	}

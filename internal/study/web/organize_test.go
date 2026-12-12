@@ -27,7 +27,7 @@ func weekOfMaterial(h courseContents, id int64) int {
 func TestEditMaterialMarksHandChoices(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, os := semester(t, alice)
+	ds, os := twoCourses(t, alice)
 	id := alice.pdf(ds, "slides.pdf", dsSlides("2주차", "배열과 연결 리스트"))
 
 	name, cat, week := "배열 정리.pdf", "other", 2
@@ -70,7 +70,7 @@ func TestEditMaterialMarksHandChoices(t *testing.T) {
 func TestOrganizeProposesAppliesAndUndoes(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, os := semester(t, alice)
+	ds, os := twoCourses(t, alice)
 	// In the wrong course: its name says 자료구조, week 3.
 	misplaced := alice.pdf(os, "자료구조_3주차.pdf", dsSlides("3주차", "스택과 큐: push와 pop"))
 	// In its course, no week yet: its first page talks about week 4's topic.

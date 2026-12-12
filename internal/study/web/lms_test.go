@@ -17,6 +17,7 @@ import (
 	"harness/internal/llm"
 	"harness/internal/llm/fake"
 	"harness/internal/lms/lmstest"
+	"harness/internal/semester"
 	"harness/internal/study"
 	"harness/internal/study/store"
 )
@@ -108,7 +109,7 @@ func TestLMSConnectSyncAndDisconnect(t *testing.T) {
 	ctx := context.Background()
 	us := e.svc.Store.ForUser(alice.userID)
 	// A course from the timetable, with its course number written its own way.
-	if _, err := us.ApplyTimetable(ctx, []store.TimetableCourse{{Name: "자료구조(이론)", Code: "109829 01"}}); err != nil {
+	if _, err := us.ApplyTimetable(ctx, []store.TimetableCourse{{Name: "자료구조(이론)", Code: "109829 01"}}, semester.Term{}); err != nil {
 		t.Fatal(err)
 	}
 	existing, _ := us.Courses(ctx)

@@ -16,6 +16,8 @@ import (
 	"unicode"
 
 	"golang.org/x/net/html"
+
+	"harness/internal/semester"
 )
 
 // ILOS is the LMS of Xinics (자이닉스) that many Korean universities run as
@@ -167,6 +169,24 @@ func (a *ILOS) Check(ctx context.Context) error {
 		return ErrSession
 	}
 	return nil
+}
+
+// ilosKey is a course's key: "A", the year and the semester (1 the first, 2
+// the summer, 3 the second, 4 the winter session), as A2026310000011001.
+var ilosKey = regexp.MustCompile(`^A(20\d\d)([1-4])\d{4}`)
+
+// ilosTerm is the semester of a course: as its classroom writes it
+// ("2026-2학기"), else as its key says.
+func ilosTerm(room *Page, key string) semester.Term {
+	if t, ok := semester.Find(string(room.Body)); ok {
+		return t
+	}
+	m := ilosKey.FindStringSubmatch(key)
+	if m == nil {
+		return semester.Term{}
+	}
+	year, _ := strconv.Atoi(m[1])
+	return semester.Term{Year: year, Season: [...]semester.Season{semester.First, semester.Summer, semester.Second, semester.Winter}[m[2][0]-'1']}
 }
 
 var (
@@ -402,6 +422,7 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 		return out, err
 	}
 	out.step("classroom", 1)
+	out.Term = ilosTerm(room, course.ID)
 	home := a.c.Base().ResolveReference(&url.URL{Path: ilosMain}).String()
 
 	if m := ilosMaterialGroup.FindStringSubmatch(string(room.Body)); m != nil {

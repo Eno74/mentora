@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"harness/internal/semester"
 	"harness/internal/tenant"
 )
 
@@ -257,9 +258,10 @@ type TimetableApplied struct {
 // ApplyTimetable saves the subjects of a timetable in one transaction. A new
 // course gets its name, number, professor and class times; an existing one
 // gets its number, professor and class times, and keeps its name and the rest
-// of its information. ErrNotFound when a course is not the user's, ErrLimit
+// of its information. Each takes the timetable's semester, when it is known
+// (TermByEverytime). ErrNotFound when a course is not the user's, ErrLimit
 // when the new courses do not fit under MaxCourses.
-func (u *UserStore) ApplyTimetable(ctx context.Context, courses []TimetableCourse) (TimetableApplied, error) {
+func (u *UserStore) ApplyTimetable(ctx context.Context, courses []TimetableCourse, term semester.Term) (TimetableApplied, error) {
 	var out TimetableApplied
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
 		for _, c := range courses {
@@ -282,6 +284,11 @@ func (u *UserStore) ApplyTimetable(ctx context.Context, courses []TimetableCours
 				meetings = excluded.meetings, updated_at = excluded.updated_at`,
 				id, c.Code, c.Professor, jsonText(c.Meetings), now()); err != nil {
 				return err
+			}
+			if term.Valid() {
+				if err := setCourseTerm(ctx, tx, id, term, TermByEverytime); err != nil {
+					return err
+				}
 			}
 		}
 		return nil

@@ -107,8 +107,9 @@ func TestEverytimeTimetableImport(t *testing.T) {
 
 	// The student keeps the first two subjects, renames the second and drops a time of it.
 	second := got.Subjects[1]
-	applied := expect[store.TimetableApplied](t, alice.do(http.MethodPost, "/api/timetables/apply", map[string]any{"courses": []store.TimetableCourse{
-		{CourseID: old, Name: "ignored for an existing course", Code: first.Code, Professor: first.Professor, Meetings: first.Meetings},
+	update := store.TimetableCourse{CourseID: old, Name: "ignored for an existing course", Code: first.Code, Professor: first.Professor, Meetings: first.Meetings}
+	applied := expect[store.TimetableApplied](t, alice.do(http.MethodPost, "/api/timetables/apply", map[string]any{"year": got.Year, "semester": got.Semester, "courses": []store.TimetableCourse{
+		update,
 		{Name: "글쓰기", Code: second.Code, Professor: second.Professor, Meetings: second.Meetings[:1]},
 	}}), http.StatusOK)
 	if applied != (store.TimetableApplied{Created: 1, Updated: 1}) {
@@ -117,6 +118,23 @@ func TestEverytimeTimetableImport(t *testing.T) {
 	courses := expect[[]courseView](t, alice.do(http.MethodGet, "/api/courses", nil), http.StatusOK)
 	if len(courses) != 2 || courses[0].Name != "글쓰기" || courses[1].Name != "자료구조 (지난번)" {
 		t.Fatalf("courses: %+v", courses)
+	}
+	// Both are in the timetable's semester.
+	for _, c := range courses {
+		if c.TermYear != 2026 || c.TermSeason != "2" || c.TermBy != "everytime" {
+			t.Errorf("the semester of %s: %+v", c.Name, c)
+		}
+	}
+	// The student puts the old course in another semester; applying the timetable again leaves it there.
+	expect[any](t, alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/term", old), map[string]any{"year": 2026, "season": "summer"}), http.StatusNoContent)
+	expect[store.TimetableApplied](t, alice.do(http.MethodPost, "/api/timetables/apply", map[string]any{"year": got.Year, "semester": got.Semester, "courses": []store.TimetableCourse{update}}), http.StatusOK)
+	if c := expect[[]courseView](t, alice.do(http.MethodGet, "/api/courses", nil), http.StatusOK)[1]; c.ID != old || c.TermYear != 2026 || c.TermSeason != "summer" || c.TermBy != "user" {
+		t.Errorf("the course the student moved: %+v", c)
+	}
+	refused(t, "unknown semester", alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/term", old), map[string]any{"year": 2026, "season": "3"}), http.StatusBadRequest, "invalid_term")
+	refused(t, "a new course in an unknown semester", alice.do(http.MethodPost, "/api/courses", map[string]any{"name": "x", "term": map[string]any{"year": 2026, "season": "3"}}), http.StatusBadRequest, "invalid_term")
+	if n := len(expect[[]courseView](t, alice.do(http.MethodGet, "/api/courses", nil), http.StatusOK)); n != 2 {
+		t.Errorf("%d courses after a refused one, want 2", n)
 	}
 	updated := alice.courseHome(old).Info
 	if updated.Code != "SMP2010-01" || updated.Professor != "김표본" || len(updated.Meetings) != 2 || updated.Overview != "트리와 그래프" || updated.Importance != 5 {

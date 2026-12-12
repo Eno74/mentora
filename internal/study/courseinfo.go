@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"harness/internal/semester"
 	"harness/internal/study/planner"
 	"harness/internal/study/store"
 )
@@ -352,8 +353,28 @@ func (s *Service) ApplySyllabus(ctx context.Context, us *store.UserStore, course
 	if err != nil {
 		return out, storeError(err)
 	}
+	if term, ok := syllabusTerm(clean); ok {
+		err = us.SetCourseTerm(ctx, courseID, term, store.TermBySyllabus)
+	}
 	s.RefreshWeekPages(ctx, us, courseID)
-	return out, nil
+	return out, storeError(err)
+}
+
+// syllabusTerm is the semester of a syllabus: that of the days of its weeks,
+// else of its exams and assignments.
+func syllabusTerm(s store.Syllabus) (semester.Term, bool) {
+	days := make([]string, 0, max(len(s.Weeks), len(s.Events)))
+	for _, w := range s.Weeks {
+		days = append(days, w.Date)
+	}
+	if t, ok := semester.OfDates(days); ok {
+		return t, true
+	}
+	days = days[:0]
+	for _, e := range s.Events {
+		days = append(days, e.Date)
+	}
+	return semester.OfDates(days)
 }
 
 // DecideChange accepts or rejects a date change.

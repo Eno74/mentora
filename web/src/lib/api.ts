@@ -54,6 +54,7 @@ import type {
   TranscriptGuess,
   WidgetToken,
 } from './model.ts';
+import type { Term } from './semester.ts';
 
 /** A request the server refused. `code` is the server's stable reason; the page words it (messages.ts). */
 export class ApiError extends Error {
@@ -231,8 +232,12 @@ export const api = {
   deleteKey: (provider: string) => send<void>('DELETE', `/api/keys/${encodeURIComponent(provider)}`),
 
   courses: () => send<Course[]>('GET', '/api/courses'),
-  /** `importance`: 1 to 5; left out, the default. */
-  createCourse: (name: string, importance?: Importance) => json<Course>('POST', '/api/courses', { name, importance }),
+  /** `importance`: 1 to 5; left out, the default. `term`: the semester the student chose (null: none); left out, the semester it is made in until something finds its own. */
+  createCourse: (name: string, importance?: Importance, term?: Term | null) =>
+    json<Course>('POST', '/api/courses', { name, importance, term: term === null ? { year: 0, season: '' } : term }),
+  /** Puts the course in the semester the student chose (null: none); nothing automatic changes it after. */
+  setCourseTerm: (id: number, term: Term | null) =>
+    json<void>('PUT', `/api/courses/${id}/term`, term ?? { year: 0, season: '' }),
   course: (id: number) => send<CourseHomeDetail>('GET', `/api/courses/${id}`),
   deleteCourse: (id: number) => send<void>('DELETE', `/api/courses/${id}`),
 
@@ -386,7 +391,9 @@ export const api = {
   acceptChange: (id: number) => send<void>('POST', `/api/changes/${id}/accept`),
   rejectChange: (id: number) => send<void>('POST', `/api/changes/${id}/reject`),
   everytimeTimetable: (link: string) => json<Timetable>('POST', '/api/timetables/everytime', { link }),
-  applyTimetable: (courses: TimetableCourse[]) => json<TimetableApplied>('POST', '/api/timetables/apply', { courses }),
+  /** `year` and `semester` are the timetable's, as Everytime gave them: the courses go in that semester. */
+  applyTimetable: (courses: TimetableCourse[], year: number, semester: string) =>
+    json<TimetableApplied>('POST', '/api/timetables/apply', { courses, year, semester }),
 
   planner: (from: string, to: string, today: string) =>
     send<Planner>('GET', `/api/planner?from=${from}&to=${to}&today=${today}`),

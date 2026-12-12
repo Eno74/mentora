@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"harness/internal/semester"
 	"harness/internal/tenant"
 )
 
@@ -227,6 +228,48 @@ type Course struct {
 	Name      string
 	CreatedAt int64
 	Materials int
+	// Term is the course's semester and TermBy what set it (TermBy...);
+	// the zero Term with TermBy "" when nothing has.
+	Term   semester.Term
+	TermBy string
+}
+
+// What set a course's semester, weakest first. A stronger one is not
+// replaced by a weaker; nothing automatic replaces the student's.
+const (
+	TermBySyllabus  = "syllabus"
+	TermByLMS       = "lms"
+	TermByEverytime = "everytime"
+	TermByUser      = "user"
+)
+
+var termRank = map[string]int{TermBySyllabus: 1, TermByLMS: 2, TermByEverytime: 3, TermByUser: 4}
+
+// SetCourseTerm records the semester of the user's course as by found it
+// (the zero Term: none), unless something stronger set it before.
+// ErrNotFound when the course is not the user's.
+func (u *UserStore) SetCourseTerm(ctx context.Context, courseID int64, t semester.Term, by string) error {
+	return setCourseTerm(ctx, u.db, courseID, t, by)
+}
+
+func setCourseTerm(ctx context.Context, db tenant.DB, courseID int64, t semester.Term, by string) error {
+	rank, ok := termRank[by]
+	if !ok {
+		return fmt.Errorf("store: unknown source of a semester %q", by)
+	}
+	if !t.Valid() {
+		t = semester.Term{}
+	}
+	res, err := db.Exec(ctx, `UPDATE courses SET term_year = ?3, term_season = ?4, term_by = ?5 WHERE user_id = ?1 AND id = ?2
+		AND CASE term_by WHEN '' THEN 0 WHEN 'syllabus' THEN 1 WHEN 'lms' THEN 2 WHEN 'everytime' THEN 3 ELSE 4 END <= ?6`,
+		courseID, t.Year, string(t.Season), by, rank)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	return courseExists(ctx, db, courseID)
 }
 
 func (u *UserStore) CreateCourse(ctx context.Context, name string) (Course, error) {
@@ -246,7 +289,12 @@ func insertCourse(ctx context.Context, db tenant.DB, name string) (Course, error
 	return c, err
 }
 
-const courseColumns = `c.id, c.name, c.created_at, (SELECT COUNT(*) FROM materials m WHERE m.user_id = c.user_id AND m.course_id = c.id)`
+const courseColumns = `c.id, c.name, c.created_at, (SELECT COUNT(*) FROM materials m WHERE m.user_id = c.user_id AND m.course_id = c.id),
+	c.term_year, c.term_season, c.term_by`
+
+func (c *Course) scan(row interface{ Scan(...any) error }) error {
+	return row.Scan(&c.ID, &c.Name, &c.CreatedAt, &c.Materials, &c.Term.Year, &c.Term.Season, &c.TermBy)
+}
 
 // Courses lists the user's courses, newest first.
 func (u *UserStore) Courses(ctx context.Context) ([]Course, error) {
@@ -258,7 +306,7 @@ func (u *UserStore) Courses(ctx context.Context) ([]Course, error) {
 	var out []Course
 	for rows.Next() {
 		var c Course
-		if err := rows.Scan(&c.ID, &c.Name, &c.CreatedAt, &c.Materials); err != nil {
+		if err := c.scan(rows); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -268,8 +316,7 @@ func (u *UserStore) Courses(ctx context.Context) ([]Course, error) {
 
 func (u *UserStore) Course(ctx context.Context, id int64) (Course, error) {
 	var c Course
-	err := u.db.QueryRow(ctx, `SELECT `+courseColumns+` FROM courses c WHERE c.user_id = ?1 AND c.id = ?2`, id).
-		Scan(&c.ID, &c.Name, &c.CreatedAt, &c.Materials)
+	err := c.scan(u.db.QueryRow(ctx, `SELECT `+courseColumns+` FROM courses c WHERE c.user_id = ?1 AND c.id = ?2`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Course{}, ErrNotFound
 	}

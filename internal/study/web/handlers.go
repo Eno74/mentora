@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"harness/internal/queue"
+	"harness/internal/semester"
 	"harness/internal/study"
 	"harness/internal/study/store"
 	"harness/internal/tenant"
@@ -158,15 +159,28 @@ func (s *Server) deleteKey(w http.ResponseWriter, r *http.Request, a account) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// courseView is a course as listed. Its semester is term_year and
+// term_season (0 and "" for none), set by term_by: "user", "everytime",
+// "lms", "syllabus", or "estimate" for the semester it was made in.
 type courseView struct {
-	ID        int64  `json:"id"`
-	Name      string `json:"name"`
-	CreatedAt int64  `json:"created_at"`
-	Materials int    `json:"materials"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	CreatedAt  int64  `json:"created_at"`
+	Materials  int    `json:"materials"`
+	TermYear   int    `json:"term_year"`
+	TermSeason string `json:"term_season"`
+	TermBy     string `json:"term_by"`
 }
 
 func viewCourse(c store.Course) courseView {
-	return courseView{c.ID, c.Name, c.CreatedAt, c.Materials}
+	t, by := study.CourseTerm(c)
+	return courseView{c.ID, c.Name, c.CreatedAt, c.Materials, t.Year, string(t.Season), by}
+}
+
+// termInput is a semester the student chose: year 0 and season "" for none.
+type termInput struct {
+	Year   int             `json:"year"`
+	Season semester.Season `json:"season"`
 }
 
 type materialView struct {
@@ -271,16 +285,40 @@ func (s *Server) createCourse(w http.ResponseWriter, r *http.Request, a account)
 	var in struct {
 		Name       string `json:"name"`
 		Importance int    `json:"importance"`
+		// The semester the student chose; left out, the course is in the
+		// semester it is made in until something finds its own.
+		Term *termInput `json:"term"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	c, err := s.svc.CreateCourse(r.Context(), a.us, in.Name, in.Importance)
+	var term *semester.Term
+	if in.Term != nil {
+		term = (*semester.Term)(in.Term)
+	}
+	c, err := s.svc.CreateCourse(r.Context(), a.us, in.Name, in.Importance, term)
 	if err != nil {
 		fail(w, "create course", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewCourse(c))
+}
+
+// setCourseTerm puts a course in the semester the student chose.
+func (s *Server) setCourseTerm(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in termInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := s.svc.SetCourseTerm(r.Context(), a.us, id, semester.Term(in)); err != nil {
+		fail(w, "set course term", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // getCourse returns a course with its materials and its jobs, which is what

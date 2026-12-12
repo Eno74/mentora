@@ -125,7 +125,7 @@ export function TimetableImportPage() {
     setSaving(true);
     setError('');
     try {
-      await api.applyTimetable(chosen);
+      await api.applyTimetable(chosen, timetable?.year ?? 0, timetable?.semester ?? '');
       await replanQuietly();
       window.location.hash = '#/';
     } catch (failure) {

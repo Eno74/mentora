@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { CourseTermSettings } from '../lib/CourseTermMenu.tsx';
 import { dDay, today } from '../lib/dates.ts';
 import { MemorySection } from '../lib/Memory.tsx';
 import { HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
@@ -231,6 +232,11 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
           과목일수록 더 많이 줄입니다. 계획이 있으면 중요도를 바꿀 때 바로 다시 짜고, 알림에서 한 번 되돌릴 수
           있습니다.
         </p>
+      </section>
+
+      <section className="card">
+        <h2>학기</h2>
+        <CourseTermSettings course={course} onChanged={refresh} />
       </section>
 
       <section className="card">
