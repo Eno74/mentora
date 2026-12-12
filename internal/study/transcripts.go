@@ -145,8 +145,8 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 	}
 	total := 0
 	for _, m := range materials {
-		if m.Kind != "pdf" {
-			return store.Transcript{}, problem(http.StatusBadRequest, "not_pdf", "Transcripts are paired with PDF materials.")
+		if m.Pages == 0 {
+			return store.Transcript{}, problem(http.StatusBadRequest, "not_pdf", "Transcripts are paired with PDF or HWP materials.")
 		}
 		total += m.Pages
 	}

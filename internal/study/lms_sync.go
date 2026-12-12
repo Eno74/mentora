@@ -584,7 +584,7 @@ func (s *Service) takeLMSSyllabus(ctx context.Context, us *store.UserStore, r *l
 // unsupportedLMSFile are kinds of file a material cannot be; they stay links
 // and are not downloaded.
 var unsupportedLMSFile = map[string]bool{
-	".ppt": true, ".pptx": true, ".doc": true, ".docx": true, ".hwp": true, ".hwpx": true, ".xls": true, ".xlsx": true,
+	".ppt": true, ".pptx": true, ".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
 	".zip": true, ".rar": true, ".7z": true, ".alz": true, ".egg": true, ".mp4": true, ".mov": true, ".avi": true, ".mkv": true,
 	".mp3": true, ".wav": true, ".m4a": true, ".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".exe": true, ".ipynb": true,
 }
@@ -750,8 +750,8 @@ func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string,
 }
 
 // takeLMSCaptions downloads new caption tracks and makes each a transcript
-// of the lecture PDF of its week, when there is exactly one; the others wait
-// for the student to pick the PDF.
+// of the lecture PDF (or HWP document) of its week, when there is exactly
+// one; the others wait for the student to pick it.
 func (s *Service) takeLMSCaptions(ctx context.Context, us *store.UserStore, client *lms.Client, course string, courseID int64, captions []lms.Caption) error {
 	for _, c := range captions {
 		if known, err := us.HasLMSCaption(ctx, course, c.ID); err != nil {
@@ -779,7 +779,7 @@ func (s *Service) takeLMSCaptions(ctx context.Context, us *store.UserStore, clie
 		}
 		var pdfs []int64
 		for _, m := range week {
-			if mat, _, err := us.MaterialFile(ctx, m); err == nil && mat.Kind == "pdf" && mat.CourseID == courseID {
+			if mat, _, err := us.MaterialFile(ctx, m); err == nil && mat.Pages > 0 && mat.CourseID == courseID {
 				pdfs = append(pdfs, m)
 			}
 		}

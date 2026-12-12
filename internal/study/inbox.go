@@ -55,7 +55,7 @@ const (
 
 var (
 	audioExts  = []string{".mp3", ".m4a", ".wav", ".aac", ".ogg", ".oga", ".opus", ".flac", ".wma", ".amr", ".3gp", ".webm", ".mp4", ".mov"}
-	officeExts = []string{".ppt", ".pptx", ".doc", ".docx", ".hwp", ".hwpx", ".key", ".xls", ".xlsx", ".odp", ".odt"}
+	officeExts = []string{".ppt", ".pptx", ".doc", ".docx", ".key", ".xls", ".xlsx", ".odp", ".odt"}
 )
 
 // sniffAudio reports whether the first bytes are of a sound or video file.
@@ -173,14 +173,14 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 		in.Format, in.MediaType = "image", media
 	case sniffAudio(head):
 		return InboxUpload{}, errAudio
-	case bytes.HasPrefix(head, []byte("PK\x03\x04")), bytes.HasPrefix(head, []byte("\xD0\xCF\x11\xE0")): // zip (pptx, docx, hwpx) or OLE (ppt, doc, hwp)
-		return InboxUpload{}, errOffice
 	default:
-		kind, ok := extract.Sniff(head)
+		// A zip or an OLE file that is not an HWP document (pptx, docx, ppt,
+		// doc) is refused with errOffice when it is read.
+		kind, ok := sniffDocument(head)
 		if !ok {
-			return InboxUpload{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, text, transcripts and timetable pictures can be uploaded.")
+			return InboxUpload{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, text, transcripts and timetable pictures can be uploaded.")
 		}
-		if kind == extract.KindPDF {
+		if kind == extract.KindPDF || kind == extract.KindHWP {
 			if size > MaxUploadBytes {
 				return InboxUpload{}, problem(http.StatusRequestEntityTooLarge, "too_large", "The file is larger than %d MB.", MaxUploadBytes>>20)
 			}
@@ -188,7 +188,7 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 			if err != nil {
 				return InboxUpload{}, err
 			}
-			in.Format, in.Text = "pdf", doc.Text
+			in.Format, in.Text = string(kind), doc.Text
 			in.Pages, in.TextPages, in.Chars, in.Tokens = doc.Pages, doc.TextPages, doc.Chars, llm.EstimateTokens(doc.Text)
 			pages := transcript.SplitPages(doc.Text, doc.Pages)
 			in.Excerpt = excerpt(strings.Join(pages[:min(len(pages), inboxPages)], "\n"))
@@ -361,7 +361,7 @@ func inboxCourses(ctx context.Context, us *store.UserStore) ([]*inboxCourse, err
 		}
 		pdf := map[int64]bool{}
 		for _, m := range materials {
-			pdf[m.ID] = m.Kind == "pdf"
+			pdf[m.ID] = m.Pages > 0 // a PDF or an HWP document
 		}
 		for _, w := range weeks {
 			ic.Weeks = append(ic.Weeks, sorting.Week{Week: w.Week, Date: w.Date, Topic: w.Topic})
@@ -375,7 +375,7 @@ func inboxCourses(ctx context.Context, us *store.UserStore) ([]*inboxCourse, err
 			}
 		}
 		for _, m := range materials {
-			if m.Kind == "pdf" {
+			if m.Pages > 0 {
 				ic.view.Materials = append(ic.view.Materials, InboxMaterial{ID: m.ID, Name: m.Name, Week: ic.weekOf[m.ID]})
 			}
 		}
@@ -516,9 +516,9 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 			v.Confidence = min(scores[i], weekScore)
 		}
 	}
-	// A transcript goes with the PDFs of its week, in the order of the week's
-	// row: those the course has, then those waiting here for the same course
-	// and week.
+	// A transcript goes with the PDFs (or HWP documents) of its week, in the
+	// order of the week's row: those the course has, then those waiting here
+	// for the same course and week.
 	for i, it := range items {
 		v := &views[i]
 		c := byID[v.CourseID]
@@ -535,7 +535,7 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 		} else if v.Week > 0 {
 			v.MaterialIDs = append(v.MaterialIDs, c.weekPDFs[v.Week]...)
 			for j, other := range views {
-				if other.Kind == string(sorting.Material) && other.Format == "pdf" && other.CourseID == v.CourseID && other.Week == v.Week &&
+				if other.Kind == string(sorting.Material) && (other.Format == "pdf" || other.Format == "hwp") && other.CourseID == v.CourseID && other.Week == v.Week &&
 					len(v.MaterialIDs)+len(v.PairItemIDs) < MaxTranscriptMaterials {
 					v.PairItemIDs = append(v.PairItemIDs, items[j].ID)
 				}
@@ -648,7 +648,7 @@ func (s *Service) SetInboxChoice(ctx context.Context, us *store.UserStore, id in
 			if course == 0 {
 				course = m.CourseID
 			}
-			if m.Kind != "pdf" || m.CourseID != course {
+			if m.Pages == 0 || m.CourseID != course {
 				return invalid
 			}
 		}
@@ -763,12 +763,12 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 		if v.WeekBy == "user" {
 			m.WeekBy = "user"
 		}
-		if it.Format == "pdf" {
+		if it.Format == "pdf" || it.Format == "hwp" {
 			text, err := us.InboxText(ctx, it.ID)
 			if err != nil {
 				return storeError(err)
 			}
-			m.Kind, m.Text, m.Pages, m.TextPages, m.Chars, m.Tokens = "pdf", text, it.Pages, it.TextPages, it.Chars, it.Tokens
+			m.Kind, m.Text, m.Pages, m.TextPages, m.Chars, m.Tokens = materialKind(extract.Kind(it.Format)), text, it.Pages, it.TextPages, it.Chars, it.Tokens
 		} else {
 			doc, err := s.inboxText(it)
 			if err != nil {
@@ -814,12 +814,12 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 			return err
 		}
 		im.Kind, im.MediaType, im.Data, im.Tokens = "image", it.MediaType, data, imageTokens
-	case "pdf":
+	case "pdf", "hwp":
 		text, err := us.InboxText(ctx, it.ID)
 		if err != nil {
 			return storeError(err)
 		}
-		im.Kind, im.Text = "pdf", text
+		im.Kind, im.Text = materialKind(extract.Kind(it.Format)), text
 	default:
 		doc, err := s.inboxText(it)
 		if err != nil {

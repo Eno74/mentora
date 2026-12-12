@@ -350,7 +350,7 @@ func TestInboxRefusesRecordingsAndOfficeFiles(t *testing.T) {
 	refused(t, "an mp3 by name", alice.drop("수업.mp3", []byte("ID3 not really"), 0, ""), http.StatusUnsupportedMediaType, "audio_not_supported")
 	refused(t, "an m4a by content", alice.drop("수업", append([]byte("\x00\x00\x00\x20ftypM4A "), make([]byte, 64)...), 0, ""), http.StatusUnsupportedMediaType, "audio_not_supported")
 	refused(t, "a pptx", alice.drop("slides.pptx", []byte("PK\x03\x04rest"), 0, ""), http.StatusUnsupportedMediaType, "office_file")
-	refused(t, "a renamed pptx", alice.drop("slides.pdf", []byte("PK\x03\x04rest"), 0, ""), http.StatusUnsupportedMediaType, "office_file")
+	refused(t, "a renamed docx", alice.drop("slides.pdf", officeZip(t), 0, ""), http.StatusUnsupportedMediaType, "office_file")
 	if files := storedFiles(t, e); len(files) != 0 {
 		t.Errorf("refused uploads left files: %v", files)
 	}

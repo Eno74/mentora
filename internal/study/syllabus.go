@@ -10,7 +10,6 @@ import (
 	"net/http"
 
 	"harness/internal/agent"
-	"harness/internal/extract"
 	"harness/internal/llm"
 	"harness/internal/queue"
 	"harness/internal/study/store"
@@ -142,28 +141,15 @@ func (s *Service) AddImport(ctx context.Context, us *store.UserStore, courseID i
 			return ImportView{}, err
 		}
 	} else {
-		kind, ok := extract.Sniff(head[:n])
+		kind, ok := sniffDocument(head[:n])
 		if !ok {
-			return ImportView{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, plain text and PNG, JPEG or WebP pictures can be uploaded here.")
+			return ImportView{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, plain text and PNG, JPEG or WebP pictures can be uploaded here.")
 		}
-		var doc extract.Document
-		switch kind {
-		case extract.KindPDF:
-			doc, err = extract.PDF(ctx, file, extract.Limits{MaxPages: MaxPDFPages, MaxChars: MaxChars, Timeout: ExtractTimeout})
-		case extract.KindText:
-			if size > MaxTextBytes {
-				return ImportView{}, problem(http.StatusRequestEntityTooLarge, "too_large", "A text file may be at most %d MB.", MaxTextBytes>>20)
-			}
-			data := make([]byte, size)
-			if _, err := file.ReadAt(data, 0); err != nil {
-				return ImportView{}, err
-			}
-			doc, err = extract.Text(data, MaxChars)
-		}
+		doc, err := readDocument(ctx, file, kind, size)
 		if err != nil {
-			return ImportView{}, extractError(err)
+			return ImportView{}, err
 		}
-		im.Kind, im.Text, im.Tokens = string(kind), doc.Text, llm.EstimateTokens(doc.Text)
+		im.Kind, im.Text, im.Tokens = materialKind(kind), doc.Text, llm.EstimateTokens(doc.Text)
 		if im.Tokens > MaxImportTokens {
 			return ImportView{}, problem(http.StatusUnprocessableEntity, "syllabus_too_long", "This is too long for a syllabus. Upload it as course material instead.")
 		}

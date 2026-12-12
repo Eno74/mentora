@@ -40,22 +40,38 @@ type workerOutput struct {
 
 // PDF extracts text in a bounded child process of this executable.
 func PDF(ctx context.Context, f *os.File, limits Limits) (Document, error) {
+	out, err := runWorker(ctx, "PDF", f, nil, limits)
+	if err != nil {
+		return Document{}, err
+	}
+	if out.Pages < 1 {
+		return Document{}, ErrUnreadable
+	}
+	if !usable(withoutPageMarkers(out.Text)) {
+		return Document{}, ErrNoText
+	}
+	return Document{Text: out.Text, Pages: out.Pages, TextPages: out.TextPages, Chars: utf8.RuneCountInString(out.Text)}, nil
+}
+
+// runWorker reads f in a bounded child process of this executable: mode
+// names the reader (none for a PDF). The answer is checked against limits.
+func runWorker(ctx context.Context, what string, f *os.File, mode []string, limits Limits) (workerOutput, error) {
 	// A worker never gets here: it exits in init. Should an executable ever be
 	// started with the mark and still reach this line, it must not start
 	// workers of its own, or each of those would do the same.
 	if os.Getenv(workerEnv) != "" {
-		return Document{}, errInsideWorker
+		return workerOutput{}, errInsideWorker
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return Document{}, fmt.Errorf("extract: rewind: %w", err)
+		return workerOutput{}, fmt.Errorf("extract: rewind: %w", err)
 	}
 	input := child.Spec{StdinFile: f}
 	exe, err := os.Executable()
 	if err != nil {
-		return Document{}, fmt.Errorf("extract: locate executable: %w", err)
+		return workerOutput{}, fmt.Errorf("extract: locate executable: %w", err)
 	}
 	input.Path = exe
-	input.Args = []string{strconv.Itoa(limits.MaxPages), strconv.Itoa(limits.MaxChars)}
+	input.Args = append(mode, strconv.Itoa(limits.MaxPages), strconv.Itoa(limits.MaxChars))
 	input.Env = []string{workerEnv + "=1"}
 	// The worker's output is bounded by MaxChars; reading stops a little above
 	// that, whatever the worker does.
@@ -65,38 +81,39 @@ func PDF(ctx context.Context, f *os.File, limits Limits) (Document, error) {
 	if err != nil {
 		// A crash, a kill at the deadline or at the memory ceiling: all mean the
 		// same to the caller. The reason is logged without any file content.
-		log.Printf("extract: PDF worker failed: %v", err)
-		return Document{}, ErrUnreadable
+		log.Printf("extract: %s worker failed: %v", what, err)
+		return workerOutput{}, ErrUnreadable
 	}
 	var out workerOutput
 	if err := json.Unmarshal(stdout, &out); err != nil {
-		log.Printf("extract: PDF worker output not understood")
-		return Document{}, ErrUnreadable
+		log.Printf("extract: %s worker output not understood", what)
+		return workerOutput{}, ErrUnreadable
 	}
 	switch out.Error {
 	case "":
 	case "too_many_pages":
-		return Document{}, ErrTooManyPages
+		return workerOutput{}, ErrTooManyPages
 	case "too_much_text":
-		return Document{}, ErrTooMuchText
+		return workerOutput{}, ErrTooMuchText
+	case "not_hwp":
+		return workerOutput{}, ErrNotHWP
+	case "password":
+		return workerOutput{}, ErrPassword
+	case "distribution":
+		return workerOutput{}, ErrDistribution
+	case "old_hwp":
+		return workerOutput{}, ErrOldHWP
 	default:
-		return Document{}, ErrUnreadable
+		return workerOutput{}, ErrUnreadable
 	}
 	// The worker read hostile input; its answer is checked, not trusted.
-	chars := utf8.RuneCountInString(out.Text)
-	if !utf8.ValidString(out.Text) || out.Pages < 0 || out.TextPages < 0 || out.TextPages > out.Pages {
-		return Document{}, ErrUnreadable
+	if !utf8.ValidString(out.Text) || out.Pages < 0 || out.TextPages < 0 || out.TextPages > out.Pages || out.Pages > limits.MaxPages {
+		return workerOutput{}, ErrUnreadable
 	}
-	if out.Pages < 1 || out.Pages > limits.MaxPages {
-		return Document{}, ErrUnreadable
+	if utf8.RuneCountInString(out.Text) > limits.MaxChars {
+		return workerOutput{}, ErrTooMuchText
 	}
-	if chars > limits.MaxChars {
-		return Document{}, ErrTooMuchText
-	}
-	if !usable(withoutPageMarkers(out.Text)) {
-		return Document{}, ErrNoText
-	}
-	return Document{Text: out.Text, Pages: out.Pages, TextPages: out.TextPages, Chars: chars}, nil
+	return out, nil
 }
 
 // withoutPageMarkers drops the "--- page N ---" lines the worker adds between

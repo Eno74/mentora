@@ -307,8 +307,8 @@ func (s *Service) relinkPlan(ctx context.Context, us *store.UserStore, r Transcr
 	}
 	total := 0
 	for _, m := range materials {
-		if m.Kind != "pdf" {
-			return store.TranscriptLink{}, problem(http.StatusBadRequest, "not_pdf", "Transcripts are paired with PDF materials.")
+		if m.Pages == 0 {
+			return store.TranscriptLink{}, problem(http.StatusBadRequest, "not_pdf", "Transcripts are paired with PDF or HWP materials.")
 		}
 		total += m.Pages
 	}

@@ -53,6 +53,85 @@ func TestScheduledLMS(t *testing.T) {
 	}
 }
 
+// 017_hwp lets an HWP upload wait (format 'hwp') and gives back to the next
+// sync the LMS files that stayed links only because their type was not read.
+func TestMigrationTakesHWPLinksAgain(t *testing.T) {
+	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "study.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// The database as it was before 017_hwp.
+	if _, err := db.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := fs.ReadDir(migrations, "migrations")
+	for _, e := range entries {
+		if e.Name() >= "017_hwp" {
+			break
+		}
+		body, _ := migrations.ReadFile("migrations/" + e.Name())
+		if _, err := db.Exec(string(body)); err != nil {
+			t.Fatalf("%s: %v", e.Name(), err)
+		}
+		if _, err := db.Exec(`INSERT INTO schema_migrations VALUES (?, 0)`, e.Name()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO users (id, google_sub, email, created_at) VALUES (1, 'sub', 'u@example.com', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	items := []struct{ id, title, status, reason string }{
+		{"f1", "3주차 강의자료.HWP", "link", "unsupported"},
+		{"f2", "강의계획서.hwpx", "link", "unsupported"},
+		{"f3", "1주차 슬라이드.pptx", "link", "unsupported"},
+		{"f4", "첨부파일", "link", "unsupported_type"},
+		{"f5", "스캔본.pdf", "link", "no_text"},
+		{"f6", "교재 미리보기", "link", "view_only"},
+		{"f7", "1주차.pdf", "imported", ""},
+	}
+	for _, it := range items {
+		if _, err := db.Exec(`INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, status, reason, sha256, created_at)
+			VALUES (1, 'c1', 'file', ?, ?, ?, ?, 'abc', 0)`, it.id, it.title, it.status, it.reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO inbox_items (user_id, name, format, file, size, sha256, text, created_at)
+		VALUES (1, 'week1.pdf', 'pdf', 'aaa', 10, 'x', 'page text', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(db); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`SELECT lms_id, status, reason, sha256 FROM lms_items ORDER BY lms_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var id, status, reason, sum string
+		if err := rows.Scan(&id, &status, &reason, &sum); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, id+" "+status+" "+reason+" "+sum)
+	}
+	rows.Close()
+	want := []string{"f1 new  ", "f2 new  ", "f3 link unsupported abc", "f4 new  ", "f5 link no_text abc", "f6 link view_only abc", "f7 imported  abc"}
+	if !slices.Equal(got, want) {
+		t.Errorf("items = %q, want %q", got, want)
+	}
+	var text string
+	if err := db.QueryRow(`SELECT text FROM inbox_items WHERE file = 'aaa'`).Scan(&text); err != nil || text != "page text" {
+		t.Errorf("a waiting upload after 017: %q, %v", text, err)
+	}
+	if _, err := db.Exec(`INSERT INTO inbox_items (user_id, name, format, file, size, sha256, created_at) VALUES (1, 'a.hwp', 'hwp', 'bbb', 10, 'y', 0)`); err != nil {
+		t.Errorf("an HWP upload after 017: %v", err)
+	}
+}
+
 // 011_lms_schedule turns the old interval into a schedule: a week or more is weekly on
 // Monday, anything shorter daily, both at 06:00 Seoul time; the interval
 // column goes.

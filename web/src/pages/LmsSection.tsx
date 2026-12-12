@@ -3,7 +3,17 @@ import { api } from '../lib/api.ts';
 import { knownSchools, lmsCounts, lmsHealth, lmsHost, scheduleText, weekdays, whenText } from '../lib/lms.ts';
 import { Menu, type MenuItem } from '../lib/Menu.tsx';
 import { dateTime, lmsProblemText, lmsReasonText, modelText, problemText } from '../lib/messages.ts';
-import type { Config, Course, LmsAccount, LmsCourse, LmsItem, LmsStatus, Material, StoredKey } from '../lib/model.ts';
+import {
+  type Config,
+  type Course,
+  type LmsAccount,
+  type LmsCourse,
+  type LmsItem,
+  type LmsStatus,
+  type Material,
+  paged,
+  type StoredKey,
+} from '../lib/model.ts';
 import { Dialog } from '../lib/popup.tsx';
 import { LmsSyncLog } from './LmsSyncLog.tsx';
 
@@ -670,7 +680,7 @@ function Connected({
       {status.links.length > 0 && (
         <details className="lms-more">
           <summary>가져오지 않은 파일 {status.links.length}개</summary>
-          <p className="muted">PDF·텍스트가 아니거나 열람만 되는 파일은 LMS 링크로만 남깁니다.</p>
+          <p className="muted">PDF·한글·텍스트가 아니거나 열람만 되는 파일은 LMS 링크로만 남깁니다.</p>
           <ul className="list">
             {status.links.map((f) => (
               <li key={f.id} className="row">
@@ -922,7 +932,7 @@ function CaptionRow({ item, disabled, act }: { item: LmsItem; disabled: boolean;
     if (!item.course_id || item.course_id <= 0) return;
     void api
       .course(item.course_id)
-      .then((course) => setPdfs(course.material_list.filter((m) => m.kind === 'pdf')))
+      .then((course) => setPdfs(course.material_list.filter(paged)))
       .catch(() => setPdfs([]));
   }, [item.course_id]);
   return (

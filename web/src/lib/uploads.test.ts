@@ -28,6 +28,8 @@ describe('refusal', () => {
     expect(refusal(file('수업 녹음.m4a'), limits)).toBe('audio_not_supported');
     expect(refusal(file('recording', 10, 'audio/mpeg'), limits)).toBe('audio_not_supported');
     expect(refusal(file('slides.PPTX'), limits)).toBe('office_file');
+    expect(refusal(file('3주차 강의.hwp'), limits)).toBe('');
+    expect(refusal(file('강의계획서.HWPX'), limits)).toBe('');
     expect(refusal(file('big.pdf', 31 * 1024 * 1024), limits)).toBe('too_large');
     // A transcript has its own limit, a Markdown file the smaller text one.
     expect(refusal(file('class.srt', 5 * 1024 * 1024), limits)).toBe('too_large');

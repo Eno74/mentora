@@ -121,7 +121,7 @@ func TestUploadRefusals(t *testing.T) {
 		{"damaged PDF", "broken.pdf", pdftest.Text("A page of the lecture handout.")[:200], http.StatusUnprocessableEntity, "unreadable"},
 		{"PDF with too many pages", "book.pdf", pdftest.Text(manyPages...), http.StatusUnprocessableEntity, "too_many_pages"},
 		{"image", "slide.png", []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00"), http.StatusUnsupportedMediaType, "unsupported_type"},
-		{"word document", "notes.docx", []byte("PK\x03\x04\x14\x00\x06\x00\x08\x00\x00\x00!\x00"), http.StatusUnsupportedMediaType, "unsupported_type"},
+		{"word document", "notes.docx", officeZip(t), http.StatusUnsupportedMediaType, "office_file"},
 		{"text in another encoding", "notes.txt", append([]byte(strings.Repeat("plain ascii line\n", 100)), []byte("caf\xe9 d\xe9j\xe0 vu")...), http.StatusUnprocessableEntity, "not_utf8"},
 		{"empty file", "empty.txt", nil, http.StatusUnsupportedMediaType, "unsupported_type"},
 		{"text file with nothing in it", "blank.txt", []byte("\n\n   \n"), http.StatusUnprocessableEntity, "no_text"},

@@ -16,6 +16,7 @@ import (
 	"harness/internal/llm"
 	"harness/internal/queue"
 	"harness/internal/study/store"
+	"harness/internal/study/transcript"
 	"harness/internal/tenant"
 )
 
@@ -134,14 +135,14 @@ type noteResult struct {
 }
 
 // StartLectureNote starts a new version of the lecture note of the user's PDF
-// material. Earlier versions stay as they are.
+// or HWP material. Earlier versions stay as they are.
 func (s *Service) StartLectureNote(ctx context.Context, us *store.UserStore, materialID int64, provider string) (store.LectureNote, error) {
 	m, _, err := us.MaterialFile(ctx, materialID)
 	if err != nil {
 		return store.LectureNote{}, storeError(err)
 	}
-	if m.Kind != "pdf" {
-		return store.LectureNote{}, problem(http.StatusBadRequest, "not_pdf", "Lecture notes are made from PDF materials.")
+	if m.Pages == 0 {
+		return store.LectureNote{}, problem(http.StatusBadRequest, "not_pdf", "Lecture notes are made from PDF or HWP materials.")
 	}
 	if err := s.checkProvider(ctx, us, provider); err != nil {
 		return store.LectureNote{}, err
@@ -291,6 +292,9 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 	}
 	lecture, err := func() (extract.Lecture, error) {
 		defer file.Close()
+		if m.Kind != "pdf" {
+			return s.textLecture(ctx, us, m)
+		}
 		return extract.ReadLecture(ctx, file, extract.LectureLimits{
 			MaxPages: MaxPDFPages, MaxChars: MaxChars, MaxImages: noteImages, MaxImageBytes: noteImageBytes, Timeout: 2 * ExtractTimeout,
 		})
@@ -327,6 +331,21 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 		}
 	}
 	return json.Marshal(w.out)
+}
+
+// textLecture is a material kept as text with pages (an HWP document) as a
+// lecture note reads it: the text of each page, without the marks and
+// pictures a PDF gives.
+func (s *Service) textLecture(ctx context.Context, us *store.UserStore, m store.Material) (extract.Lecture, error) {
+	texts, err := us.MaterialTexts(ctx, m.CourseID, []int64{m.ID})
+	if err != nil {
+		return extract.Lecture{}, err
+	}
+	var lecture extract.Lecture
+	for _, text := range transcript.SplitPages(texts[0].Text, m.Pages) {
+		lecture.Pages = append(lecture.Pages, extract.LecturePage{Text: text})
+	}
+	return lecture, nil
 }
 
 // noteWriter is one job writing a lecture note.
