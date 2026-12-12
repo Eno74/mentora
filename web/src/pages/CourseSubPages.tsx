@@ -12,11 +12,11 @@ import {
   problemText,
   statusText,
 } from '../lib/messages.ts';
-import type { Config, Importance, Job, Remarks } from '../lib/model.ts';
+import type { Config, Job, Remarks } from '../lib/model.ts';
 import { RemarkList } from '../lib/Remarks.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { eventTitle, scopeText, when } from './CourseHome.tsx';
-import { ImportancePicker } from './Importance.tsx';
+import { CourseImportancePicker } from './Importance.tsx';
 import { courseRemark } from './Transcripts.tsx';
 
 /** The course's memories, on a page of their own. */
@@ -152,7 +152,6 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [provider, setProvider] = useState('');
   const [busy, setBusy] = useState(false);
-  const [rated, setRated] = useState(false);
   const deleting = new Set(usePendingDeletes().map((p) => p.id));
   useAfterDelete(refresh);
   if (!course) return <CourseLoading error={error} />;
@@ -174,11 +173,6 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
       setBusy(false);
     }
   };
-  const setImportance = (importance: Importance) =>
-    void act(async () => {
-      await api.setImportance(id, importance);
-      setRated(true);
-    });
   const summarize = (event: FormEvent) => {
     event.preventDefault();
     void act(async () => {
@@ -205,7 +199,7 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
       <section className="card">
         <h2>중요도와 성적 비율</h2>
         <div className="inline-form">
-          <ImportancePicker value={course.info.importance} onChange={setImportance} disabled={busy} />
+          <CourseImportancePicker courseId={id} saved={course.info.importance} />
           <p className="muted">
             {course.info.grading.length === 0
               ? '성적 비율이 없습니다.'
@@ -214,14 +208,9 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
         </div>
         <p className="muted help">
           중요도가 높을수록 플래너가 시험 범위 한 단원에 시간을 더 주고 일찍 시작합니다. 시간이 모자라면 중요도가 낮은
-          과목일수록 더 많이 줄입니다.
+          과목일수록 더 많이 줄입니다. 계획이 있으면 중요도를 바꿀 때 바로 다시 짜고, 알림에서 한 번 되돌릴 수
+          있습니다.
         </p>
-        {rated && (
-          <p className="notice">
-            중요도를 저장했습니다. 계획이 어떻게 바뀌는지 <a href="#/planner/replan">다시 짜기</a>에서 비교하고
-            적용하세요.
-          </p>
-        )}
       </section>
 
       <section className="card">

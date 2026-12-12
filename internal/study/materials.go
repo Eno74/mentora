@@ -14,12 +14,19 @@ import (
 	"harness/internal/study/store"
 )
 
-// CreateCourse adds a course to the user's account.
-func (s *Service) CreateCourse(ctx context.Context, us *store.UserStore, name string) (store.Course, error) {
+// CreateCourse adds a course to the user's account, of the importance given
+// (1 to 5; 0 for the default).
+func (s *Service) CreateCourse(ctx context.Context, us *store.UserStore, name string, importance int) (store.Course, error) {
 	if name = cleanName(name, 100); name == "" {
 		return store.Course{}, problem(http.StatusBadRequest, "invalid_name", "A course needs a name.")
 	}
+	if importance != 0 && !validImportance(importance) {
+		return store.Course{}, invalidSyllabus("Importance is 1 to 5.")
+	}
 	c, err := us.CreateCourse(ctx, name)
+	if err == nil && importance != 0 && importance != store.DefaultImportance {
+		_, err = us.SetImportances(ctx, []store.CourseImportance{{CourseID: c.ID, Importance: importance}})
+	}
 	return c, storeError(err)
 }
 

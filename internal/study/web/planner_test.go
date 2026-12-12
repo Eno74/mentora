@@ -285,11 +285,13 @@ func TestTimetablePictureGoesToTheModelAsAPicture(t *testing.T) {
 	refused(t, "bob extracts", bob.do(http.MethodPost, fmt.Sprintf("/api/courses/%d/imports/%d/extract", course, id), map[string]string{"provider": "anthropic", "today": "2026-03-01"}), http.StatusNotFound, "not_found")
 }
 
-// A course's importance is set on its own, 1 to 5, by its owner only. When
-// two exams leave too little time, the proposal shows each course's share:
-// the more important one keeps more of what it asks for, and turning the
-// importance round shows the change against the saved plan.
-func TestImportanceSharesShortTime(t *testing.T) {
+// A course's importance is set by its owner only, 1 to 5. Before there is a
+// plan nothing is planned; once there is one, a change makes it again at once
+// and tells how each course's minutes moved, and when two exams leave too
+// little time the more important one keeps more of what it asks for. The
+// change can be undone once, keeping what was checked off since; another
+// replan ends the chance to undo.
+func TestImportanceReplansAndUndoes(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
 	major, minor := alice.course("Major"), alice.course("Minor")
@@ -304,29 +306,57 @@ func TestImportanceSharesShortTime(t *testing.T) {
 	time := map[string]any{"settings": store.PlannerSettings{DayStart: 9 * 60, DayEnd: 22 * 60, DailyMax: 120}, "blocks": []store.Block{}}
 	expect[any](t, alice.do(http.MethodPut, "/api/planner/time", time), http.StatusNoContent)
 
-	setImportance := func(course int64, importance int) *httptest.ResponseRecorder {
-		return alice.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/importance", course), map[string]int{"importance": importance})
+	type shift struct {
+		CourseID int64  `json:"course_id"`
+		Name     string `json:"name"`
+		Before   int    `json:"before"`
+		After    int    `json:"after"`
 	}
-	for _, bad := range []int{0, 6} {
-		refused(t, fmt.Sprint("importance ", bad), setImportance(minor, bad), http.StatusBadRequest, "invalid_syllabus")
+	type result struct {
+		Replanned bool    `json:"replanned"`
+		Courses   []shift `json:"courses"`
+	}
+	rate := func(c *client, courses ...store.CourseImportance) *httptest.ResponseRecorder {
+		return c.do(http.MethodPost, "/api/planner/importance", map[string]any{"courses": courses, "today": "2026-04-01", "now": 0})
+	}
+	undo := func() *httptest.ResponseRecorder {
+		return alice.do(http.MethodPost, "/api/planner/importance/undo", nil)
+	}
+	for name, courses := range map[string][]store.CourseImportance{
+		"importance 0": {{CourseID: minor, Importance: 0}},
+		"importance 6": {{CourseID: minor, Importance: 6}},
+		"no course":    {},
+		"twice":        {{CourseID: minor, Importance: 2}, {CourseID: minor, Importance: 4}},
+	} {
+		refused(t, name, rate(alice, courses...), http.StatusBadRequest, "invalid_syllabus")
 	}
 	bob := e.signIn("bob@example.com")
-	refused(t, "bob sets importance", bob.do(http.MethodPut, fmt.Sprintf("/api/courses/%d/importance", major), map[string]int{"importance": 1}), http.StatusNotFound, "not_found")
-	expect[any](t, setImportance(major, 5), http.StatusNoContent)
-	expect[any](t, setImportance(minor, 1), http.StatusNoContent)
+	refused(t, "bob sets importance", rate(bob, store.CourseImportance{CourseID: major, Importance: 1}), http.StatusNotFound, "not_found")
+	if r := expect[result](t, rate(alice, store.CourseImportance{CourseID: major, Importance: 5}, store.CourseImportance{CourseID: minor, Importance: 1}), http.StatusOK); r.Replanned {
+		t.Fatalf("planned without a plan: %+v", r)
+	}
+	refused(t, "undo without a replan", undo(), http.StatusNotFound, "not_found")
 
-	planner := expect[struct {
+	type planner struct {
 		Courses []struct {
 			ID         int64 `json:"id"`
 			Importance int   `json:"importance"`
 		} `json:"courses"`
-	}](t, alice.do(http.MethodGet, "/api/planner?from=2026-04-01&to=2026-04-06&today=2026-04-01", nil), http.StatusOK)
-	rated := map[int64]int{}
-	for _, c := range planner.Courses {
-		rated[c.ID] = c.Importance
+		Items []store.PlanItem `json:"items"`
 	}
-	if len(rated) != 2 || rated[major] != 5 || rated[minor] != 1 {
-		t.Fatalf("planner courses: %+v", planner.Courses)
+	look := func() (map[int64]int, map[string]bool) {
+		p := expect[planner](t, alice.do(http.MethodGet, "/api/planner?from=2026-04-01&to=2026-04-06&today=2026-04-01", nil), http.StatusOK)
+		rated, items := map[int64]int{}, map[string]bool{}
+		for _, c := range p.Courses {
+			rated[c.ID] = c.Importance
+		}
+		for _, i := range p.Items {
+			items[fmt.Sprintf("%s %s %d-%d done=%v", i.Task, i.Date, i.Start, i.End, i.Done)] = true
+		}
+		return rated, items
+	}
+	if rated, _ := look(); len(rated) != 2 || rated[major] != 5 || rated[minor] != 1 {
+		t.Fatalf("planner courses: %+v", rated)
 	}
 
 	type share struct {
@@ -357,12 +387,62 @@ func TestImportanceSharesShortTime(t *testing.T) {
 		a.Planned >= a.Wanted && b.Planned >= b.Wanted || a.Planned*b.Wanted <= b.Planned*a.Wanted {
 		t.Fatalf("shares at 5 and 1: %+v", first)
 	}
+	_, firstPlan := look()
 
-	expect[any](t, setImportance(major, 1), http.StatusNoContent)
-	expect[any](t, setImportance(minor, 5), http.StatusNoContent)
-	swapped := shares(expect[proposal](t, alice.do(http.MethodPost, "/api/planner/propose", today), http.StatusOK))
-	if a, b := swapped[major], swapped[minor]; a.Importance != 1 || b.Importance != 5 || a.Wanted != 180 || b.Wanted != 360 ||
-		a.Saved != first[major].Planned || b.Saved != first[minor].Planned || a.Planned >= a.Saved || b.Planned <= b.Saved {
-		t.Fatalf("shares after swapping: %+v, saved plan %+v", swapped, first)
+	// Turned round, the plan is made again at once.
+	swapped := expect[result](t, rate(alice, store.CourseImportance{CourseID: major, Importance: 1}, store.CourseImportance{CourseID: minor, Importance: 5}), http.StatusOK)
+	moved := map[int64]shift{}
+	for _, c := range swapped.Courses {
+		moved[c.CourseID] = c
 	}
+	if a, b := moved[major], moved[minor]; !swapped.Replanned || a.Name != "Major" || a.Before != first[major].Planned || a.After >= a.Before ||
+		b.Before != first[minor].Planned || b.After <= b.Before {
+		t.Fatalf("after swapping: %+v, first plan %+v", swapped, first)
+	}
+	now := shares(expect[proposal](t, alice.do(http.MethodPost, "/api/planner/propose", today), http.StatusOK))
+	if a, b := now[major], now[minor]; a.Importance != 1 || b.Importance != 5 || a.Saved != moved[major].After || b.Saved != moved[minor].After {
+		t.Fatalf("the saved plan after swapping: %+v, %+v", now, swapped)
+	}
+
+	// A unit checked off after the change stays done when it is undone; the rest is the plan from before.
+	p := expect[planner](t, alice.do(http.MethodGet, "/api/planner?from=2026-04-01&to=2026-04-06&today=2026-04-01", nil), http.StatusOK)
+	doneItem := p.Items[0]
+	expect[any](t, alice.do(http.MethodPost, fmt.Sprintf("/api/plan-items/%d/done", doneItem.ID), map[string]bool{"done": true}), http.StatusNoContent)
+	expect[any](t, undo(), http.StatusNoContent)
+	rated, plan := look()
+	if rated[major] != 5 || rated[minor] != 1 {
+		t.Fatalf("importance after undoing: %+v", rated)
+	}
+	want := map[string]bool{}
+	for k := range firstPlan {
+		if !strings.HasPrefix(k, doneItem.Task+" ") {
+			want[k] = true
+		}
+	}
+	for _, i := range p.Items {
+		if i.Task == doneItem.Task {
+			want[fmt.Sprintf("%s %s %d-%d done=true", i.Task, i.Date, i.Start, i.End)] = true
+		}
+	}
+	if fmt.Sprint(plan) != fmt.Sprint(want) {
+		t.Fatalf("the plan after undoing:\n%v\nwant\n%v", plan, want)
+	}
+	refused(t, "undo twice", undo(), http.StatusNotFound, "not_found")
+
+	// The same importance again leaves the plan; a change followed by another replan cannot be undone.
+	if r := expect[result](t, rate(alice, store.CourseImportance{CourseID: major, Importance: 5}), http.StatusOK); r.Replanned {
+		t.Fatalf("replanned for nothing: %+v", r)
+	}
+	if r := expect[result](t, rate(alice, store.CourseImportance{CourseID: major, Importance: 3}), http.StatusOK); !r.Replanned {
+		t.Fatalf("not replanned: %+v", r)
+	}
+	expect[proposal](t, alice.do(http.MethodPost, "/api/planner/apply", today), http.StatusOK)
+	refused(t, "undo after another replan", undo(), http.StatusNotFound, "not_found")
+
+	// A new course can be given its importance as it is made.
+	rated4 := expect[courseView](t, alice.do(http.MethodPost, "/api/courses", map[string]any{"name": "Rated", "importance": 4}), http.StatusCreated).ID
+	if rated, _ := look(); rated[rated4] != 4 {
+		t.Fatalf("the new course: %+v", rated)
+	}
+	refused(t, "a new course of importance 9", alice.do(http.MethodPost, "/api/courses", map[string]any{"name": "Bad", "importance": 9}), http.StatusBadRequest, "invalid_syllabus")
 }

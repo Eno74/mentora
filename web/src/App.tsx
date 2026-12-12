@@ -12,6 +12,7 @@ import {
   SidebarFold,
   SidebarSlot,
 } from './lib/shell.tsx';
+import { ImportanceNotice } from './lib/ImportanceNotice.tsx';
 import { UndoDeletes } from './lib/MaterialMenu.tsx';
 import { DropOverlay, UploadPanel } from './lib/Uploads.tsx';
 import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
@@ -220,6 +221,7 @@ export default function App() {
       />
       <UploadPanel onInbox={route.page === 'inbox'} />
       <UndoDeletes />
+      <ImportanceNotice />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { useImportanceRefresh } from '../lib/ImportanceNotice.tsx';
 import { isActive, problemText } from '../lib/messages.ts';
 import type { CourseHomeDetail, StoredKey } from '../lib/model.ts';
 
@@ -24,6 +25,7 @@ export function useCourseDetail(id: number) {
     void refresh();
     api.keys().then(setKeys, () => {});
   }, [refresh]);
+  useImportanceRefresh(refresh);
 
   const active = course?.jobs.some(isActive) ?? false;
   useEffect(() => {

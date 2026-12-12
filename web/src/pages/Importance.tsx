@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { importanceChanges, usePickedImportance } from '../lib/ImportanceNotice.tsx';
 import type { Importance } from '../lib/model.ts';
 
 /**
@@ -19,6 +20,23 @@ const LEVELS: Importance[] = [1, 2, 3, 4, 5];
 export function importanceText(importance: Importance): string {
   const level = IMPORTANCE[importance];
   return `${level.label} · 단원당 ${level.unit}분, 시험 ${level.days}일 전부터`;
+}
+
+/**
+ * The picker of a saved course: a pick is saved a moment after the last click, and a plan the student has is made
+ * again at once (see lib/importanceChanges.ts). `saved` is the importance the page loaded.
+ */
+export function CourseImportancePicker({
+  courseId,
+  saved,
+  legend,
+}: {
+  courseId: number;
+  saved: Importance;
+  legend?: string;
+}) {
+  const value = usePickedImportance(courseId, saved);
+  return <ImportancePicker legend={legend} value={value} onChange={(n) => importanceChanges.set(courseId, n)} />;
 }
 
 /** Five dots to rate a course from 1 to 5, with what the rating asks of the planner. */

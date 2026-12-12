@@ -65,19 +65,28 @@ func (s *Server) applySyllabus(w http.ResponseWriter, r *http.Request, a account
 	writeJSON(w, http.StatusOK, out)
 }
 
+// setImportance records the importance of courses and, when there is a plan,
+// makes it again at once.
 func (s *Server) setImportance(w http.ResponseWriter, r *http.Request, a account) {
-	id, ok := pathID(w, r, "id")
-	if !ok {
-		return
-	}
 	var in struct {
-		Importance int `json:"importance"`
+		Courses []store.CourseImportance `json:"courses"`
+		Today   string                   `json:"today"`
+		Now     int                      `json:"now"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.svc.SetImportance(r.Context(), a.us, id, in.Importance); err != nil {
+	out, err := s.svc.SetImportance(r.Context(), a.us, in.Courses, in.Today, in.Now)
+	if err != nil {
 		fail(w, "set importance", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) undoImportance(w http.ResponseWriter, r *http.Request, a account) {
+	if err := s.svc.UndoImportance(r.Context(), a.us); err != nil {
+		fail(w, "undo importance", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

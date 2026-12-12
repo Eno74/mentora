@@ -87,7 +87,7 @@ var syncedTables = []string{"courses", "materials", "jobs",
 // later migrations added to them) in the order a pull inserts them (a row
 // before the rows that refer to it), with their columns besides user_id.
 // Uploads waiting to be read (course_imports) or sorted (inbox_items), and the undo of the last
-// automatic sorting (organize_undo), stay on the device.
+// automatic sorting (organize_undo) and of the last importance change (plan_undo), stay on the device.
 var migratedTables = []struct{ name, columns string }{
 	{"course_info", "course_id, code, professor, overview, textbook, importance, grading, meetings, updated_at"},
 	{"course_weeks", "course_id, week, date, topic, question, material_ids"},
@@ -390,7 +390,7 @@ func (s *Syncer) snapshot(ctx context.Context) (string, syncState, error) {
 		stmts := []string{
 			`DELETE FROM sessions`, `DELETE FROM api_tokens`, `DELETE FROM provider_keys`,
 			`DELETE FROM jobs WHERE status NOT IN ('done', 'failed')`,
-			`DELETE FROM course_imports`, `DELETE FROM inbox_items`, `DELETE FROM organize_undo`,
+			`DELETE FROM course_imports`, `DELETE FROM inbox_items`, `DELETE FROM organize_undo`, `DELETE FROM plan_undo`,
 		}
 		for _, table := range syncedTables {
 			for _, event := range []string{"insert", "update", "delete"} {

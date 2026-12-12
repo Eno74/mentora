@@ -301,6 +301,87 @@ func (s *Service) ApplyPlan(ctx context.Context, us *store.UserStore, today stri
 	return p, err
 }
 
+// ImportanceResult is what changing the importance of courses did to the
+// plan: whether it was made again, and the courses whose minutes of work not
+// done yet moved.
+type ImportanceResult struct {
+	Replanned bool              `json:"replanned"`
+	Courses   []ImportanceShift `json:"courses"`
+}
+
+// ImportanceShift is one course's minutes of work not done yet in the plan
+// before and after an importance change.
+type ImportanceShift struct {
+	CourseID int64  `json:"course_id"`
+	Name     string `json:"name"`
+	Before   int    `json:"before"`
+	After    int    `json:"after"`
+}
+
+// SetImportance records how much courses matter, 1 to 5, and when the
+// student has a plan, makes it again from today at once so the time follows
+// (what is checked off stays done, as in any replan). The plan it replaced
+// can be put back once with UndoImportance. Changes that leave every course
+// as it was do not touch the plan. today and now are as for ProposePlan.
+func (s *Service) SetImportance(ctx context.Context, us *store.UserStore, changes []store.CourseImportance, today string, now int) (ImportanceResult, error) {
+	out := ImportanceResult{Courses: []ImportanceShift{}}
+	if len(changes) == 0 || len(changes) > store.MaxCourses {
+		return out, invalidSyllabus("Give the importance of 1 to %d courses.", store.MaxCourses)
+	}
+	if _, ok := planner.ParseDay(today); !ok || now < 0 || now > 24*60 {
+		return out, problem(http.StatusBadRequest, "invalid_request", "today must be YYYY-MM-DD and now the minutes of the day.")
+	}
+	seen := map[int64]bool{}
+	for _, c := range changes {
+		if !validImportance(c.Importance) {
+			return out, invalidSyllabus("Importance is 1 to 5.")
+		}
+		if seen[c.CourseID] {
+			return out, invalidSyllabus("A course is given twice.")
+		}
+		seen[c.CourseID] = true
+	}
+	before, err := us.SetImportances(ctx, changes)
+	if err != nil {
+		return out, storeError(err)
+	}
+	if slices.Equal(before, changes) {
+		return out, nil
+	}
+	state, err := us.PlanState(ctx, today)
+	if err != nil || state.BuiltOn == "" {
+		return out, err // no plan yet: the planner screen shows the first one before saving it
+	}
+	p, err := s.ProposePlan(ctx, us, today, now)
+	if err != nil {
+		return out, err
+	}
+	if err := us.ReplacePlanForImportance(ctx, today, p.Items, p.Unplaced, before); err != nil {
+		return out, err
+	}
+	out.Replanned = true
+	courses, err := us.Courses(ctx)
+	if err != nil {
+		return out, err
+	}
+	names := map[int64]string{}
+	for _, c := range courses {
+		names[c.ID] = c.Name
+	}
+	for _, c := range p.Courses {
+		if c.Saved != c.Planned {
+			out.Courses = append(out.Courses, ImportanceShift{CourseID: c.CourseID, Name: names[c.CourseID], Before: c.Saved, After: c.Planned})
+		}
+	}
+	return out, nil
+}
+
+// UndoImportance puts back the importance of the courses and the plan from
+// before the last importance change, once; see store.UserStore.UndoImportance.
+func (s *Service) UndoImportance(ctx context.Context, us *store.UserStore) error {
+	return storeError(us.UndoImportance(ctx))
+}
+
 // SaveTime stores the student's planner settings and blocked times.
 func (s *Service) SaveTime(ctx context.Context, us *store.UserStore, settings store.PlannerSettings, blocks []store.Block) error {
 	if settings.DayStart < 0 || settings.DayEnd > 24*60 || settings.DayEnd-settings.DayStart < 60 || settings.DailyMax < 30 || settings.DailyMax > 16*60 {

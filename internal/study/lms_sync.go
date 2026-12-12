@@ -495,7 +495,7 @@ func (s *Service) linkLMSCourse(ctx context.Context, us *store.UserStore, c stor
 		id = m.match(c)
 	}
 	if id == 0 {
-		created, err := s.CreateCourse(ctx, us, c.Name)
+		created, err := s.CreateCourse(ctx, us, c.Name, 0)
 		if err != nil {
 			return 0, err
 		}

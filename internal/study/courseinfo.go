@@ -318,14 +318,6 @@ func (s *Service) ApplySyllabus(ctx context.Context, us *store.UserStore, course
 	return out, storeError(err)
 }
 
-// SetImportance records how much a course matters to the student, 1 to 5.
-func (s *Service) SetImportance(ctx context.Context, us *store.UserStore, courseID int64, importance int) error {
-	if !validImportance(importance) {
-		return invalidSyllabus("Importance is 1 to 5.")
-	}
-	return storeError(us.SetImportance(ctx, courseID, importance))
-}
-
 // DecideChange accepts or rejects a date change.
 func (s *Service) DecideChange(ctx context.Context, us *store.UserStore, id int64, accept bool) error {
 	_, err := us.DecideChange(ctx, id, accept)
