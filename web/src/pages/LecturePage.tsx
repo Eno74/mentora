@@ -73,10 +73,6 @@ const POLL_MS = 2000;
  */
 const SPLIT_MIN_WIDTH = 960;
 const CHAT_CLOSED_KEY = 'mentora.chat.closed';
-/** The lecture area fills the window below its header, but never gets shorter than this. */
-const LECTURE_MIN_HEIGHT = 384;
-/** Room left under the lecture area, in pixels. */
-const LECTURE_BOTTOM_GAP = 16;
 /** How long the reader has to stay put before the reading place is sent. */
 const PLACE_SAVE_MS = 3000;
 /** Steps of the arrow keys on a bar, in pixels (with Shift: the big step). */
@@ -368,30 +364,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     observer.observe(main);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [loaded]);
-
-  // The PDF, the note and the bar between them share one height: from the top of the lecture area to the bottom of
-  // the window, so their tops and bottoms line up and each scrolls inside itself. The docked chat is fixed to the
-  // right edge and as tall as the window, whatever the header above the lecture.
-  useLayoutEffect(() => {
-    const box = layout.current;
-    const el = area.current;
-    const main = lecture.current;
-    if (!loaded || !box || !el || !main) return;
-    const measure = () => {
-      const top = el.getBoundingClientRect().top + window.scrollY;
-      const height = Math.max(LECTURE_MIN_HEIGHT, window.innerHeight - top - LECTURE_BOTTOM_GAP);
-      box.style.setProperty('--lecture-h', `${Math.round(height)}px`);
-    };
-    measure();
-    // The header above the lecture can change height (a longer title, an error); the window can change size.
-    const observer = new ResizeObserver(measure);
-    observer.observe(main);
-    window.addEventListener('resize', measure);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-    };
   }, [loaded]);
 
   const switchTo = useCallback(
@@ -742,29 +714,15 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               <span>메뉴·쪽 목록</span>
             </button>
           )}
+          <h1 className="lecture-title">{note?.title || material.name}</h1>
           <p className="crumb">
-            <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name} / {state.page}쪽
+            <a href={`#/courses/${material.course_id}`}>{material.course_name}</a> / {material.name}
           </p>
-        </div>
-        <div className="title-row">
-          <h1>{note?.title || material.name}</h1>
-          <div className="actions">
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
-            >
-              {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
-            </button>
-            {/* Hidden, not removed, while the chat is open: closing the chat gives the focus back to it. */}
-            <button type="button" className="button" hidden={chatOpen} onClick={() => setChatOpen(true)}>
-              AI 대화 열기
-            </button>
-          </div>
         </div>
         {error && <p className="error">{error}</p>}
 
-        <div className="lecture-tools">
+        {/* One thin bar stays at the top while the page scrolls; the title row above it scrolls away. */}
+        <div className="lecture-bar">
           <div className="lecture-tabs" role="tablist" aria-label="보기">
             <button
               type="button"
@@ -791,9 +749,55 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               <span>나란히 보기</span>
             </label>
           )}
+          {material.pages > 1 && (
+            <fieldset className="lecture-pager" aria-label="쪽 이동">
+              <button
+                type="button"
+                className="button button-quiet"
+                aria-label="이전 쪽"
+                disabled={state.page <= 1}
+                onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
+              >
+                ‹
+              </button>
+              <span>
+                {state.page} / {material.pages}쪽
+              </span>
+              <button
+                type="button"
+                className="button button-quiet"
+                aria-label="다음 쪽"
+                disabled={state.page >= material.pages}
+                onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
+              >
+                ›
+              </button>
+            </fieldset>
+          )}
+          {material.kind === 'pdf' && showPdf && (
+            <button
+              type="button"
+              className="button button-quiet"
+              aria-pressed={regionMode}
+              onClick={() => setRegionMode((on) => !on)}
+            >
+              {regionMode ? '영역 선택 끄기' : '영역 선택'}
+            </button>
+          )}
           <span className="muted lecture-hint">
             <kbd>Tab</kbd> 원문 ↔ 노트
           </span>
+          <button
+            type="button"
+            className="button button-primary lecture-switch"
+            onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
+          >
+            {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
+          </button>
+          {/* Hidden, not removed, while the chat is open: closing the chat gives the focus back to it. */}
+          <button type="button" className="button" hidden={chatOpen} onClick={() => setChatOpen(true)}>
+            AI 대화 열기
+          </button>
         </div>
 
         <div
@@ -812,22 +816,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onWheel={() => dispatch({ type: 'lead', view: 'pdf' })}
             onFocus={() => dispatch({ type: 'lead', view: 'pdf' })}
           >
-            <div className="title-row">
+            <div className="lecture-side-head">
               <h2>{original}</h2>
-              {material.kind === 'pdf' && (
-                <button
-                  type="button"
-                  className="button"
-                  aria-pressed={regionMode}
-                  onClick={() => setRegionMode((on) => !on)}
-                >
-                  {regionMode ? '영역 선택 끄기' : '영역 선택'}
-                </button>
-              )}
+              <span className="muted">{regionMode ? '질문할 부분을 끌어서 고르세요.' : material.name}</span>
             </div>
-            <p className="muted">
-              {material.name} · {state.page} / {material.pages}쪽{regionMode && ' · 질문할 부분을 끌어서 고르세요.'}
-            </p>
             <PdfStateNotice material={material} refresh={loadMaterial} />
             {material.kind === 'pdf' ? (
               <PdfView
@@ -889,8 +881,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onWheel={() => dispatch({ type: 'lead', view: 'note' })}
             onFocus={() => dispatch({ type: 'lead', view: 'note' })}
           >
-            <h2>정리 노트</h2>
-            {classProgress && <p className="muted">수업 진도: {classProgress}</p>}
+            <div className="lecture-side-head">
+              <h2>정리 노트</h2>
+              {classProgress && <span className="muted">수업 진도: {classProgress}</span>}
+            </div>
             <NoteControls
               material={material}
               note={note}
