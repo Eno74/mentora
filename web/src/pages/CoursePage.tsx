@@ -78,7 +78,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
       </p>
       <CourseHero course={course} />
       <CourseNav id={id} current="home">
-        <button type="button" className="button button-primary add-button" onClick={() => setAdding('material')}>
+        <button type="button" className="button button-primary add-button" onClick={() => setAdding('many')}>
           <Glyph name="plus" />
           <span className="add-label">추가</span>
         </button>

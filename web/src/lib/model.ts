@@ -30,7 +30,11 @@ export interface Config {
   /** True when the page runs in the desktop app, against its own local backend. */
   desktop: boolean;
   upload_mb: number;
+  /** The largest text or transcript file. */
+  text_mb: number;
   pdf_pages: number;
+  /** How many files one drop may hold. */
+  inbox_files: number;
   materials_per_job: number;
   /** A class transcript: the largest file, and how many PDFs it may be paired with. */
   transcript_mb: number;
@@ -669,6 +673,95 @@ export interface MemoryInput {
   kind: MemoryKind;
   text: string;
   enabled: boolean;
+}
+
+/** What a dropped file is: lecture material, a class transcript, a syllabus or a timetable picture. */
+export type InboxKind = 'material' | 'transcript' | 'syllabus' | 'timetable';
+
+/** Who settled a value of a waiting upload: the student, the rules, a model, or nobody yet (''). */
+export type InboxBy = 'user' | 'rule' | 'model' | '';
+
+/** A dropped file as the server received it. */
+export interface InboxUpload {
+  id: number;
+  name: string;
+  format: string;
+  kind: InboxKind;
+}
+
+/**
+ * A dropped file waiting to be applied, with where it seems to go. A course, week or material of 0 is not known;
+ * `confidence` runs from 0 to 1 and the list comes least sure first.
+ */
+export interface InboxItem {
+  id: number;
+  name: string;
+  format: 'pdf' | 'text' | 'srt' | 'vtt' | 'image';
+  size: number;
+  pages: number;
+  /** The kinds the file may be, for the student to choose from. */
+  kinds: InboxKind[];
+  kind: InboxKind;
+  kind_by: InboxBy;
+  course_id: number;
+  course_by: InboxBy;
+  week: number;
+  week_by: InboxBy;
+  /** A transcript's lecture PDF: a material of the course, or a file waiting here (pair_item_id). */
+  material_id: number;
+  pair_item_id: number;
+  material_by: InboxBy;
+  reason: string;
+  confidence: number;
+  /** The course has no week table yet. */
+  no_week_table: boolean;
+  /** When a transcript was recorded, "YYYY-MM-DD HH:MM" or a date. */
+  taken_at: string;
+  created_at: number;
+}
+
+export interface InboxWeek {
+  week: number;
+  date: string;
+  topic: string;
+}
+
+export interface InboxCourse {
+  id: number;
+  name: string;
+  weeks: InboxWeek[];
+  /** The week table comes from a syllabus waiting here, not yet read for real. */
+  from_syllabus: boolean;
+  /** The course's PDFs a transcript may go with. */
+  materials: { id: number; name: string; week: number }[];
+}
+
+export interface Inbox {
+  items: InboxItem[];
+  courses: InboxCourse[];
+  /** The latest sorting job. */
+  job: Job | null;
+}
+
+/** The student's correction: '' kind, 0 course or material and week -1 leave that to the guess; week 0 is no week. */
+export interface InboxChoice {
+  kind: InboxKind | '';
+  course_id: number;
+  week: number;
+  material_id: number;
+}
+
+/** What applying one upload did, or why it did not (code). */
+export interface InboxResult {
+  id: number;
+  ok: boolean;
+  code?: string;
+  kind: InboxKind;
+  course_id: number;
+  material_id?: number;
+  transcript_id?: number;
+  /** The syllabus reading a syllabus or timetable picture started. */
+  job_id?: number;
 }
 
 /** One line of an answer's stream. */

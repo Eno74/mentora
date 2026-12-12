@@ -20,6 +20,8 @@ export type Route =
   | { page: 'calendar' }
   | { page: 'time' }
   | { page: 'settings' }
+  /** Dropped files waiting to be confirmed and applied. */
+  | { page: 'inbox' }
   | { page: 'missing' };
 
 const ID = /^[1-9]\d{0,15}$/;
@@ -31,6 +33,7 @@ export function parseRoute(hash: string): Route {
   if (head === undefined) return { page: 'courses' };
   if (rawId === undefined) {
     if (head === 'settings') return { page: 'settings' };
+    if (head === 'inbox') return { page: 'inbox' };
     if (head === 'planner') return { page: 'planner' };
     if (head === 'calendar') return { page: 'calendar' };
     if (head === 'timetable') return { page: 'timetable' };

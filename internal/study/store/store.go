@@ -336,6 +336,7 @@ type NewMaterial struct {
 	Chars     int
 	Tokens    int
 	Text      string
+	SHA256    string // hex, of the original
 }
 
 const materialColumns = `id, course_id, name, kind, size, pages, text_pages, chars, tokens, created_at`
@@ -352,30 +353,39 @@ func scanMaterial(row interface{ Scan(...any) error }, extra ...any) (Material, 
 func (u *UserStore) AddMaterial(ctx context.Context, courseID int64, m NewMaterial) (Material, error) {
 	var out Material
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
-		var count int
-		var stored int64
-		// Read off the course's own row: no row at all means the course is not this user's.
-		err := tx.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM materials m WHERE m.user_id = c.user_id AND m.course_id = c.id),
-			(SELECT COALESCE(SUM(size), 0) FROM materials m WHERE m.user_id = c.user_id)
-			FROM courses c WHERE c.user_id = ?1 AND c.id = ?2`, courseID).Scan(&count, &stored)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if count >= MaxMaterialsPerCourse {
-			return ErrLimit
-		}
-		if stored+m.Size > MaxAccountBytes {
-			return ErrFull
-		}
-		out, err = scanMaterial(tx.QueryRow(ctx, `INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, created_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING `+materialColumns,
-			courseID, m.Name, m.Kind, m.File, m.Size, m.Pages, m.TextPages, m.Chars, m.Tokens, m.Text, now()))
+		var err error
+		out, err = insertMaterial(ctx, tx, courseID, m)
 		return err
 	})
 	return out, err
+}
+
+// storedBytes is what the user's uploads take on disk: materials and files
+// waiting to be sorted.
+const storedBytes = `(SELECT COALESCE(SUM(size), 0) FROM materials WHERE user_id = ?1) + (SELECT COALESCE(SUM(size), 0) FROM inbox_items WHERE user_id = ?1)`
+
+// insertMaterial adds a material to the course inside tx.
+func insertMaterial(ctx context.Context, tx tenant.DB, courseID int64, m NewMaterial) (Material, error) {
+	var count int
+	var stored int64
+	// Read off the course's own row: no row at all means the course is not this user's.
+	err := tx.QueryRow(ctx, `SELECT (SELECT COUNT(*) FROM materials m WHERE m.user_id = c.user_id AND m.course_id = c.id), `+storedBytes+`
+		FROM courses c WHERE c.user_id = ?1 AND c.id = ?2`, courseID).Scan(&count, &stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Material{}, ErrNotFound
+	}
+	if err != nil {
+		return Material{}, err
+	}
+	if count >= MaxMaterialsPerCourse {
+		return Material{}, ErrLimit
+	}
+	if stored+m.Size > MaxAccountBytes {
+		return Material{}, ErrFull
+	}
+	return scanMaterial(tx.QueryRow(ctx, `INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, sha256, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING `+materialColumns,
+		courseID, m.Name, m.Kind, m.File, m.Size, m.Pages, m.TextPages, m.Chars, m.Tokens, m.Text, m.SHA256, now()))
 }
 
 // Materials lists the materials of the user's course, oldest first.

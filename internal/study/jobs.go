@@ -32,6 +32,8 @@ type JobInput struct {
 	NoteID int64 `json:"note_id,omitempty"`
 	// TranscriptID is the transcript a TranscriptMap job places.
 	TranscriptID int64 `json:"transcript_id,omitempty"`
+	// InboxIDs are the waiting uploads an InboxSort job asks about.
+	InboxIDs []int64 `json:"inbox_ids,omitempty"`
 }
 
 // JobOutput is the stored result of a finished job.
@@ -113,6 +115,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	handlers[LectureNote.Name] = s.runLectureNote
 	handlers[TranscriptMap.Name] = s.runTranscriptMap
 	s.lmsHandlers(handlers)
+	handlers[InboxSort.Name] = s.runInboxSort
 	return handlers
 }
 

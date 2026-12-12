@@ -2,6 +2,8 @@ package study
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -137,7 +139,9 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 	if total > MaxTranscriptPages {
 		return store.Transcript{}, problem(http.StatusUnprocessableEntity, "transcript_too_many_pages", "The materials of one transcript may have at most %d pages together.", MaxTranscriptPages)
 	}
-	file := &countingReader{r: io.LimitReader(upload, MaxTranscriptBytes+1)}
+	// The hash of the file, to skip it when it is uploaded again.
+	sum := sha256.New()
+	file := &countingReader{r: io.TeeReader(io.LimitReader(upload, MaxTranscriptBytes+1), sum)}
 	format, segments, err := transcript.Parse(file)
 	switch {
 	case file.n > MaxTranscriptBytes:
@@ -160,7 +164,8 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 		return store.Transcript{}, problem(http.StatusUnprocessableEntity, "transcript_too_long", "The transcript is too long. Split it by class.")
 	}
 	placed := transcript.Match(materialPages(materials), paragraphs)
-	keep := store.NewTranscript{Materials: materialIDs, Name: displayName(filename), Format: string(format), RollCalls: names.Stretches, Names: names.Names, Masked: names.Masked}
+	keep := store.NewTranscript{Materials: materialIDs, Name: displayName(filename), Format: string(format), RollCalls: names.Stretches, Names: names.Names, Masked: names.Masked,
+		SHA256: hex.EncodeToString(sum.Sum(nil))}
 	keep.Paragraphs = make([]store.TranscriptParagraph, len(paragraphs))
 	for i, p := range paragraphs {
 		at := placed[i]

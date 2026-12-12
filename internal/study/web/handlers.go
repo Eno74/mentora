@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,10 +31,13 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		// DevLogin is true only in a build with the "dev" tag.
 		DevLogin bool `json:"dev_login"`
 		// Desktop is true when this is the desktop app's own backend.
-		Desktop         bool `json:"desktop"`
-		UploadMB        int  `json:"upload_mb"`
-		PDFPages        int  `json:"pdf_pages"`
-		MaterialsPerJob int  `json:"materials_per_job"`
+		Desktop  bool `json:"desktop"`
+		UploadMB int  `json:"upload_mb"`
+		TextMB   int  `json:"text_mb"`
+		PDFPages int  `json:"pdf_pages"`
+		// InboxFiles is how many files one drop may hold.
+		InboxFiles      int `json:"inbox_files"`
+		MaterialsPerJob int `json:"materials_per_job"`
 		// TranscriptMB and TranscriptMaterials bound a class transcript: its
 		// file, and the PDFs it may be paired with.
 		TranscriptMB        int `json:"transcript_mb"`
@@ -43,7 +47,9 @@ func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) {
 		DevLogin:        devRoutes != nil,
 		Desktop:         s.cfg.Desktop != nil,
 		UploadMB:        study.MaxUploadBytes >> 20,
+		TextMB:          study.MaxTextBytes >> 20,
 		PDFPages:        study.MaxPDFPages,
+		InboxFiles:      study.MaxInboxFiles,
 		MaterialsPerJob: study.MaxMaterialsPerJob,
 
 		TranscriptMB:        study.MaxTranscriptBytes >> 20,
@@ -489,11 +495,15 @@ func (s *Server) widgetRecent(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	us := s.svc.Store.ForUser(user.ID)
-	jobs, err := s.svc.Queue.ForUser(user.ID).List(r.Context(), "", true, limit)
+	// Room for sorting jobs among the last results, which are left out below.
+	jobs, err := s.svc.Queue.ForUser(user.ID).List(r.Context(), "", true, limit+20)
 	if err != nil {
 		fail(w, "list results", err)
 		return
 	}
+	// Sorting uploads is no result to show.
+	jobs = slices.DeleteFunc(jobs, func(j queue.Job) bool { return j.Kind == study.InboxSort.Name })
+	jobs = jobs[:min(len(jobs), limit)]
 	courses, err := us.Courses(r.Context())
 	if err != nil {
 		fail(w, "list courses", err)

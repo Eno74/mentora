@@ -58,6 +58,15 @@ export function PlannerIcon() {
   );
 }
 
+export function InboxIcon() {
+  return (
+    <svg className="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
+      <path d="M3 11.5 5 4.5h10l2 7v4a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 15.5z" />
+      <path d="M3 11.5h4l1 2h4l1-2h4" />
+    </svg>
+  );
+}
+
 export function SettingsIcon() {
   return (
     <svg className="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" {...stroke}>

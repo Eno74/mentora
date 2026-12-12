@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path"
 	"strings"
 
@@ -47,7 +48,7 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 	if _, err := us.Course(ctx, courseID); err != nil {
 		return store.Material{}, storeError(err)
 	}
-	temp, size, err := s.Files.receive(upload, MaxUploadBytes)
+	temp, size, sum, err := s.Files.receive(upload, MaxUploadBytes)
 	if errors.Is(err, errUpload) {
 		return store.Material{}, problem(http.StatusBadRequest, "upload_failed", "The upload did not arrive completely.")
 	}
@@ -75,22 +76,9 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 	if !ok {
 		return store.Material{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF and plain text or Markdown files can be uploaded.")
 	}
-	var doc extract.Document
-	switch kind {
-	case extract.KindPDF:
-		doc, err = extract.PDF(ctx, file, extract.Limits{MaxPages: MaxPDFPages, MaxChars: MaxChars, Timeout: ExtractTimeout})
-	case extract.KindText:
-		if size > MaxTextBytes {
-			return store.Material{}, problem(http.StatusRequestEntityTooLarge, "too_large", "A text file may be at most %d MB.", MaxTextBytes>>20)
-		}
-		data := make([]byte, size)
-		if _, err := file.ReadAt(data, 0); err != nil {
-			return store.Material{}, err
-		}
-		doc, err = extract.Text(data, MaxChars)
-	}
+	doc, err := readDocument(ctx, file, kind, size)
 	if err != nil {
-		return store.Material{}, extractError(err)
+		return store.Material{}, err
 	}
 	stored, err := s.Files.keep(temp)
 	if err != nil {
@@ -107,12 +95,37 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 		Chars:     doc.Chars,
 		Tokens:    llm.EstimateTokens(doc.Text),
 		Text:      doc.Text,
+		SHA256:    sum,
 	})
 	if err != nil {
 		s.Files.remove(stored)
 		return store.Material{}, storeError(err)
 	}
 	return m, nil
+}
+
+// readDocument takes the text out of an upload of the kind Sniff found, with
+// the limits of a material, and words a refusal.
+func readDocument(ctx context.Context, file *os.File, kind extract.Kind, size int64) (extract.Document, error) {
+	var doc extract.Document
+	var err error
+	switch kind {
+	case extract.KindPDF:
+		doc, err = extract.PDF(ctx, file, extract.Limits{MaxPages: MaxPDFPages, MaxChars: MaxChars, Timeout: ExtractTimeout})
+	case extract.KindText:
+		if size > MaxTextBytes {
+			return doc, problem(http.StatusRequestEntityTooLarge, "too_large", "A text file may be at most %d MB.", MaxTextBytes>>20)
+		}
+		data := make([]byte, size)
+		if _, err := file.ReadAt(data, 0); err != nil {
+			return doc, err
+		}
+		doc, err = extract.Text(data, MaxChars)
+	}
+	if err != nil {
+		return doc, extractError(err)
+	}
+	return doc, nil
 }
 
 // extractError words each way a file can be refused. A document without text
