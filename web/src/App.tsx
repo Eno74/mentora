@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
 import type { Account, Config } from './lib/model.ts';
 import { parseRoute, type Route } from './lib/route.ts';
-import { CoursesIcon, LogoMark, PlannerIcon, SettingsIcon, SidebarSlot } from './lib/shell.tsx';
+import { CoursesIcon, LogoMark, PanelIcon, PlannerIcon, SettingsIcon, SidebarFold, SidebarSlot } from './lib/shell.tsx';
 import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
@@ -35,6 +35,8 @@ export default function App() {
   const [unreachable, setUnreachable] = useState(false);
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  // The lecture opens with the sidebar folded away; it stays open once opened, until the next address.
+  const [sideOpen, setSideOpen] = useState(false);
 
   const loadAccount = useCallback(async () => {
     try {
@@ -57,7 +59,10 @@ export default function App() {
   }, [loadAccount]);
 
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute(window.location.hash));
+    const onHash = () => {
+      setRoute(parseRoute(window.location.hash));
+      setSideOpen(false);
+    };
     // Any request answered 401 means the session ended (expired, or signed out in another tab).
     const onSignedOut = () => {
       setCsrfToken('');
@@ -108,11 +113,13 @@ export default function App() {
     return <SignInPage config={config} onSignedIn={loadAccount} />;
   }
 
+  const lecture = route.page === 'material';
+  const folded = lecture && !sideOpen;
   const pageClass =
     route.page === 'material' ? 'page page-wide' : BROAD_PAGES.includes(route.page) ? 'page page-broad' : 'page';
 
   return (
-    <div className="app">
+    <div className={folded ? 'app side-folded' : 'app'}>
       {/* A sidebar on a wide screen, a bar over the page on a narrow one. */}
       <header className="sidebar">
         <a className="brand" href="#/">
@@ -133,6 +140,12 @@ export default function App() {
             <span>설정</span>
           </a>
         </nav>
+        {lecture && (
+          <button type="button" className="button button-quiet side-fold" onClick={() => setSideOpen(false)}>
+            <PanelIcon />
+            사이드바 접기
+          </button>
+        )}
         <div className="side-slot" ref={setSlot} />
         {!config.desktop && (
           <div className="side-account">
@@ -146,28 +159,30 @@ export default function App() {
         )}
       </header>
       <SidebarSlot.Provider value={slot}>
-        <main className={pageClass}>
-          {route.page === 'courses' && <CoursesPage />}
-          {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
-          {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
-          {route.page === 'course-import' && (
-            <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
-          )}
-          {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
-          {route.page === 'timetable' && <TimetableImportPage />}
-          {route.page === 'planner' && <PlannerPage />}
-          {route.page === 'replan' && <ReplanPage />}
-          {route.page === 'calendar' && <CalendarPage />}
-          {route.page === 'time' && <TimePage />}
-          {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
-          {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} />}
-          {route.page === 'settings' && <SettingsPage config={config} />}
-          {route.page === 'missing' && (
-            <p className="muted">
-              없는 주소입니다. <a href="#/">과목 목록으로</a>
-            </p>
-          )}
-        </main>
+        <SidebarFold.Provider value={lecture ? { folded, open: () => setSideOpen(true) } : null}>
+          <main className={pageClass}>
+            {route.page === 'courses' && <CoursesPage />}
+            {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
+            {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
+            {route.page === 'course-import' && (
+              <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
+            )}
+            {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
+            {route.page === 'timetable' && <TimetableImportPage />}
+            {route.page === 'planner' && <PlannerPage />}
+            {route.page === 'replan' && <ReplanPage />}
+            {route.page === 'calendar' && <CalendarPage />}
+            {route.page === 'time' && <TimePage />}
+            {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
+            {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} />}
+            {route.page === 'settings' && <SettingsPage config={config} />}
+            {route.page === 'missing' && (
+              <p className="muted">
+                없는 주소입니다. <a href="#/">과목 목록으로</a>
+              </p>
+            )}
+          </main>
+        </SidebarFold.Provider>
       </SidebarSlot.Provider>
     </div>
   );
