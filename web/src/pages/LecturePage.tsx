@@ -1,4 +1,13 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.ts';
 import { MAX_QUOTE } from '../lib/chat.ts';
@@ -27,6 +36,22 @@ import type {
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region } from '../lib/PdfView.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
+import {
+  BAR_WIDTH,
+  CHAT_DEFAULT,
+  CHAT_KEY,
+  CHAT_MIN,
+  chatDocks,
+  chatWidth,
+  clampChat,
+  clampSplit,
+  loadShare,
+  SPLIT_DEFAULT,
+  SPLIT_KEY,
+  saveShare,
+  splitAt,
+} from '../lib/resize.ts';
+import { Splitter } from '../lib/Splitter.tsx';
 import { PanelIcon, SidebarFold, SidebarSlot } from '../lib/shell.tsx';
 import { isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
@@ -34,14 +59,16 @@ import { MaterialTranscripts } from './Transcripts.tsx';
 const POLL_MS = 2000;
 /**
  * The room of the lecture is the window less the sidebar (folded away on the lecture unless the student opens it) and
- * less the chat panel docked beside it. Below SPLIT_MIN_WIDTH of room the PDF and the note are tabs; from it on they
- * can be side by side: from a window of 960 with the chat closed or as a sheet, from 1400 with the chat docked.
+ * less the chat panel docked beside it, at the width it really has. Below SPLIT_MIN_WIDTH of room the PDF and the
+ * note are tabs; from it on they can be side by side: from a window of 960 with the chat closed or as a sheet, and
+ * with the chat docked from 960 plus its width. The chat docks while it leaves the lecture CONTENT_MIN of the window
+ * (see resize.ts); the bars between the columns change their widths, each keeping its least width.
  */
 const SPLIT_MIN_WIDTH = 960;
-/** The chat panel beside the lecture; below CHAT_CONTENT_MIN of window left beside it, it opens as a sheet over it. */
-const CHAT_WIDTH = 440;
-const CHAT_CONTENT_MIN = 960;
 const CHAT_CLOSED_KEY = 'mentora.chat.closed';
+/** Steps of the arrow keys on a bar, in pixels (with Shift: the big step). */
+const KEY_STEP = 24;
+const KEY_STEP_BIG = 96;
 /** A question carries at most this many attachments (the server's limit). */
 const MAX_DRAFTS = 4;
 
@@ -52,7 +79,7 @@ interface Ask {
   y: number;
 }
 
-const chatAsSheet = () => document.documentElement.clientWidth - CHAT_WIDTH < CHAT_CONTENT_MIN;
+const windowWidth = () => document.documentElement.clientWidth;
 
 const noBlocks: NoteBlock[] = [];
 
@@ -86,7 +113,16 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const noteSide = useRef<HTMLElement>(null);
   const notePane = useRef<HTMLDivElement>(null);
   const lecture = useRef<HTMLDivElement>(null);
-  const [sheet, setSheet] = useState(chatAsSheet);
+  const layout = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState(windowWidth);
+  // The chat's share of the window and the PDF's share of the two columns, as dragged (null: never dragged).
+  const [chatShare, setChatShare] = useState(() => loadShare(CHAT_KEY));
+  const [splitShare, setSplitShare] = useState(() => loadShare(SPLIT_KEY) ?? SPLIT_DEFAULT);
+  // A bar is being dragged: the PDF is drawn again once it ends. The dragged width is kept here until then.
+  const [resizing, setResizing] = useState(false);
+  const dragged = useRef(0);
+  const chatPx = chatWidth(view, chatShare);
+  const sheet = !chatDocks(view, chatPx);
   const [docked, setDocked] = useState(() => localStorage.getItem(CHAT_CLOSED_KEY) !== '1');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [drafts, setDrafts] = useState<DraftAttachment[]>([]);
@@ -223,7 +259,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   }, [state.view, switchTo]);
 
   useEffect(() => {
-    const onResize = () => setSheet(chatAsSheet());
+    const onResize = () => setView(windowWidth());
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -270,13 +306,25 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when asked to
   useEffect(() => {
     if (state.scroll?.pane !== 'note' || !state.place) return;
-    const box = notePane.current;
-    // The first paragraph of a block is shown with the block's page label above it.
-    const target =
-      (state.place.paragraph > 0 && paragraphs(box, state.place.block)[state.place.paragraph]) ||
-      blockElement(box, state.place.block);
-    if (box && target) box.scrollTop = offsetIn(box, target);
+    showInNote(notePane.current, state.place);
   }, [state.scroll]);
+
+  // When the note changes width (a bar dragged, the window resized), its text flows anew; the paragraph at the top
+  // stays at the top.
+  const place = useRef(state.place);
+  place.current = state.place;
+  useEffect(() => {
+    const box = notePane.current;
+    if (!loaded || !box) return;
+    let width = box.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth === width) return;
+      width = box.clientWidth;
+      if (width > 0 && place.current) showInNote(box, place.current);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [loaded]);
 
   // The paragraph at the top of the note pane. A block's first paragraph starts at the block, with its page label.
   const onNoteScroll = () => {
@@ -360,8 +408,88 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const showPdf = split || state.view === 'pdf';
   const showNote = split || state.view === 'note';
 
+  // The bar between the PDF and the note. While it is dragged the columns are set here directly, not re-rendered.
+  const areaWidth = area.current?.clientWidth ?? 0;
+  const pdfShare = clampSplit(areaWidth, splitShare);
+  const leastShare = clampSplit(areaWidth, 0);
+  const setColumns = (share: number) => area.current?.style.setProperty('--split', String(share));
+  const keepSplit = (share: number | null) => {
+    setColumns(share ?? SPLIT_DEFAULT);
+    setSplitShare(share ?? SPLIT_DEFAULT);
+    saveShare(SPLIT_KEY, share);
+  };
+  const splitBar = (
+    <Splitter
+      label="원문과 노트 폭 조절"
+      controls="lecture-pdf"
+      className="splitter-split"
+      value={Math.round(pdfShare * 100)}
+      min={Math.round(leastShare * 100)}
+      max={Math.round((1 - leastShare) * 100)}
+      valueText={`원문 ${Math.round(pdfShare * 100)}% · 노트 ${100 - Math.round(pdfShare * 100)}%`}
+      onStart={() => {
+        dragged.current = pdfShare;
+        setResizing(true);
+      }}
+      onMove={(x) => {
+        const box = area.current?.getBoundingClientRect();
+        if (!box) return;
+        dragged.current = splitAt(box.width, x - box.left);
+        setColumns(dragged.current);
+      }}
+      onEnd={() => {
+        keepSplit(dragged.current);
+        setResizing(false);
+      }}
+      onStep={(direction, big) => {
+        const width = area.current?.clientWidth ?? areaWidth;
+        const step = (big ? KEY_STEP_BIG : KEY_STEP) / Math.max(1, width - BAR_WIDTH);
+        keepSplit(clampSplit(width, clampSplit(width, splitShare) + direction * step));
+      }}
+      onReset={() => keepSplit(null)}
+    />
+  );
+
+  // The bar between the lecture and the docked chat; dragging it to the left widens the chat.
+  const chatPanel = () => layout.current?.querySelector<HTMLElement>('.chat-panel');
+  const keepChat = (width: number | null) => {
+    const panel = chatPanel();
+    if (panel) panel.style.width = `${width ?? CHAT_DEFAULT}px`;
+    const share = width === null ? null : width / view;
+    setChatShare(share);
+    saveShare(CHAT_KEY, share);
+  };
+  const chatMax = clampChat(view, Number.POSITIVE_INFINITY);
+  const chatBar = (
+    <Splitter
+      label="대화 패널 폭 조절"
+      controls="chat-panel"
+      className="splitter-chat"
+      value={chatPx}
+      min={CHAT_MIN}
+      max={chatMax}
+      valueText={`대화 패널 ${chatPx}px`}
+      onStart={() => {
+        dragged.current = chatPx;
+        setResizing(true);
+      }}
+      onMove={(x) => {
+        const panel = chatPanel();
+        if (!panel) return;
+        dragged.current = clampChat(view, panel.getBoundingClientRect().right - x - BAR_WIDTH / 2);
+        panel.style.width = `${dragged.current}px`;
+      }}
+      onEnd={() => {
+        keepChat(dragged.current);
+        setResizing(false);
+      }}
+      onStep={(direction, big) => keepChat(clampChat(view, chatPx - direction * (big ? KEY_STEP_BIG : KEY_STEP)))}
+      onReset={() => keepChat(null)}
+    />
+  );
+
   return (
-    <div className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}>
+    <div className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'} ref={layout}>
       {sidebar &&
         createPortal(
           <PageIndex
@@ -440,8 +568,13 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           </span>
         </div>
 
-        <div className={split ? 'lecture lecture-split-view' : 'lecture'} ref={area}>
+        <div
+          className={split ? 'lecture lecture-split-view' : 'lecture'}
+          ref={area}
+          style={{ '--split': splitShare } as CSSProperties}
+        >
           <section
+            id="lecture-pdf"
             className="card lecture-side lecture-pdf"
             hidden={!showPdf}
             aria-label="원문 PDF"
@@ -476,11 +609,13 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                 onPage={(page) => dispatch({ type: 'pdf-scrolled', page })}
                 regionMode={regionMode}
                 onRegion={onRegion}
+                hold={resizing}
               />
             ) : (
               <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
             )}
           </section>
+          {split && splitBar}
 
           <section
             className="card lecture-side lecture-note"
@@ -572,6 +707,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         </button>
       )}
 
+      {chatOpen && !sheet && chatBar}
       {chatOpen && (
         <ChatPanel
           material={material}
@@ -585,6 +721,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           onOpenPage={(page) => dispatch({ type: 'open-page', page })}
           onClose={() => setChatOpen(false)}
           sheet={sheet}
+          width={chatPx}
         />
       )}
     </div>
@@ -666,6 +803,12 @@ function paragraphs(box: HTMLElement | null, block: number): HTMLElement[] {
 
 function blockElement(box: HTMLElement | null, block: number): HTMLElement | null {
   return box?.querySelector<HTMLElement>(`[data-block="${block}"]`) ?? null;
+}
+
+/** Scrolls the note so that `place` is at its top; a block's first paragraph is shown with its page label above it. */
+function showInNote(box: HTMLElement | null, place: NotePlace): void {
+  const target = (place.paragraph > 0 && paragraphs(box, place.block)[place.paragraph]) || blockElement(box, place.block);
+  if (box && target) box.scrollTop = offsetIn(box, target);
 }
 
 /** Where an element sits in a scrolling box, in the box's scroll coordinates. */

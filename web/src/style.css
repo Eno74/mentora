@@ -1285,10 +1285,77 @@ a.row-title:hover {
   font-size: 0.8125rem;
 }
 
+/* The PDF and the note side by side, the PDF having --split of the room for the two (as the bar between them was
+   dragged); each keeps its least width (PANE_MIN in resize.ts). */
 .lecture-split-view {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
+  grid-template-columns:
+    clamp(360px, calc((100% - 16px) * var(--split, 0.5)), calc(100% - 376px))
+    16px
+    minmax(0, 1fr);
+}
+
+/* A bar between two columns: a thin line in the gap, with a grip, that can be dragged or moved by the arrow keys. */
+.splitter {
+  position: relative;
+  flex: none;
+  width: 16px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 7px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 0.12s;
+}
+
+.splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 6px;
+  height: 2.5rem;
+  margin-top: -1.25rem;
+  border-radius: 3px;
+  background: var(--border-strong);
+  transition: background 0.12s;
+}
+
+.splitter:hover::before,
+.splitter:focus-visible::before,
+.splitter:active::before {
+  background: var(--accent);
+}
+
+.splitter:hover::after,
+.splitter:focus-visible::after,
+.splitter:active::after {
+  background: var(--accent);
+}
+
+.splitter:focus-visible {
+  outline: none;
+}
+
+.splitter-chat {
+  position: sticky;
+  top: 1rem;
+  height: calc(100vh - 2rem);
+}
+
+/* While a bar is dragged, the pointer keeps its shape and no text is selected. */
+html.resizing,
+html.resizing * {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .lecture-side {
@@ -1434,7 +1501,6 @@ a.row-title:hover {
 .lecture-layout {
   display: flex;
   align-items: flex-start;
-  gap: 1rem;
 }
 
 .lecture-main {
