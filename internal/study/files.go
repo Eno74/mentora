@@ -2,6 +2,7 @@ package study
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -53,31 +54,46 @@ func randomName() string {
 // errUpload means the upload could not be written out completely.
 var errUpload = errors.New("study: upload interrupted")
 
-// receive writes an upload to a temporary file and returns its name and size.
-// It reads at most limit+1 bytes, so a caller can tell "too large" from "fits"
-// without storing more than that.
-func (f *Files) receive(upload io.Reader, limit int64) (string, int64, error) {
+// receive writes an upload to a temporary file and returns its name, its size
+// and the hex SHA-256 of what was written. It reads at most limit+1 bytes, so
+// a caller can tell "too large" from "fits" without storing more than that.
+func (f *Files) receive(upload io.Reader, limit int64) (string, int64, string, error) {
 	name := tempPrefix + randomName()
 	file, err := f.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
-	size, err := io.Copy(file, io.LimitReader(upload, limit+1))
+	sum := sha256.New()
+	size, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(upload, limit+1))
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		f.remove(name)
 		log.Printf("study: receive upload: %v", err)
-		return "", 0, errUpload
+		return "", 0, "", errUpload
 	}
-	return name, size, nil
+	return name, size, hex.EncodeToString(sum.Sum(nil)), nil
 }
 
 // keep gives a finished upload its permanent name.
 func (f *Files) keep(temp string) (string, error) {
 	name := randomName()
 	return name, f.root.Rename(temp, name)
+}
+
+// read returns a stored file whole; one larger than limit is an error.
+func (f *Files) read(name string, limit int64) ([]byte, error) {
+	file, err := f.root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err == nil && int64(len(data)) > limit {
+		err = errors.New("study: stored file larger than expected")
+	}
+	return data, err
 }
 
 // Close releases the directory. Windows cannot remove a directory that is

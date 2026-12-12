@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"harness/internal/sqlitedb"
@@ -14,7 +15,7 @@ import (
 )
 
 // databaseBefore returns a database as it was before the migration whose
-// name starts with prefix: the schema and the migrations before it.
+// name starts with prefix: the schema and every other migration.
 func databaseBefore(t *testing.T, prefix string) *sql.DB {
 	t.Helper()
 	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "study.db"))
@@ -30,8 +31,9 @@ func databaseBefore(t *testing.T, prefix string) *sql.DB {
 	}
 	entries, _ := fs.ReadDir(migrations, "migrations")
 	for _, e := range entries {
-		if e.Name() >= prefix {
-			break
+		if strings.HasPrefix(e.Name(), prefix) {
+			// The migrations after it are applied: the code that fills the database in writes their tables and columns.
+			continue
 		}
 		body, _ := migrations.ReadFile("migrations/" + e.Name())
 		if _, err := db.Exec(string(body)); err != nil {

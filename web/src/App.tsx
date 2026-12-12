@@ -2,11 +2,22 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
 import type { Account, Config } from './lib/model.ts';
 import { parseRoute, type Route } from './lib/route.ts';
-import { CoursesIcon, LogoMark, PanelIcon, PlannerIcon, SettingsIcon, SidebarFold, SidebarSlot } from './lib/shell.tsx';
+import {
+  CoursesIcon,
+  InboxIcon,
+  LogoMark,
+  PanelIcon,
+  PlannerIcon,
+  SettingsIcon,
+  SidebarFold,
+  SidebarSlot,
+} from './lib/shell.tsx';
+import { DropOverlay, UploadPanel } from './lib/Uploads.tsx';
 import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
 import { CourseExamPage, CourseMemoryPage, CourseSettingsPage } from './pages/CourseSubPages.tsx';
+import { InboxPage } from './pages/InboxPage.tsx';
 import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { LecturePage } from './pages/LecturePage.tsx';
@@ -30,7 +41,9 @@ const COURSE_PAGES: Route['page'][] = [
 ];
 const PLANNER_PAGES: Route['page'][] = ['planner', 'replan', 'calendar', 'time'];
 /** Pages laid out in two columns on a wide screen get more room than a form. */
-const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan'];
+const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan', 'inbox'];
+/** A course's own pages: files dropped on them are taken as that course's. */
+const COURSE_ID_PAGES: Route['page'][] = ['course', 'course-exam', 'course-memory', 'course-settings', 'remarks'];
 
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
@@ -135,6 +148,10 @@ export default function App() {
             <CoursesIcon />
             <span>과목</span>
           </a>
+          <a href="#/inbox" aria-current={route.page === 'inbox' ? 'page' : undefined}>
+            <InboxIcon />
+            <span>올린 파일</span>
+          </a>
           <a href="#/planner" aria-current={PLANNER_PAGES.includes(route.page) ? 'page' : undefined}>
             <PlannerIcon />
             <span>플래너</span>
@@ -165,7 +182,8 @@ export default function App() {
       <SidebarSlot.Provider value={slot}>
         <SidebarFold.Provider value={lecture ? { folded, open: () => setSideOpen(true) } : null}>
           <main className={pageClass}>
-            {route.page === 'courses' && <CoursesPage />}
+            {route.page === 'courses' && <CoursesPage config={config} />}
+            {route.page === 'inbox' && <InboxPage config={config} />}
             {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
             {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
             {route.page === 'course-import' && (
@@ -181,9 +199,7 @@ export default function App() {
             {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
             {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
             {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}
-            {route.page === 'course-settings' && (
-              <CourseSettingsPage key={route.id} id={route.id} config={config} />
-            )}
+            {route.page === 'course-settings' && <CourseSettingsPage key={route.id} id={route.id} config={config} />}
             {route.page === 'settings' && <SettingsPage config={config} />}
             {route.page === 'missing' && (
               <p className="muted">
@@ -193,6 +209,9 @@ export default function App() {
           </main>
         </SidebarFold.Provider>
       </SidebarSlot.Provider>
+      {/* Files dropped on a course's page are taken as that course's. */}
+      <DropOverlay config={config} courseId={COURSE_ID_PAGES.includes(route.page) && 'id' in route ? route.id : 0} />
+      <UploadPanel onInbox={route.page === 'inbox'} />
     </div>
   );
 }

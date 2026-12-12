@@ -71,6 +71,8 @@ type Server struct {
 	authLimit   *rateLimiter
 	widgetLimit *rateLimiter
 	uploadLimit *rateLimiter
+	// inboxLimit bounds the files an account drops in to be sorted.
+	inboxLimit *rateLimiter
 	// timetableLimit bounds the requests an account has the service send to Everytime.
 	timetableLimit *rateLimiter
 	chatLimit      *rateLimiter
@@ -110,9 +112,11 @@ func New(cfg Config, svc *study.Service) (*Server, error) {
 		// Sign-in is a login plus a callback per attempt. The widget limit also
 		// slows guessing a token, which is 256 random bits anyway. Uploads start
 		// a PDF worker each, so they are limited per account.
-		authLimit:      newRateLimiter(20, time.Minute),
-		widgetLimit:    newRateLimiter(60, time.Minute),
-		uploadLimit:    newRateLimiter(30, 10*time.Minute),
+		authLimit:   newRateLimiter(20, time.Minute),
+		widgetLimit: newRateLimiter(60, time.Minute),
+		uploadLimit: newRateLimiter(30, 10*time.Minute),
+		// A folder of a term's files at once; each still starts a PDF worker.
+		inboxLimit:     newRateLimiter(study.MaxInboxFiles, 10*time.Minute),
 		timetableLimit: newRateLimiter(20, 10*time.Minute),
 		// Each question is a model call on the student's key.
 		chatLimit: newRateLimiter(60, 10*time.Minute),
@@ -153,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/transcripts/{id}/place", s.authed(s.placeTranscript))
 	mux.HandleFunc("DELETE /api/transcripts/{id}", s.authed(s.deleteTranscript))
 	mux.HandleFunc("GET /api/courses/{id}/remarks", s.authed(s.getRemarks))
+	s.inboxRoutes(mux)
 
 	mux.HandleFunc("GET /api/memories", s.authed(s.listMemories))
 	mux.HandleFunc("POST /api/memories", s.authed(s.addMemory))

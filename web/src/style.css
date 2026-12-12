@@ -2815,3 +2815,275 @@ html.resizing * {
 .signin > form > button {
   margin-top: 0.75rem;
 }
+
+/* Dropping files: a box on the page, a veil over the window while files are dragged, and the files being sent at the
+   window's corner. */
+.upload-zone {
+  margin: 0 0 1rem;
+  word-break: keep-all;
+  padding: 1.1rem 1.25rem;
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+}
+
+.upload-zone-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.upload-zone-title {
+  margin: 0;
+  font-weight: 650;
+}
+
+.upload-zone-help {
+  margin: 0.25rem 0 0.75rem;
+}
+
+.upload-zone .button {
+  position: relative;
+  cursor: pointer;
+}
+
+.upload-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.upload-zone .button:focus-within {
+  outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.drop-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  pointer-events: none;
+}
+
+.drop-veil-box {
+  max-width: 32rem;
+  word-break: keep-all;
+  padding: 2rem 2.25rem;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  text-align: center;
+}
+
+.drop-veil-box p {
+  margin: 0.25rem 0 0;
+}
+
+.drop-veil-title {
+  color: var(--accent);
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.upload-panel {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 40;
+  width: min(26rem, calc(100vw - 2rem));
+  max-height: 50vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.upload-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.upload-panel-head .button {
+  min-height: 2rem;
+  padding-block: 0.2rem;
+}
+
+.upload-list {
+  margin: 0;
+  padding: 0.25rem 0.9rem 0.5rem;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.upload-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+.upload-item:first-child {
+  border-top: 0;
+}
+
+.upload-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-problem {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 0.8125rem;
+}
+
+.upload-item .button {
+  min-height: 1.75rem;
+  padding-block: 0.1rem;
+}
+
+/* The inbox: every dropped file with its kind, course and week, to correct and apply. */
+.inbox-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.inbox-model {
+  flex: 1 1 20rem;
+  margin: 0;
+}
+
+.inbox-model .field {
+  flex: 0 1 16rem;
+}
+
+.inbox-scroll {
+  overflow-x: auto;
+}
+
+.inbox-table {
+  width: 100%;
+  min-width: 60rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  word-break: keep-all;
+}
+
+.inbox-table thead th {
+  padding: 0.4rem 0.5rem;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--muted);
+  font-weight: 600;
+  text-align: left;
+}
+
+.inbox-table td {
+  padding: 0.6rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.inbox-table select {
+  min-width: 8.5rem;
+  min-height: 2.125rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.875rem;
+}
+
+.inbox-table .muted {
+  display: block;
+  font-size: 0.8125rem;
+}
+
+.inbox-unsure td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+
+.inbox-file {
+  max-width: 16rem;
+  overflow-wrap: anywhere;
+}
+
+.inbox-reason {
+  max-width: 16rem;
+  color: var(--muted);
+}
+
+.inbox-by {
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.inbox-by-user {
+  color: var(--accent);
+}
+
+.inbox-by-rule {
+  color: var(--muted);
+}
+
+.inbox-by-model {
+  color: var(--warn);
+}
+
+.inbox-confidence {
+  font-weight: 650;
+  color: var(--ok);
+}
+
+.inbox-confidence-low {
+  color: var(--warn);
+}
+
+.inbox-pair {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.inbox-actions {
+  flex-wrap: nowrap;
+}
+
+.inbox-problem {
+  display: block;
+  margin: 0.4rem 0 0;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.8125rem;
+}

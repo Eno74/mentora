@@ -87,6 +87,9 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"placed"`) {
 			return placeParagraphs(req.Messages[0].Text), nil
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"confidence"`) {
+			return sortFiles(req.Messages[0].Text)
+		}
 		if len(req.Tools) == 1 {
 			// Only the submit tool is offered: this is a merge call.
 			return submit("합친 노트", mergedNotes(req.Messages[0].Text)), nil
@@ -231,6 +234,47 @@ func placeParagraphs(task string) *llm.Response {
 		placed = append(placed, map[string]any{"paragraph": seq, "page": page, "kind": kind})
 	}
 	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"placed": placed}))
+}
+
+// sortFiles plays the model sorting dropped files: each goes to the course
+// whose topics share the most words with its first page, in that week.
+func sortFiles(task string) (*llm.Response, error) {
+	var in struct {
+		Courses []struct {
+			ID    int64 `json:"id"`
+			Weeks []struct {
+				Week  int    `json:"week"`
+				Topic string `json:"topic"`
+			} `json:"weeks"`
+		} `json:"courses"`
+		Files []struct {
+			File  int    `json:"file"`
+			Start string `json:"start_of_text"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(task), &in); err != nil {
+		return nil, fmt.Errorf("fake: sorting task: %w", err)
+	}
+	out := []map[string]any{}
+	for _, f := range in.Files {
+		var course int64
+		week, best := 0, 0
+		for _, c := range in.Courses {
+			for _, w := range c.Weeks {
+				shared := 0
+				for _, word := range strings.Fields(w.Topic) {
+					if len([]rune(word)) > 1 && strings.Contains(f.Start, word) {
+						shared++
+					}
+				}
+				if shared > best {
+					course, week, best = c.ID, w.Week, shared
+				}
+			}
+		}
+		out = append(out, map[string]any{"file": f.File, "course_id": course, "week": week, "confidence": "medium", "reason": "가짜 제공자: 주차 주제와 겹치는 낱말"})
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"files": out})), nil
 }
 
 func submit(title, notes string) *llm.Response {

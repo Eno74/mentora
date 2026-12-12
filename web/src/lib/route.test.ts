@@ -21,6 +21,7 @@ describe('parseRoute', () => {
     expect(parseRoute('#/planner/time')).toEqual({ page: 'time' });
     expect(parseRoute('#/calendar')).toEqual({ page: 'calendar' });
     expect(parseRoute('#/timetable')).toEqual({ page: 'timetable' });
+    expect(parseRoute('#/inbox')).toEqual({ page: 'inbox' });
   });
 
   it('treats anything else as missing instead of guessing', () => {
@@ -44,6 +45,7 @@ describe('parseRoute', () => {
       '#/planner/other',
       '#/calendar/1',
       '#/timetable/abc',
+      '#/inbox/3',
       '#/courses/99999999999999999999',
     ]) {
       expect(parseRoute(hash), hash).toEqual({ page: 'missing' });

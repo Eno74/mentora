@@ -87,6 +87,15 @@ const problems: Record<string, string> = {
   lms_busy_here: '학교 LMS에서 다른 작업을 하는 중입니다. 끝난 뒤 다시 시도하세요.',
   lms_not_synced: '이 과목을 먼저 동기화하세요. 아직 Mentora 과목과 이어지지 않았습니다.',
   lms_invalid_schedule: '동기화 일정은 매일 또는 요일 하나와 00:00~23:59 사이 시각으로 정하세요.',
+  audio_not_supported: '녹음 파일은 아직 글로 바꾸지 못합니다. 녹음은 글로 바꾼 파일(txt·srt·vtt)로 올려 주세요.',
+  office_file: 'PPT·워드·한글 파일은 PDF로 저장해서 올려 주세요.',
+  duplicate: '이미 올린 파일입니다. 건너뜁니다.',
+  too_many_files: '한 번에 올릴 수 있는 개수를 넘었습니다. 나눠서 올려 주세요.',
+  invalid_choice: '이 파일에는 고를 수 없는 값입니다.',
+  course_needed: '과목을 먼저 고르세요.',
+  pair_needed: '녹취와 같이 볼 강의 PDF를 고르세요.',
+  nothing_to_sort: 'AI에게 물을 파일이 없습니다. 모두 과목과 주차가 정해졌습니다.',
+  sort_busy: '이미 AI가 정리하는 중입니다.',
 };
 
 const lmsProblems: Record<string, string> = {

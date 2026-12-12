@@ -112,7 +112,7 @@ func (s *Service) AddImport(ctx context.Context, us *store.UserStore, courseID i
 	if _, err := us.Course(ctx, courseID); err != nil {
 		return ImportView{}, storeError(err)
 	}
-	temp, size, err := s.Files.receive(upload, MaxUploadBytes)
+	temp, size, _, err := s.Files.receive(upload, MaxUploadBytes)
 	if errors.Is(err, errUpload) {
 		return ImportView{}, problem(http.StatusBadRequest, "upload_failed", "The upload did not arrive completely.")
 	}

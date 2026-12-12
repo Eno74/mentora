@@ -16,6 +16,10 @@ import type {
   LmsAccount,
   LmsConnect,
   LmsStatus,
+  Inbox,
+  InboxChoice,
+  InboxResult,
+  InboxUpload,
   Job,
   LectureNote,
   LocalCli,
@@ -65,7 +69,13 @@ export function setCsrfToken(token: string): void {
 export const SIGNED_OUT_EVENT = 'study:signed-out';
 
 /** `keepalive`: the request outlives the page, for what is sent as the page is left. */
-async function send<T>(method: string, path: string, body?: BodyInit, contentType?: string, keepalive = false): Promise<T> {
+async function send<T>(
+  method: string,
+  path: string,
+  body?: BodyInit,
+  contentType?: string,
+  keepalive = false,
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (contentType) headers['Content-Type'] = contentType;
   if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf;
@@ -143,6 +153,46 @@ async function stream(path: string, body: unknown, onEvent: (event: ChatEvent) =
   }
 }
 
+/**
+ * Sends one dropped file to wait for sorting. onSent runs once the whole file has left the browser, when the server
+ * starts reading it; fetch cannot report that, so this is an XMLHttpRequest. courseId (0: none) is the course it was
+ * dropped on; modified is the file's own time, "YYYY-MM-DDTHH:MM" in the student's time zone.
+ */
+function uploadInbox(file: File, courseId: number, modified: string, onSent: () => void): Promise<InboxUpload> {
+  const form = new FormData();
+  // The fields before the file: the server reads them first and streams the file to disk.
+  if (courseId) form.append('course_id', String(courseId));
+  if (modified) form.append('modified', modified);
+  form.append('file', file);
+  const { promise, resolve, reject } = Promise.withResolvers<InboxUpload>();
+  const request = new XMLHttpRequest();
+  request.open('POST', '/api/inbox');
+  request.withCredentials = true;
+  if (csrf) request.setRequestHeader('X-CSRF-Token', csrf);
+  request.upload.onload = onSent;
+  request.onerror = () => reject(new ApiError(0, 'network'));
+  request.onload = () => {
+    let data: unknown;
+    try {
+      data = JSON.parse(request.responseText);
+    } catch {
+      data = undefined;
+    }
+    if (request.status >= 200 && request.status < 300) {
+      resolve(data as InboxUpload);
+      return;
+    }
+    const code =
+      typeof data === 'object' && data !== null && 'code' in data && typeof data.code === 'string'
+        ? data.code
+        : 'unknown';
+    if (request.status === 401) globalThis.window?.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    reject(new ApiError(request.status, code));
+  };
+  request.send(form);
+  return promise;
+}
+
 export interface AskBody {
   text: string;
   provider: string;
@@ -212,6 +262,17 @@ export const api = {
     json<Transcript>('POST', `/api/transcripts/${id}/place`, { provider }),
   deleteTranscript: (id: number) => send<void>('DELETE', `/api/transcripts/${id}`),
   remarks: (courseId: number) => send<Remarks>('GET', `/api/courses/${courseId}/remarks`),
+
+  uploadInbox,
+  inbox: () => send<Inbox>('GET', '/api/inbox'),
+  /** Records the student's correction and answers the whole inbox again: one choice can move others. */
+  setInboxChoice: (id: number, choice: InboxChoice) => json<Inbox>('PUT', `/api/inbox/${id}/choice`, choice),
+  discardInbox: (id: number) => send<void>('DELETE', `/api/inbox/${id}`),
+  /** A syllabus among ids is read with provider's key, as if uploaded to its course. */
+  applyInbox: (ids: number[], provider: string, today: string) =>
+    json<{ results: InboxResult[] }>('POST', '/api/inbox/apply', { ids, provider, today }),
+  /** Asks the model about the files the rules could not place, in one job. */
+  sortInbox: (provider: string) => json<Job>('POST', '/api/inbox/sort', { provider }),
 
   /** The memories and suggestions of a course, or those for every course. */
   memories: (courseId?: number) => send<MemoryList>('GET', `/api/memories${courseId ? `?course=${courseId}` : ''}`),

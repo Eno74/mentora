@@ -1,12 +1,16 @@
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from '../lib/api.ts';
 import { problemText } from '../lib/messages.ts';
-import type { Course, Importance, StoredKey } from '../lib/model.ts';
+import type { Config, Course, Importance, StoredKey } from '../lib/model.ts';
+import { UploadZone, uploads } from '../lib/Uploads.tsx';
 import { ImportancePicker } from './Importance.tsx';
 
-export function CoursesPage() {
+export function CoursesPage({ config }: { config: Config }) {
   const [courses, setCourses] = useState<Course[] | null>(null);
   const [keys, setKeys] = useState<StoredKey[] | null>(null);
+  /** Dropped files waiting to be applied. */
+  const [waiting, setWaiting] = useState(0);
+  const arrived = useSyncExternalStore(uploads.subscribe, () => uploads.arrived);
   const [name, setName] = useState('');
   const [importance, setImportance] = useState<Importance>(3);
   const [error, setError] = useState('');
@@ -26,6 +30,18 @@ export function CoursesPage() {
       current = false;
     };
   }, []);
+
+  useEffect(() => {
+    void arrived;
+    let current = true;
+    api.inbox().then(
+      (inbox) => current && setWaiting(inbox.items.length),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [arrived]);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
@@ -47,6 +63,12 @@ export function CoursesPage() {
       {keys !== null && keys.length === 0 && (
         <p className="notice">
           요약을 만들려면 LLM API 키가 필요합니다. <a href="#/settings">설정에서 키 저장하기</a>
+        </p>
+      )}
+      <UploadZone config={config} />
+      {waiting > 0 && (
+        <p className="notice">
+          올린 파일 {waiting}개가 정리를 기다립니다. <a href="#/inbox">정리 확인하고 과목에 넣기</a>
         </p>
       )}
       <form className="card inline-form" onSubmit={create}>

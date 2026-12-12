@@ -4,11 +4,13 @@ import { today } from '../lib/dates.ts';
 import { dateTime, failureText, isActive, modelText, problemText, statusText } from '../lib/messages.ts';
 import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
 import { Glyph } from '../lib/shell.tsx';
+import { UploadZone } from '../lib/Uploads.tsx';
 import { PdfPicker, TRANSCRIPT_FILES, transcriptTooLarge, usePickedPdfs } from './Transcripts.tsx';
 
-export type AddTab = 'material' | 'transcript' | 'syllabus' | 'everytime';
+export type AddTab = 'many' | 'material' | 'transcript' | 'syllabus' | 'everytime';
 
 const tabs: [AddTab, string][] = [
+  ['many', '여러 파일'],
   ['material', '강의자료'],
   ['transcript', '녹취'],
   ['syllabus', '강의계획서'],
@@ -248,10 +250,20 @@ export function AddDialog({
         ))}
       </div>
 
+      {tab === 'many' && (
+        <>
+          <UploadZone config={config} courseId={course.id} />
+          <p className="muted help">
+            종류(강의자료·녹취·강의계획서)와 주차를 알아서 나눠 둡니다. <a href="#/inbox">올린 파일</a>에서 확인하고
+            적용하면 이 과목에 들어갑니다.
+          </p>
+        </>
+      )}
       {tab === 'material' && (
         <>
           <p className="muted help">
-            PDF(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)·텍스트·Markdown. 스캔한 PDF는 글자가 없어 받지 않습니다.
+            PDF(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)·텍스트·Markdown. 스캔한 PDF는 글자가 없어 받지
+            않습니다.
           </p>
           {upload('.pdf,.txt,.md,application/pdf,text/plain', '올리기')}
         </>
@@ -289,7 +301,9 @@ export function AddDialog({
       )}
       {tab === 'everytime' && (
         <>
-          <p className="muted help">에브리타임 시간표의 공유 링크로 수업 시간·교수·학수번호를 가져옵니다. API 키는 필요 없습니다.</p>
+          <p className="muted help">
+            에브리타임 시간표의 공유 링크로 수업 시간·교수·학수번호를 가져옵니다. API 키는 필요 없습니다.
+          </p>
           <a className="button button-primary" href="#/timetable">
             에타 시간표 링크로 가져오기
           </a>

@@ -85,6 +85,7 @@ type NewTranscript struct {
 	Format                   string
 	RollCalls, Names, Masked int
 	Paragraphs               []TranscriptParagraph
+	SHA256                   string // hex, of the uploaded file
 }
 
 const transcriptColumns = `t.id, m.course_id, t.material_id,
@@ -162,9 +163,9 @@ func (u *UserStore) AddTranscript(ctx context.Context, t NewTranscript) (Transcr
 			}
 		}
 		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO transcripts (user_id, material_id, name, format, roll_calls, names, masked, created_at, finished_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING id`,
-			t.Materials[0], t.Name, t.Format, t.RollCalls, t.Names, t.Masked, now(), finished).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO transcripts (user_id, material_id, name, format, roll_calls, names, masked, sha256, created_at, finished_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) RETURNING id`,
+			t.Materials[0], t.Name, t.Format, t.RollCalls, t.Names, t.Masked, t.SHA256, now(), finished).Scan(&id); err != nil {
 			return err
 		}
 		first := 0
