@@ -68,7 +68,59 @@ const problems: Record<string, string> = {
   empty_question: '질문을 쓰세요.',
   not_an_answer: '갈래는 답변에서만 만들 수 있습니다.',
   nothing_to_answer: '마지막 질문에는 이미 답이 있습니다.',
+  lms_invalid_url: 'LMS 주소는 https:// 로 시작하는 주소여야 합니다.',
+  lms_invalid_token: '액세스 토큰은 Canvas에서만 쓰고, 공백 없이 그대로 붙여 넣어야 합니다.',
+  lms_connected: '이미 연결된 LMS가 있습니다. 다른 학교를 연결하려면 먼저 연결을 해제하세요.',
+  lms_not_connected: '학교 LMS를 먼저 연결하세요.',
+  lms_signed_out: '학교 LMS 로그인이 끝났습니다. 다시 로그인하세요.',
+  lms_no_recipe: '이 LMS는 아직 읽는 방법을 모릅니다. AI로 읽는 방법을 먼저 배우세요.',
+  lms_busy_here: '학교 LMS에서 다른 작업을 하는 중입니다. 끝난 뒤 다시 시도하세요.',
+  lms_no_window: '로그인 창을 열지 못했습니다. 앱을 다시 시작한 뒤 시도하세요.',
+  lms_not_synced: '이 과목을 먼저 동기화하세요. 아직 Mentora 과목과 이어지지 않았습니다.',
+  lms_invalid_interval: '동기화 간격은 1시간에서 168시간 사이입니다.',
 };
+
+const lmsProblems: Record<string, string> = {
+  lms_signed_out: '학교 LMS 로그인이 끝났습니다. 다시 로그인하세요.',
+  lms_login_closed: '로그인을 마치기 전에 창을 닫았습니다.',
+  lms_changed:
+    '학교 LMS 화면이 예상과 달라 읽지 못했습니다. LMS가 바뀌었을 수 있습니다. 아래에서 AI로 읽는 방법을 새로 배울 수 있습니다.',
+  lms_blocked: '읽기 전용 규칙에 걸려 요청을 보내지 않았습니다.',
+  lms_no_recipe: 'AI가 정해진 횟수 안에 이 LMS를 읽는 방법을 찾지 못했습니다. 다시 시도하면 읽은 데까지 이어서 합니다.',
+  lms_busy: '학교 서버가 바빠 요청을 받지 않았습니다. 나중에 다시 동기화하세요.',
+  lms_unreachable: '학교 LMS에 연결하지 못했습니다. 인터넷 연결을 확인하세요.',
+  lms_no_window: '로그인 창을 열지 못했습니다.',
+  storage_full: '저장 공간을 다 써서 자료를 더 가져오지 못했습니다.',
+  limit_reached: '만들 수 있는 과목 수를 다 써서 과목을 만들지 못했습니다.',
+};
+
+/** What went wrong with the school LMS, from the code the app reports. */
+export function lmsProblemText(code: string | undefined): string {
+  if (!code) return '';
+  return (
+    lmsProblems[code] ??
+    failures[code] ??
+    (code.startsWith('lms_status_') ? '학교 LMS가 오류로 답했습니다.' : '학교 LMS를 읽지 못했습니다.')
+  );
+}
+
+const lmsReasons: Record<string, string> = {
+  view_only: '열람 전용',
+  unsupported: 'PDF·텍스트가 아님',
+  too_large: '파일이 너무 큼',
+  not_downloadable: '내려받기 막힘',
+  no_text: '텍스트 없는 PDF',
+  unreadable: '읽을 수 없는 파일',
+  too_many_pages: '쪽수가 너무 많음',
+  too_much_text: '글자가 너무 많음',
+  not_utf8: 'UTF-8이 아님',
+  unsupported_type: 'PDF·텍스트가 아님',
+};
+
+/** Why a file of the LMS stayed a link, in a few words. */
+export function lmsReasonText(reason: string | undefined): string {
+  return (reason && lmsReasons[reason]) || '가져오지 못함';
+}
 
 const driveProblems: Record<string, string> = {
   drive_denied: 'Google 드라이브 연결을 취소했습니다.',

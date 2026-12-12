@@ -12,6 +12,7 @@ import type {
   Course,
   CourseHomeDetail,
   DriveStatus,
+  LmsStatus,
   Goal,
   Job,
   LectureNote,
@@ -265,6 +266,23 @@ export const api = {
   syncDrive: () => send<DriveStatus>('POST', '/api/desktop/drive/sync'),
   disconnectDrive: () => send<{ revoked: boolean }>('POST', '/api/desktop/drive/disconnect'),
   localClis: () => send<LocalCli[]>('GET', '/api/desktop/cli'),
+  lms: () => send<LmsStatus>('GET', '/api/desktop/lms'),
+  connectLms: (name: string, url: string, kind: string, token: string) =>
+    json<LmsStatus>('POST', '/api/desktop/lms/connect', { name, url, kind, token }),
+  lmsLogin: () => send<LmsStatus>('POST', '/api/desktop/lms/login'),
+  lmsCancel: () => send<LmsStatus>('POST', '/api/desktop/lms/cancel'),
+  lmsScan: () => send<LmsStatus>('POST', '/api/desktop/lms/scan'),
+  lmsSync: () => send<LmsStatus>('POST', '/api/desktop/lms/sync'),
+  lmsCourses: (courses: { id: string; selected: boolean; course_id: number }[]) =>
+    json<LmsStatus>('PUT', '/api/desktop/lms/courses', { courses }),
+  lmsLearn: (provider: string) => json<LmsStatus>('POST', '/api/desktop/lms/learn', { provider }),
+  lmsSettings: (intervalHours: number) =>
+    json<LmsStatus>('PUT', '/api/desktop/lms/settings', { interval_hours: intervalHours }),
+  lmsDecideDeadline: (id: number, accept: boolean) =>
+    json<LmsStatus>('POST', `/api/desktop/lms/deadlines/${id}/decide`, { accept }),
+  lmsCaptionTranscript: (id: number, materialId: number) =>
+    json<LmsStatus>('POST', `/api/desktop/lms/captions/${id}/transcript`, { material_id: materialId }),
+  disconnectLms: () => send<LmsStatus>('POST', '/api/desktop/lms/disconnect'),
   /** Opens the CLI's own sign-in in a terminal window; opened is false where no window can be opened. */
   openCliLogin: (name: string) =>
     send<{ opened: boolean }>('POST', `/api/desktop/cli/${encodeURIComponent(name)}/login`),

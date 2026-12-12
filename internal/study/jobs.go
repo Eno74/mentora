@@ -127,10 +127,10 @@ func (m jobModel) input(in agent.Input) agent.Input {
 	return in
 }
 
-// jobModel opens the job owner's key for the provider the job names and
-// builds the provider with it. A local CLI has no key: its row only says the
-// owner turned it on, and which model to ask for.
-func (s *Service) jobModel(ctx context.Context, us *store.UserStore, job queue.Job, name string) (jobModel, error) {
+// jobModel opens the owner's key for the provider called name and builds the
+// provider with it. A local CLI has no key: its row only says the owner turned
+// it on, and which model to ask for. what names the work in the log.
+func (s *Service) jobModel(ctx context.Context, us *store.UserStore, what string, name string) (jobModel, error) {
 	unknown := &queue.Failure{Code: "unknown_provider", Message: "This provider is not available."}
 	info, ok := s.provider(name)
 	if ok && info.Local {
@@ -152,7 +152,7 @@ func (s *Service) jobModel(ctx context.Context, us *store.UserStore, job queue.J
 	}
 	if err != nil {
 		// A key sealed under another master key. Logged without the key or its row.
-		log.Printf("study: job %d: stored key cannot be opened", job.ID)
+		log.Printf("study: %s: stored key cannot be opened", what)
 		return jobModel{}, &queue.Failure{Code: "key_unreadable", Message: "The stored API key cannot be read. Save it again."}
 	}
 	provider, err := s.NewProvider(name, key)
@@ -160,6 +160,21 @@ func (s *Service) jobModel(ctx context.Context, us *store.UserStore, job queue.J
 		return jobModel{}, unknown
 	}
 	return jobModel{info: info, model: model, provider: provider}, nil
+}
+
+// AgentModel returns what sends a run to the provider called name with the
+// user's key, or to the user's local CLI of that name, for work the desktop
+// app runs outside the queue (learning how to read a school's LMS).
+func (s *Service) AgentModel(ctx context.Context, us *store.UserStore, name string) (func(agent.Input) agent.Input, error) {
+	m, err := s.jobModel(ctx, us, "lms", name)
+	var f *queue.Failure
+	if errors.As(err, &f) {
+		return nil, problem(http.StatusConflict, f.Code, "%s", f.Message)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m.input, nil
 }
 
 // run executes one job: load the materials under the owner's scope, split
@@ -188,7 +203,7 @@ func (s *Service) run(ctx context.Context, job queue.Job) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	m, err := s.jobModel(ctx, us, job, in.Provider)
+	m, err := s.jobModel(ctx, us, fmt.Sprintf("job %d", job.ID), in.Provider)
 	if err != nil {
 		return nil, err
 	}

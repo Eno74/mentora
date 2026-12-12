@@ -222,7 +222,7 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	m, err := s.jobModel(ctx, us, job, in.Provider)
+	m, err := s.jobModel(ctx, us, fmt.Sprintf("job %d", job.ID), in.Provider)
 	if err != nil {
 		return nil, err
 	}

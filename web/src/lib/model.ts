@@ -119,6 +119,61 @@ export interface DriveStatus {
   problem?: string;
 }
 
+/** The desktop app's connection to the student's school LMS (internal/desktop/lms.go). */
+export interface LmsStatus {
+  connected: boolean;
+  name?: string;
+  url?: string;
+  kind?: 'ilos' | 'canvas' | 'recipe';
+  signed_in: boolean;
+  /** A recipe learned by an AI reads this LMS. */
+  recipe: boolean;
+  busy: '' | 'login' | 'scan' | 'sync' | 'learn';
+  /** Progress of the busy work: courses, or learning rounds. */
+  done: number;
+  total: number;
+  /** Code of the last failure; gone after the next success. */
+  problem?: string;
+  interval_hours: number;
+  synced_at: number;
+  /** A learning run that stopped part way; the next one goes on from it. */
+  learning?: { rounds: number; pages: number; input_tokens: number; output_tokens: number };
+  /** What a recipe just learned found when it was tried. */
+  learned?: { courses: number; files: number; course: string };
+  courses: LmsCourse[];
+  deadlines: LmsItem[];
+  notices: LmsItem[];
+  links: LmsItem[];
+  captions: LmsItem[];
+}
+
+export interface LmsCourse {
+  id: string;
+  name: string;
+  code?: string;
+  professor?: string;
+  selected: boolean;
+  /** The Mentora course: -1 a new one, 0 matched at the next sync (suggested: the match, 0 a new course). */
+  course_id: number;
+  suggested: number;
+  files: number;
+  imported: number;
+}
+
+export interface LmsItem {
+  id: number;
+  /** The LMS course's name. */
+  course: string;
+  title: string;
+  kind?: string;
+  /** 'YYYY-MM-DD HH:MM' */
+  at?: string;
+  /** Why a file stayed a link to the LMS. */
+  reason?: string;
+  url?: string;
+  course_id?: number;
+}
+
 export interface WidgetToken {
   id: number;
   name: string;
