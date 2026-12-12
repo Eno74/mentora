@@ -16,6 +16,7 @@ import type {
   Importance,
   ImportanceResult,
   DriveStatus,
+  LinkProposal,
   LmsAccount,
   LmsConnect,
   LmsRun,
@@ -325,6 +326,9 @@ export const api = {
   /** The notes the student chose for a transcript, in order; or, with auto, linking by its words again. */
   setTranscriptNotes: (id: number, choice: { material_ids: number[] } | { auto: true }) =>
     json<TranscriptLinks>('PUT', `/api/transcripts/${id}/notes`, choice),
+  /** Which notes the provider's model would have a transcript cover when its words do not tell: a proposal. */
+  askTranscriptNotes: (id: number, provider: string) =>
+    json<LinkProposal>('POST', `/api/transcripts/${id}/notes/ask`, { provider }),
   /** Has every transcript of the course with paragraphs left placed by the provider's model, one after another. */
   placeTranscripts: (courseId: number, provider: string) =>
     json<{ waiting: number }>('POST', `/api/courses/${courseId}/transcripts/place`, { provider }),

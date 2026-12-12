@@ -65,14 +65,16 @@ Answer:
 	Limits: agent.Limits{MaxSteps: 2, MaxTokens: 40_000, MaxOutputTokens: 1_000, MaxToolOutput: 1 << 14},
 }
 
-// TranscriptGuess is the week a transcript seems to be of and the PDFs of
-// that week, in the order of the week's row. Estimated: the clues are too
-// weak to choose the PDFs for the student. By is "rule" or "model".
+// TranscriptGuess is the week a transcript seems to be of and the notes the
+// class went through, in order. Estimated: the clues are too weak to choose
+// the notes for the student. By is what told the week, "rule" or "model";
+// NotesBy what chose the notes: "words", "model", or "" (those of the week).
 type TranscriptGuess struct {
 	Week        int     `json:"week"` // 0: no idea
 	Confidence  float64 `json:"confidence"`
 	Estimated   bool    `json:"estimated"`
 	By          string  `json:"by"`
+	NotesBy     string  `json:"notes_by"`
 	Reason      string  `json:"reason"`
 	MaterialIDs []int64 `json:"material_ids"`
 	TakenAt     string  `json:"taken_at"` // when it was recorded, "YYYY-MM-DD" (and " HH:MM"), or ""
@@ -155,15 +157,17 @@ func (s *Service) GuessTranscript(ctx context.Context, us *store.UserStore, cour
 	out.Estimated = out.Confidence < sorting.Sure
 	if out.Week > 0 {
 		// The notes its words cover, of its week and the weeks before; when
-		// the words do not tell, the notes of its week.
-		choice, err := noteChoiceFor(ctx, us, c, out.Week, nil, paragraphs)
+		// the words do not tell, the notes a model chose with a provider,
+		// else the notes of its week.
+		choice, err := s.classNotes(ctx, us, c, out.Week, nil, name, paragraphs, provider)
 		if err != nil {
-			return TranscriptGuess{}, storeError(err)
+			return TranscriptGuess{}, err
 		}
 		pdfs := c.weekNotes(out.Week)
 		if choice.Sure {
 			pdfs = choice.IDs
 		}
+		out.NotesBy = choice.notesBy()
 		if choice.Reason != "" {
 			out.Reason += " · " + choice.Reason
 		}
@@ -203,25 +207,16 @@ func (s *Service) askTranscriptWeek(ctx context.Context, us *store.UserStore, pr
 	task.Transcript.Start = string(start[:min(len(start), transcriptStart)])
 	task.Transcript.Keywords = sorting.Keywords(f.Text, transcriptKeywords)
 	raw, _ := json.Marshal(task)
-	run, cancel := context.WithTimeout(ctx, guessTimeout)
-	defer cancel()
-	res, err := agent.Run(run, send(agent.Input{Kind: TranscriptWeek, Task: string(raw)}))
+	value, err := askGuess(ctx, send(agent.Input{Kind: TranscriptWeek, Task: string(raw)}))
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return sorting.Guess{}, problem(http.StatusGatewayTimeout, "model_timeout", "The model did not answer in time.")
-		}
-		code, message := agent.Describe(err)
-		if code == "internal" {
-			return sorting.Guess{}, err
-		}
-		return sorting.Guess{}, problem(http.StatusBadGateway, code, "%s", message)
+		return sorting.Guess{}, err
 	}
 	var answer struct {
 		Week       int    `json:"week"`
 		Confidence string `json:"confidence"`
 		Reason     string `json:"reason"`
 	}
-	if err := json.Unmarshal(res.Value, &answer); err != nil {
+	if err := json.Unmarshal(value, &answer); err != nil {
 		return sorting.Guess{}, fmt.Errorf("study: transcript week result: %w", err)
 	}
 	reason := cleanName(answer.Reason, 200)
@@ -229,6 +224,25 @@ func (s *Service) askTranscriptWeek(ctx context.Context, us *store.UserStore, pr
 		return sorting.Guess{Reason: reason}, nil
 	}
 	return sorting.Guess{Week: answer.Week, Score: confidences[answer.Confidence], Reason: "AI: " + reason}, nil
+}
+
+// askGuess runs a short model call the student waits for and returns its
+// answer; a model that fails or takes too long is a problem to show.
+func askGuess(ctx context.Context, in agent.Input) (json.RawMessage, error) {
+	run, cancel := context.WithTimeout(ctx, guessTimeout)
+	defer cancel()
+	res, err := agent.Run(run, in)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, problem(http.StatusGatewayTimeout, "model_timeout", "The model did not answer in time.")
+		}
+		code, message := agent.Describe(err)
+		if code == "internal" {
+			return nil, err
+		}
+		return nil, problem(http.StatusBadGateway, code, "%s", message)
+	}
+	return res.Value, nil
 }
 
 // TranscriptProposal is which PDFs "자동 정리" would have a transcript cover:
@@ -262,7 +276,7 @@ func (s *Service) organizeTranscripts(ctx context.Context, us *store.UserStore, 
 		if t.FinishedAt == 0 && t.JobID != 0 && jobActive(ctx, jobs, t.JobID) {
 			continue
 		}
-		p, err := s.transcriptNotes(ctx, us, c, all, t)
+		p, err := s.transcriptNotes(ctx, us, c, all, t, "")
 		if err != nil {
 			return nil, err
 		}

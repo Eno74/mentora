@@ -18,6 +18,7 @@ describe('the week of a transcript about to be uploaded', () => {
     confidence: 0.8,
     estimated: false,
     by: 'rule',
+    notes_by: '',
     reason: '파일 이름 날짜 9/15(화) 수업 → 3주차',
     material_ids: [],
     taken_at: '',

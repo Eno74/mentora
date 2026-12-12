@@ -1,14 +1,19 @@
 package web
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"harness/internal/agent"
 	"harness/internal/extract/pdftest"
+	"harness/internal/llm"
+	"harness/internal/llm/fake"
 	"harness/internal/study"
 )
 
@@ -186,6 +191,123 @@ func TestGuessChoosesTheNotesTheWordsCover(t *testing.T) {
 	if g.Week != 4 || !slices.Equal(g.MaterialIDs, []int64{stacks}) || !strings.Contains(g.Reason, "강의노트 3장.pdf") {
 		t.Errorf("guess: %+v", g)
 	}
+}
+
+// noteAsker plays the model asked which notes a class went through: it
+// answers ids and keeps the tasks it was given.
+type noteAsker struct {
+	mu    sync.Mutex
+	ids   []int64
+	tasks []string
+}
+
+func (m *noteAsker) provider(string, string) (llm.Provider, error) {
+	return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.tasks = append(m.tasks, req.Messages[0].Text)
+		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"material_ids": m.ids, "reason": "앞부분이 큐 이야기"})), nil
+	}), nil
+}
+
+func (m *noteAsker) answer(ids ...int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ids, m.tasks = append([]int64{}, ids...), nil
+}
+
+func (m *noteAsker) asked() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.tasks)
+}
+
+// When a class's words do not tell which notes it went through, a model can
+// be asked with the student's key: it is shown the candidate notes' names
+// and starts and the start and end of the class, not the rest, and what it
+// chooses is a proposal marked as the AI's. Notes not among the candidates
+// are dropped; no notes is no answer.
+func TestAskingTheModelWhichNotesAClassCovered(t *testing.T) {
+	model := &noteAsker{}
+	e := newEnv(t, func(o *options) { o.provider = model.provider })
+	alice := e.signIn("alice@example.com")
+	ds, _ := twoCourses(t, alice)
+	stacks := alice.pdf(ds, "강의노트 3장.pdf", stackNotes())
+	trees := alice.pdf(ds, "강의노트 4장.pdf", treeNotes())
+	for _, x := range []struct {
+		id   int64
+		week int
+	}{{stacks, 3}, {trees, 4}} {
+		expect[materialView](t, alice.do(http.MethodPatch, fmt.Sprintf("/api/materials/%d", x.id), study.MaterialEdit{Week: &x.week}), http.StatusOK)
+	}
+	// A class whose words match no page: chatter, marked at its start,
+	// middle and end.
+	lines := []string{"처음표시 오늘은 지난 시간에 이어서 합니다"}
+	for i := range 100 {
+		if i == 50 {
+			lines = append(lines, "가운데표시 여기는 보내지 않아요")
+		}
+		lines = append(lines, fmt.Sprintf("잠깐 %d 여러분 질문 있으면 손 드세요 조금 쉬었다 할게요", i))
+	}
+	lines = append(lines, "끝표시 다음 시간에 봅시다")
+	class := classOf(lines...)
+	tr := alice.uploadAuto([]int64{trees}, 4, "자료구조_0324.txt", class)
+	links := expect[study.TranscriptLinks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/transcript-links", ds), nil), http.StatusOK)
+	if l := linkOf(links, tr.ID); !l.Unsure || !slices.Equal(noteIDs(l), []int64{trees}) {
+		t.Fatalf("before asking: %+v", l)
+	}
+	ask := fmt.Sprintf("/api/transcripts/%d/notes/ask", tr.ID)
+	refused(t, "asking without a key", alice.do(http.MethodPost, ask, map[string]string{"provider": "anthropic"}), http.StatusConflict, "key_missing")
+	if len(model.asked()) != 0 {
+		t.Fatal("the model was asked without a key")
+	}
+
+	alice.key("anthropic", testKey("alice"))
+	model.answer(stacks, 999999)
+	p := expect[study.LinkProposal](t, alice.do(http.MethodPost, ask, map[string]string{"provider": "anthropic"}), http.StatusOK)
+	if p.By != "model" || !slices.Equal(p.MaterialIDs, []int64{stacks}) || p.Reason != "AI: 앞부분이 큐 이야기" {
+		t.Errorf("proposal: %+v", p)
+	}
+	tasks := model.asked()
+	if len(tasks) != 1 {
+		t.Fatalf("asked %d times", len(tasks))
+	}
+	for _, want := range []string{"강의노트 3장.pdf", "강의노트 4장.pdf", "후입선출", "처음표시", "끝표시"} {
+		if !strings.Contains(tasks[0], want) {
+			t.Errorf("the task lacks %q: %s", want, tasks[0])
+		}
+	}
+	if strings.Contains(tasks[0], "가운데표시") {
+		t.Error("the task has the middle of the class")
+	}
+	// Asking links nothing: the student takes the proposal or not.
+	links = expect[study.TranscriptLinks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/transcript-links", ds), nil), http.StatusOK)
+	if l := linkOf(links, tr.ID); !slices.Equal(noteIDs(l), []int64{trees}) {
+		t.Errorf("asking linked it: %+v", l)
+	}
+
+	// The upload form asks too, for a class whose week is clear.
+	model.answer(stacks)
+	g := expect[study.TranscriptGuess](t, alice.form(fmt.Sprintf("/api/courses/%d/transcripts/guess", ds), [][2]string{{"provider", "anthropic"}}, "자료구조 4주차.txt", class), http.StatusOK)
+	if g.Week != 4 || g.Estimated || g.NotesBy != "model" || !slices.Equal(g.MaterialIDs, []int64{stacks}) || !strings.Contains(g.Reason, "AI: 앞부분이 큐 이야기") {
+		t.Errorf("guess: %+v", g)
+	}
+	// Without a provider the form does not ask: the notes of the week.
+	g = expect[study.TranscriptGuess](t, alice.form(fmt.Sprintf("/api/courses/%d/transcripts/guess", ds), nil, "자료구조 4주차.txt", class), http.StatusOK)
+	if g.NotesBy != "" || !slices.Equal(g.MaterialIDs, []int64{trees}) || len(model.asked()) != 1 {
+		t.Errorf("guess without asking: %+v", g)
+	}
+
+	// No notes from the model: no proposal of its own, and its reason.
+	model.answer()
+	p = expect[study.LinkProposal](t, alice.do(http.MethodPost, ask, map[string]string{"provider": "anthropic"}), http.StatusOK)
+	if p.By != "words" || p.Sure || !strings.Contains(p.Reason, "AI: 앞부분이 큐 이야기") {
+		t.Errorf("no answer: %+v", p)
+	}
+
+	bob := e.signIn("bob@example.com")
+	bob.key("anthropic", testKey("bob"))
+	refused(t, "bob asks about alice's class", bob.do(http.MethodPost, ask, map[string]string{"provider": "anthropic"}), http.StatusNotFound, "not_found")
 }
 
 // Transcripts uploaded together are placed by the model one after another:

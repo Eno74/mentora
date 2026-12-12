@@ -84,6 +84,9 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"blocks"`) {
 			return lectureNote(req.Messages[0].Text), nil
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"material_ids"`) {
+			return notesOfClass(req.Messages[0].Text)
+		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"placed"`) {
 			return placeParagraphs(req.Messages[0].Text), nil
 		}
@@ -118,6 +121,44 @@ func fakeProvider(key string) llm.Provider {
 		title, notes := notesFrom(text)
 		return submit(title, notes), nil
 	}), key}
+}
+
+// notesOfClass answers which notes a class went through: those whose start
+// shares the most words with the start and end of the class, else the first.
+func notesOfClass(task string) (*llm.Response, error) {
+	var in struct {
+		Notes []struct {
+			ID    int64  `json:"id"`
+			Start string `json:"start_of_text"`
+		} `json:"notes"`
+		Class struct {
+			Start string `json:"start_of_text"`
+			End   string `json:"end_of_text"`
+		} `json:"class"`
+	}
+	if err := json.Unmarshal([]byte(task), &in); err != nil {
+		return nil, fmt.Errorf("fake: transcript notes: %w", err)
+	}
+	said := map[string]bool{}
+	for _, w := range strings.Fields(in.Class.Start + " " + in.Class.End) {
+		said[w] = true
+	}
+	ids, best := []int64{}, 0
+	for _, n := range in.Notes {
+		shared := 0
+		for _, w := range strings.Fields(n.Start) {
+			if said[w] {
+				shared++
+			}
+		}
+		if shared > best {
+			ids, best = []int64{n.ID}, shared
+		}
+	}
+	if len(ids) == 0 && len(in.Notes) > 0 {
+		ids = []int64{in.Notes[0].ID}
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"material_ids": ids, "reason": "가짜 모델: 노트 앞부분과 겹치는 낱말"})), nil
 }
 
 // devStreamer streams the fake's answers a few characters at a time, slowly

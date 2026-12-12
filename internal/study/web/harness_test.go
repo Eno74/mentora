@@ -110,7 +110,11 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 		t.Fatal(err)
 	}
 
-	db, err := sqlitedb.Open(filepath.Join(e.dataDir, "study.db"))
+	dbPath := filepath.Join(e.dataDir, "study.db")
+	if err := os.WriteFile(dbPath, migratedDB(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sqlitedb.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,6 +166,47 @@ func newEnv(t *testing.T, mods ...func(*options)) *env {
 		db.Close()
 	})
 	return e
+}
+
+// migrated is a database file with the schema and every migration applied,
+// made once for the package: migrating takes over a second under the race
+// detector, and every test starts from the same empty database. store.Open
+// still runs on each copy and finds nothing left to do.
+var migrated struct {
+	once sync.Once
+	file []byte
+	err  error
+}
+
+func migratedDB(t *testing.T) []byte {
+	t.Helper()
+	migrated.once.Do(func() {
+		dir, err := os.MkdirTemp("", "study-web-db-")
+		if err != nil {
+			migrated.err = err
+			return
+		}
+		defer os.RemoveAll(dir)
+		path := filepath.Join(dir, "study.db")
+		db, err := sqlitedb.Open(path)
+		if err != nil {
+			migrated.err = err
+			return
+		}
+		_, err = store.Open(db)
+		if cerr := db.Close(); err == nil {
+			err = cerr // closing the last connection folds the WAL into the file
+		}
+		if err != nil {
+			migrated.err = err
+			return
+		}
+		migrated.file, migrated.err = os.ReadFile(path)
+	})
+	if migrated.err != nil {
+		t.Fatal(migrated.err)
+	}
+	return migrated.file
 }
 
 // client is one signed-in browser.
