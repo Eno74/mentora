@@ -16,16 +16,13 @@ import { SuggestionCard } from './Memory.tsx';
 import { Notes } from './Notes.tsx';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
-/** The page has to stay put this long before the panel follows it to that page's conversation. */
-const FOLLOW_DELAY_MS = 350;
 
 /**
- * The AI chat beside a lecture. It shows one conversation (a session) and, from the tree button, the tree of the
- * sessions of a page.
+ * The AI chat beside a lecture. It shows one conversation (a session) and, from the tree button, the session tree of
+ * the material: every session of the material, whatever page it was started on.
  *
- * Sessions are kept with the page they were started on. While the student only reads, the panel follows the page: it
- * opens the conversation talked in last on that page, or a new one. Once the student talks, opens a session or follows
- * a citation, the conversation stays until they pick another one.
+ * Opening the material opens the conversation talked in last in it, or a new one. Turning pages changes neither the
+ * tree nor the conversation; a new conversation starts on the page on screen, which its node shows.
  */
 export function ChatPanel({
   material,
@@ -63,8 +60,7 @@ export function ChatPanel({
   const [mode, setMode] = useState<'chat' | 'tree'>('chat');
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ChatDetail | null>(null);
-  const [pageSessions, setPageSessions] = useState<ChatSession[]>([]);
-  const [follow, setFollow] = useState(true);
+  const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const [text, setText] = useState('');
   const [provider, setProvider] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
@@ -78,40 +74,36 @@ export function ChatPanel({
   const stick = useRef(true);
 
   const key = keys.find((k) => k.provider === provider) ?? keys[0];
-  // Read by the page follower without making it run again.
   const detailRef = useRef(detail);
   detailRef.current = detail;
-  const followRef = useRef(follow);
-  followRef.current = follow;
-  const idle = useRef(true);
-  idle.current = streaming === null && text.trim() === '' && drafts.length === 0;
+  // The first list of the material opens the session talked in last; later lists only refresh.
+  const opened = useRef(false);
 
-  // Follow the page: list its sessions and, while only reading, open the last one talked in.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reload` asks for the list again
   useEffect(() => {
     let cancelled = false;
-    const timer = window.setTimeout(() => {
-      api.chats(material.id, page).then(
-        (list) => {
-          if (cancelled) return;
-          setPageSessions(list);
-          // The first question names a session: show the name it has now.
-          setDetail((d) => {
-            const fresh = list.find((s) => s.id === d?.session.id);
-            return d && fresh ? { ...d, session: fresh } : d;
-          });
-          if (followRef.current && idle.current) setSessionId(list[0]?.id ?? null);
-        },
-        (failure) => {
-          if (!cancelled) setError(problemText(failure));
-        },
-      );
-    }, FOLLOW_DELAY_MS);
+    api.chats(material.id).then(
+      (list) => {
+        if (cancelled) return;
+        setSessions(list);
+        // The first question names a session: show the name it has now.
+        setDetail((d) => {
+          const fresh = list.find((s) => s.id === d?.session.id);
+          return d && fresh ? { ...d, session: fresh } : d;
+        });
+        if (!opened.current) {
+          opened.current = true;
+          setSessionId(list[0]?.id ?? null);
+        }
+      },
+      (failure) => {
+        if (!cancelled) setError(problemText(failure));
+      },
+    );
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [material.id, page, reload]);
+  }, [material.id, reload]);
 
   useEffect(() => {
     if (sessionId === null) {
@@ -154,7 +146,7 @@ export function ChatPanel({
   };
 
   const open = (id: number | null) => {
-    setFollow(id === null);
+    opened.current = true;
     setSessionId(id);
     setMode('chat');
     setListOpen(false);
@@ -199,6 +191,8 @@ export function ChatPanel({
     if (id === null) {
       try {
         const session = await api.createChat(material.id, page);
+        // The list may still be on its way: it must not open another session over this one.
+        opened.current = true;
         show({ session, inherited: [], messages: [] });
         id = session.id;
       } catch (failure) {
@@ -206,7 +200,6 @@ export function ChatPanel({
         return;
       }
     }
-    setFollow(false);
     setText('');
     onDrafts([]);
     stick.current = true;
@@ -247,17 +240,10 @@ export function ChatPanel({
     try {
       const session = await api.branchChat(detail.session.id, message.id);
       show(await api.chat(session.id));
-      setFollow(false);
       setReload((n) => n + 1);
     } catch (failure) {
       setError(problemText(failure));
     }
-  };
-
-  const cite = (target: number) => {
-    // Going to the page cited must not swap the conversation for that page's.
-    setFollow(false);
-    onOpenPage(target);
   };
 
   const current = detail && detail.session.id === sessionId ? detail : null;
@@ -283,10 +269,17 @@ export function ChatPanel({
           {material.course_name} / {material.name} / {page}쪽
         </p>
         <div className="title-row">
-          <h2>{mode === 'chat' ? 'AI 대화' : '세션 나무'}</h2>
+          <h2>{mode === 'chat' ? 'AI 대화' : '세션 트리'}</h2>
           <div className="actions">
-            <button type="button" className="button" onClick={() => setMode(mode === 'chat' ? 'tree' : 'chat')}>
-              {mode === 'chat' ? '세션 나무' : '대화 보기'}
+            <button
+              type="button"
+              className="button"
+              onClick={() => {
+                if (mode === 'chat') setReload((n) => n + 1);
+                setMode(mode === 'chat' ? 'tree' : 'chat');
+              }}
+            >
+              {mode === 'chat' ? '세션 트리' : '대화 보기'}
             </button>
             <button type="button" className="button" aria-label="AI 대화 닫기" onClick={onClose}>
               {sheet ? '×' : '›'}
@@ -297,16 +290,13 @@ export function ChatPanel({
 
       {mode === 'tree' ? (
         <SessionTree
-          materialId={material.id}
-          page={current?.session.page ?? page}
+          sessions={sessions}
           currentId={current?.session.id ?? null}
           onOpen={open}
+          onOpenPage={onOpenPage}
           onChanged={(deleted) => {
             // The deleted conversation was on screen: its parent takes its place, or a new conversation.
-            if (deleted && deleted.id === sessionId) {
-              setFollow(!deleted.parent_id);
-              setSessionId(deleted.parent_id || null);
-            }
+            if (deleted && deleted.id === sessionId) setSessionId(deleted.parent_id || null);
             setReload((n) => n + 1);
           }}
         />
@@ -315,12 +305,12 @@ export function ChatPanel({
           <div className="chat-session-row">
             <h3>{current?.session.title ?? '새 대화'}</h3>
             <button type="button" className="button" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)}>
-              이 쪽의 세션 {pageSessions.length}
+              이 자료의 세션 {sessions?.length ?? 0}
             </button>
           </div>
           {listOpen && (
             <ul className="list chat-list">
-              {pageSessions.map((s) => (
+              {(sessions ?? []).map((s) => (
                 <li key={s.id} className="row">
                   <button
                     type="button"
@@ -330,12 +320,14 @@ export function ChatPanel({
                   >
                     {s.title}
                   </button>
-                  <span className="muted">{dateTime(s.updated_at)}</span>
+                  <span className="muted">
+                    p.{s.start_page} · {dateTime(s.updated_at)}
+                  </span>
                 </li>
               ))}
               <li className="row">
                 <button type="button" className="button" onClick={() => open(null)}>
-                  {page}쪽에서 새 대화
+                  새 대화 (p.{page}에서 시작)
                 </button>
               </li>
             </ul>
@@ -353,7 +345,7 @@ export function ChatPanel({
               <>
                 <div className="chat-inherited">
                   {current.inherited.map((m) => (
-                    <Message key={m.id} message={m} onCite={cite} />
+                    <Message key={m.id} message={m} onCite={onOpenPage} />
                   ))}
                 </div>
                 <p className="chat-branch-mark">↳ 이 답변까지 이어받은 새 세션</p>
@@ -363,7 +355,7 @@ export function ChatPanel({
               <Message
                 key={m.id}
                 message={m}
-                onCite={cite}
+                onCite={onOpenPage}
                 onBranch={m.role === 'assistant' && m.status !== 'failed' && m.text ? () => branch(m) : undefined}
               />
             ))}
@@ -399,8 +391,9 @@ export function ChatPanel({
             )}
             {!current && own.length === 0 && !answering && (
               <p className="muted">
-                {page}쪽에 대해 묻고 싶은 것을 쓰세요. 원문이나 노트에서 글을 드래그하거나 원문에서 영역을 잘라
-                "질문하기"를 누르면 그 부분이 질문에 붙습니다.
+                이 강의에 대해 묻고 싶은 것을 쓰세요. 새 대화는 지금 보는 {page}쪽에서 시작한 세션으로 세션 트리에
+                남습니다. 원문이나 노트에서 글을 드래그하거나 원문에서 영역을 잘라 "질문하기"를 누르면 그 부분이 질문에
+                붙습니다.
               </p>
             )}
           </div>
@@ -541,49 +534,34 @@ function Message({
 const COLUMN = 140;
 const ROW = 92;
 
-/** The sessions of one page as a tree, top to bottom; each node opens a menu. */
-function SessionTree({
-  materialId,
-  page,
+/**
+ * The session tree of a material, top to bottom; each node opens a menu and shows the page its session was started
+ * on, which opens that page.
+ */
+export function SessionTree({
+  sessions,
   currentId,
   onOpen,
+  onOpenPage,
   onChanged,
 }: {
-  materialId: number;
-  page: number;
+  /** Every session of the material; null while they load. */
+  sessions: ChatSession[] | null;
   currentId: number | null;
   onOpen: (id: number) => void;
-  /** Something changed; `deleted` is the session deleted, if one was. */
+  onOpenPage: (page: number) => void;
+  /** Something changed, so the sessions are to be listed again; `deleted` is the session deleted, if one was. */
   onChanged: (deleted?: ChatSession) => void;
 }) {
-  const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [menu, setMenu] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<{ id: number; title: string } | null>(null);
   const [error, setError] = useState('');
-  const [tick, setTick] = useState(0);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `tick` asks for the list again
-  useEffect(() => {
-    let cancelled = false;
-    api.chats(materialId, page).then(
-      (list) => {
-        if (!cancelled) setSessions(list);
-      },
-      (failure) => {
-        if (!cancelled) setError(problemText(failure));
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [materialId, page, tick]);
 
   const act = async (work: () => Promise<unknown>, deleted?: ChatSession) => {
     setMenu(null);
     setError('');
     try {
       await work();
-      setTick((n) => n + 1);
       onChanged(deleted);
     } catch (failure) {
       setError(problemText(failure));
@@ -599,12 +577,10 @@ function SessionTree({
 
   return (
     <div className="chat-tree-box">
-      <p className="muted">
-        {page}쪽에 연결된 세션 {sessions.length}개
-      </p>
+      <p className="muted">이 강의자료의 세션 {sessions.length}개 · 노드의 쪽 표시는 세션을 시작한 쪽입니다.</p>
       {error && <p className="error">{error}</p>}
       {sessions.length === 0 ? (
-        <p className="muted">아직 이 쪽에서 나눈 대화가 없습니다.</p>
+        <p className="muted">아직 이 강의자료에서 나눈 대화가 없습니다.</p>
       ) : (
         <div className="chat-tree" style={{ width, height }}>
           <svg width={width} height={height} aria-hidden="true">
@@ -665,7 +641,17 @@ function SessionTree({
                     {n.hidden > 0 && ` +${n.hidden}`}
                   </button>
                 )}
-                {isCurrent && <span className="chat-node-note">현재 세션</span>}
+                <span className="chat-node-meta">
+                  <button
+                    type="button"
+                    className="chat-node-page"
+                    title={`세션을 시작한 ${s.start_page}쪽으로 가기`}
+                    onClick={() => onOpenPage(s.start_page)}
+                  >
+                    {`p.${s.start_page}`}
+                  </button>
+                  {isCurrent && <span className="chat-node-note">현재 세션</span>}
+                </span>
                 {menu === s.id && (
                   <div className="chat-menu" role="menu">
                     <button type="button" role="menuitem" className="button button-quiet" onClick={() => onOpen(s.id)}>

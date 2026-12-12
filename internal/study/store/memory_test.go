@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,17 +13,15 @@ import (
 	"harness/internal/tenant"
 )
 
-// The note rules and the off-material note of a course become memories of
-// the course, one a line, and course_settings goes. A lecture note keeps the
-// rules it was started with, in the form the model now reads.
-func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
-	ctx := context.Background()
+// databaseBefore returns a database as it was before the migration whose
+// name starts with prefix: the schema and the migrations before it.
+func databaseBefore(t *testing.T, prefix string) *sql.DB {
+	t.Helper()
 	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "study.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	// The database as it was before 007_memory.sql.
+	t.Cleanup(func() { db.Close() })
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +30,7 @@ func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
 	}
 	entries, _ := fs.ReadDir(migrations, "migrations")
 	for _, e := range entries {
-		if e.Name() >= "007" {
+		if e.Name() >= prefix {
 			break
 		}
 		body, _ := migrations.ReadFile("migrations/" + e.Name())
@@ -42,6 +41,15 @@ func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return db
+}
+
+// The note rules and the off-material note of a course become memories of
+// the course, one a line, and course_settings goes. A lecture note keeps the
+// rules it was started with, in the form the model now reads.
+func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
+	ctx := context.Background()
+	db := databaseBefore(t, "007")
 	old := &Store{db: db}
 	alice, bob := account(t, old, "alice@example.com"), account(t, old, "bob@example.com")
 	stats, _ := alice.CreateCourse(ctx, "Statistics")

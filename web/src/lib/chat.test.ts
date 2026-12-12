@@ -6,7 +6,7 @@ const session = (id: number, parent: number, extra: Partial<ChatSession> = {}): 
   id,
   course_id: 1,
   material_id: 1,
-  page: 5,
+  start_page: 5,
   title: `s${id}`,
   named: false,
   parent_id: parent,

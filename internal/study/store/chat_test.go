@@ -21,6 +21,13 @@ func talk(t *testing.T, u *UserStore, sessionID int64, question, answer string) 
 	return a
 }
 
+// nextMilli waits for the store's clock to move on, so what happens next is
+// later than what happened before.
+func nextMilli() {
+	for start := now(); now() == start; {
+	}
+}
+
 func texts(list []ChatMessage) []string {
 	out := []string{}
 	for _, m := range list {
@@ -71,7 +78,7 @@ func TestBranchContextIsTheParentUpToTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if branch.ParentID != root.ID || branch.BranchMessageID != a1.ID || branch.Page != 5 || branch.MaterialID != m.ID {
+	if branch.ParentID != root.ID || branch.BranchMessageID != a1.ID || branch.StartPage != 5 || branch.MaterialID != m.ID {
 		t.Fatalf("branch: %+v", branch)
 	}
 	b1 := talk(t, u, branch.ID, "b-q1", "b-a1")
@@ -150,7 +157,7 @@ func TestDeletingAParentKeepsItsBranchesAndTheirContext(t *testing.T) {
 			t.Fatalf("branch %d after the delete: %+v %v", id, s, err)
 		}
 	}
-	list, _ := u.ChatSessions(ctx, m.ID, 5)
+	list, _ := u.ChatSessions(ctx, m.ID)
 	if len(list) != 3 {
 		t.Errorf("listed sessions after the delete: %d, want root and the two branches", len(list))
 	}
@@ -233,24 +240,34 @@ func TestAttachmentsAreStoredWithTheQuestion(t *testing.T) {
 	}
 }
 
-// The sessions of a page come back with the one talked in last first, which
-// is the conversation that opens when the page is opened again.
-func TestSessionsOfAPageLastTalkedFirst(t *testing.T) {
+// The sessions of a material are one list whatever page they were started on,
+// the one talked in last first: that is the conversation that opens when the
+// material is opened again. Asking on another page keeps the start page.
+func TestSessionsOfAMaterialLastTalkedFirst(t *testing.T) {
 	u, m := chatFixture(t)
 	ctx := context.Background()
 	first, _ := u.CreateChatSession(ctx, m.ID, 5, "first")
 	second, _ := u.CreateChatSession(ctx, m.ID, 5, "second")
 	other, _ := u.CreateChatSession(ctx, m.ID, 6, "other page")
 	talk(t, u, second.ID, "q", "a")
-	talk(t, u, first.ID, "q", "a")
+	nextMilli()
 	talk(t, u, other.ID, "q", "a")
-
-	list, err := u.ChatSessions(ctx, m.ID, 5)
-	if err != nil || len(list) != 2 || list[0].ID != first.ID || list[1].ID != second.ID {
-		t.Fatalf("page 5: %+v %v", list, err)
+	nextMilli()
+	if _, err := u.AddChatMessage(ctx, first.ID, ChatMessage{Role: "user", Text: "on page 9", Page: 9}, ""); err != nil {
+		t.Fatal(err)
 	}
-	if all, _ := u.ChatSessions(ctx, m.ID, 0); len(all) != 3 {
-		t.Errorf("every page: %d sessions", len(all))
+
+	list, err := u.ChatSessions(ctx, m.ID)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("sessions of the material: %+v %v", list, err)
+	}
+	for i, want := range []struct {
+		id   int64
+		page int
+	}{{first.ID, 5}, {other.ID, 6}, {second.ID, 5}} {
+		if list[i].ID != want.id || list[i].StartPage != want.page {
+			t.Errorf("session %d: id %d start page %d, want %d on %d", i, list[i].ID, list[i].StartPage, want.id, want.page)
+		}
 	}
 	// Renaming or folding is not talking: the order stays.
 	if err := u.RenameChatSession(ctx, second.ID, "renamed"); err != nil {
@@ -259,9 +276,14 @@ func TestSessionsOfAPageLastTalkedFirst(t *testing.T) {
 	if err := u.CollapseChatSession(ctx, second.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	list, _ = u.ChatSessions(ctx, m.ID, 5)
-	if list[0].ID != first.ID || list[1].Title != "renamed" || !list[1].Named || !list[1].Collapsed {
+	list, _ = u.ChatSessions(ctx, m.ID)
+	if list[0].ID != first.ID || list[2].Title != "renamed" || !list[2].Named || !list[2].Collapsed {
 		t.Fatalf("after rename and fold: %+v", list)
+	}
+	// Another material has a tree of its own.
+	c, _ := u.CreateCourse(ctx, "Biology")
+	if list, _ := u.ChatSessions(ctx, add(t, u, c.ID, "f2", "cells").ID); len(list) != 0 {
+		t.Errorf("another material lists %d sessions", len(list))
 	}
 	// A named session keeps its name when asked a first question.
 	third, _ := u.CreateChatSession(ctx, m.ID, 5, "새 대화")
@@ -298,5 +320,52 @@ func TestChatIsTheUsersOwn(t *testing.T) {
 	}
 	if _, _, own, err := alice.ChatContext(ctx, session.ID, false); err != nil || len(own) != 2 {
 		t.Errorf("alice's chat after bob: %d %v", len(own), err)
+	}
+}
+
+// The sessions a material had page by page become its one tree: every page's
+// conversations are listed together, the one talked in last first, each with
+// the page it was started on and its branches where they were.
+func TestMigrationPutsTheSessionsOfEveryPageInOneTree(t *testing.T) {
+	ctx := context.Background()
+	db := databaseBefore(t, "011")
+	old := &Store{db: db}
+	alice := account(t, old, "alice@example.com")
+	c, _ := alice.CreateCourse(ctx, "Statistics")
+	m := add(t, alice, c.ID, "f1", "week 6")
+	other := add(t, alice, c.ID, "f2", "week 7")
+	onThree, _ := alice.CreateChatSession(ctx, m.ID, 3, "page 3")
+	a := talk(t, alice, onThree.ID, "q", "a")
+	branch, err := alice.BranchChatSession(ctx, onThree.ID, a.ID, "branch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	onSeven, _ := alice.CreateChatSession(ctx, m.ID, 7, "page 7")
+	elsewhere, _ := alice.CreateChatSession(ctx, other.ID, 1, "other material")
+	for id, at := range map[int64]int64{onThree.ID: 100, branch.ID: 300, onSeven.ID: 200, elsewhere.ID: 400} {
+		if _, err := db.Exec(`UPDATE chat_sessions SET updated_at = ? WHERE id = ?`, at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	s, err := Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice = s.ForUser(alice.UserID())
+	list, err := alice.ChatSessions(ctx, m.ID)
+	if err != nil || len(list) != 3 {
+		t.Fatalf("the material's tree: %+v %v", list, err)
+	}
+	for i, want := range []struct {
+		id, parent int64
+		page       int
+	}{{branch.ID, onThree.ID, 3}, {onSeven.ID, 0, 7}, {onThree.ID, 0, 3}} {
+		if got := list[i]; got.ID != want.id || got.ParentID != want.parent || got.StartPage != want.page {
+			t.Errorf("session %d: %+v, want id %d under %d started on %d", i, got, want.id, want.parent, want.page)
+		}
+	}
+	if list, _ := alice.ChatSessions(ctx, other.ID); len(list) != 1 || list[0].ID != elsewhere.ID {
+		t.Errorf("the other material's tree: %+v", list)
 	}
 }

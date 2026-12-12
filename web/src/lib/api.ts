@@ -248,8 +248,8 @@ export const api = {
   job: (id: number) => send<Job>('GET', `/api/jobs/${id}`),
   cancelJob: (id: number) => send<void>('POST', `/api/jobs/${id}/cancel`),
 
-  chats: (materialId: number, page?: number) =>
-    send<ChatSession[]>('GET', `/api/materials/${materialId}/chats${page ? `?page=${page}` : ''}`),
+  /** The session tree of a material, the session talked in last first. */
+  chats: (materialId: number) => send<ChatSession[]>('GET', `/api/materials/${materialId}/chats`),
   createChat: (materialId: number, page: number) =>
     json<ChatSession>('POST', `/api/materials/${materialId}/chats`, { page }),
   chat: (id: number) => send<ChatDetail>('GET', `/api/chats/${id}`),

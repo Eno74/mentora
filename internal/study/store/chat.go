@@ -22,12 +22,13 @@ const (
 	MaxChatImageBytes = 200 << 20
 )
 
-// ChatSession is one conversation about a page of a material.
+// ChatSession is one conversation about a material. The sessions of a
+// material are one tree.
 type ChatSession struct {
 	ID         int64
 	CourseID   int64
 	MaterialID int64
-	Page       int
+	StartPage  int // the page on screen when it was started; a branch's is that of the session it goes on from
 	Title      string
 	Named      bool  // the student named it; questions no longer rename it
 	ParentID   int64 // the session above it in the tree, 0 at a root
@@ -77,7 +78,7 @@ const chatSessionColumns = `s.id, s.course_id, s.material_id, s.page, s.title, s
 
 func scanChatSession(row interface{ Scan(...any) error }) (ChatSession, error) {
 	var c ChatSession
-	err := row.Scan(&c.ID, &c.CourseID, &c.MaterialID, &c.Page, &c.Title, &c.Named, &c.ParentID, &c.BranchMessageID, &c.Collapsed,
+	err := row.Scan(&c.ID, &c.CourseID, &c.MaterialID, &c.StartPage, &c.Title, &c.Named, &c.ParentID, &c.BranchMessageID, &c.Collapsed,
 		&c.Messages, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ChatSession{}, ErrNotFound
@@ -90,10 +91,10 @@ func liveSession(ctx context.Context, db tenant.DB, id int64) (ChatSession, erro
 	return scanChatSession(db.QueryRow(ctx, `SELECT `+chatSessionColumns+` FROM chat_sessions s WHERE s.user_id = ?1 AND s.id = ?2 AND s.deleted_at = 0`, id))
 }
 
-// CreateChatSession starts a conversation about a page of the user's
-// material. ErrNotFound when the material is not the user's, ErrLimit when it
+// CreateChatSession starts a conversation about the user's material, on
+// startPage. ErrNotFound when the material is not the user's, ErrLimit when it
 // has as many conversations as allowed.
-func (u *UserStore) CreateChatSession(ctx context.Context, materialID int64, page int, title string) (ChatSession, error) {
+func (u *UserStore) CreateChatSession(ctx context.Context, materialID int64, startPage int, title string) (ChatSession, error) {
 	var out ChatSession
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
 		var courseID int64
@@ -112,7 +113,7 @@ func (u *UserStore) CreateChatSession(ctx context.Context, materialID int64, pag
 		t := now()
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO chat_sessions (user_id, course_id, material_id, page, title, created_at, updated_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) RETURNING id`, courseID, materialID, page, title, t).Scan(&id); err != nil {
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6) RETURNING id`, courseID, materialID, startPage, title, t).Scan(&id); err != nil {
 			return err
 		}
 		out, err = liveSession(ctx, tx, id)
@@ -123,7 +124,7 @@ func (u *UserStore) CreateChatSession(ctx context.Context, materialID int64, pag
 
 // BranchChatSession starts a session that goes on from an answer of the
 // user's session: its context is that session's conversation up to the
-// answer. It hangs below that session in the tree and is about the same page.
+// answer. It hangs below that session in the tree and has its start page.
 // ErrNotFound when the session or the answer is not there, ErrConflict when
 // the message is a question or a failed answer, ErrLimit when the material
 // has as many conversations as allowed or the branch would be too deep.
@@ -163,7 +164,7 @@ func (u *UserStore) BranchChatSession(ctx context.Context, sessionID, messageID 
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO chat_sessions (user_id, course_id, material_id, page, title, parent_id, branch_message_id, created_at, updated_at)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8) RETURNING id`,
-			parent.CourseID, parent.MaterialID, parent.Page, title, parent.ID, messageID, t).Scan(&id); err != nil {
+			parent.CourseID, parent.MaterialID, parent.StartPage, title, parent.ID, messageID, t).Scan(&id); err != nil {
 			return err
 		}
 		out, err = liveSession(ctx, tx, id)
@@ -207,12 +208,13 @@ func (u *UserStore) ChatSession(ctx context.Context, id int64) (ChatSession, err
 	return liveSession(ctx, u.db, id)
 }
 
-// ChatSessions lists the user's sessions about a page of a material (page 0:
-// every page), the one talked in last first. Deleted sessions are left out.
-func (u *UserStore) ChatSessions(ctx context.Context, materialID int64, page int) ([]ChatSession, error) {
+// ChatSessions lists the user's sessions of a material, whatever page they
+// were started on, the one talked in last first: that one opens when the
+// material is opened again. Deleted sessions are left out.
+func (u *UserStore) ChatSessions(ctx context.Context, materialID int64) ([]ChatSession, error) {
 	rows, err := u.db.Query(ctx, `SELECT `+chatSessionColumns+` FROM chat_sessions s
-		WHERE s.user_id = ?1 AND s.material_id = ?2 AND (?3 = 0 OR s.page = ?3) AND s.deleted_at = 0
-		ORDER BY s.updated_at DESC, s.id DESC`, materialID, page)
+		WHERE s.user_id = ?1 AND s.material_id = ?2 AND s.deleted_at = 0
+		ORDER BY s.updated_at DESC, s.id DESC`, materialID)
 	if err != nil {
 		return nil, err
 	}

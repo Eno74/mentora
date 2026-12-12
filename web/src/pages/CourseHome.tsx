@@ -677,7 +677,7 @@ export function recentEntries(
       key: `c${c.id}`,
       glyph: 'chat' as const,
       title: `대화 · ${c.title || '제목 없는 대화'}`,
-      href: `#/materials/${c.material_id}/${c.page || 1}`,
+      href: `#/materials/${c.material_id}/${c.start_page || 1}`,
       at: c.updated_at,
     })),
   ]
