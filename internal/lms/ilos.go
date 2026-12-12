@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/url"
 	"regexp"
 	"slices"
@@ -470,25 +471,35 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 		posts, _ := ilosPostsOf(notices.Body)
 		out.step("notices", len(posts))
 		for _, p := range posts {
-			out.Notices = append(out.Notices, Notice{ID: p.id, Title: p.title, Posted: p.date, URL: home})
-			// A notice is opened once, for its attachments.
-			key := "notice:" + p.id
-			if read(key) {
-				continue
+			n := Notice{ID: p.id, Title: p.title, Posted: p.date, URL: home}
+			// A notice is opened once for its attachments, and again for its
+			// text when its title changed.
+			filesKey, textKey := "notice:"+p.id, ilosNoticeTextKey(p.id, p.title)
+			needFiles, needText := !read(filesKey), !read(textKey)
+			if needFiles || needText {
+				view, err := a.post(ctx, ilosNoticeView, url.Values{"ARTL_NUM": {p.id}})
+				if fatal(ctx, err) {
+					return out, err
+				}
+				if err == nil && needText {
+					if n.Body, err = ilosNoticeText(view.Body, p.title); err == nil {
+						out.Read = append(out.Read, textKey)
+					}
+				}
+				if err == nil && needFiles {
+					var files []File
+					files, err = a.attachmentsOf(ctx, view, filesKey, 0)
+					if fatal(ctx, err) {
+						return out, err
+					}
+					if err == nil {
+						out.Files = append(out.Files, withView(files, home)...)
+						out.Read = append(out.Read, filesKey)
+					}
+				}
+				// A notice that failed to open is tried again next time.
 			}
-			view, err := a.post(ctx, ilosNoticeView, url.Values{"ARTL_NUM": {p.id}})
-			var files []File
-			if err == nil {
-				files, err = a.attachmentsOf(ctx, view, key, 0)
-			}
-			if fatal(ctx, err) {
-				return out, err
-			}
-			if err != nil {
-				continue // tried again next time
-			}
-			out.Files = append(out.Files, withView(files, home)...)
-			out.Read = append(out.Read, key)
+			out.Notices = append(out.Notices, n)
 		}
 	}
 
@@ -509,6 +520,38 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 		out.Deadlines = append(out.Deadlines, Deadline{ID: t.id, Kind: t.kind, Title: t.title, Due: t.due, URL: home})
 	}
 	return out, nil
+}
+
+// ilosNoticeTextKey is the read key of a notice's text: a notice whose title
+// changed is read again.
+func ilosNoticeTextKey(id, title string) string {
+	h := fnv.New64a()
+	h.Write([]byte(title))
+	return fmt.Sprintf("notice_text:%s:%x", id, h.Sum64())
+}
+
+// ilosNoticeText is the text of a notice's page: its body (.textviewer,
+// .bbsview or .view_content) as lines, else every line of the page, without
+// the title, buttons and scripts.
+func ilosNoticeText(body []byte, title string) (string, error) {
+	doc, err := parseHTML(body)
+	if err != nil {
+		return "", err
+	}
+	root := doc
+	for _, class := range []string{"textviewer", "view_content", "bbsview"} {
+		if found := findAll(doc, byClass(class)); len(found) > 0 {
+			root = found[0]
+			break
+		}
+	}
+	var lines []string
+	for _, l := range linesOf(root) {
+		if l != cleanText(title) {
+			lines = append(lines, l)
+		}
+	}
+	return clip(strings.Join(lines, "\n"), MaxNoticeText), nil
 }
 
 // syllabus reads the course's syllabus as lines of text: the classroom's

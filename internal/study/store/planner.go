@@ -67,6 +67,29 @@ type Event struct {
 	ScopeTo   int    `json:"scope_to"`
 	ScopeText string `json:"scope_text"`
 	Minutes   int    `json:"minutes"`
+	// Place is the room, Format how the exam is taken (오픈북, 계산기,
+	// 온라인, ...), Weight its percent of the grade (0 when not known).
+	Place  string  `json:"place"`
+	Format string  `json:"format"`
+	Weight float64 `json:"weight"`
+	// Source* name the LMS notice the values were taken from: its address,
+	// title and 'YYYY-MM-DD HH:MM'. The store sets them; what a page sends
+	// is not taken.
+	SourceURL   string `json:"source_url"`
+	SourceTitle string `json:"source_title"`
+	SourceAt    string `json:"source_at"`
+	// Edited says the student changed the event's values by hand (or added
+	// it by hand): a notice then only proposes. The store keeps it.
+	Edited bool `json:"edited"`
+	// CreatedAt is when the event was added (Unix ms).
+	CreatedAt int64 `json:"created_at"`
+}
+
+// handValues are what the student may change of an event that tells
+// whether they did: everything but the kind, title and estimate.
+func handValues(e Event) Event {
+	return Event{Date: e.Date, Time: e.Time, ScopeFrom: e.ScopeFrom, ScopeTo: e.ScopeTo, ScopeText: e.ScopeText,
+		Place: e.Place, Format: e.Format, Weight: e.Weight}
 }
 
 // Syllabus is everything known about a course at once: what an extraction
@@ -290,7 +313,8 @@ func weeks(ctx context.Context, db tenant.DB, courseID int64) ([]Week, error) {
 	return out, rows.Err()
 }
 
-const eventColumns = `id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes`
+const eventColumns = `id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, place, format, weight,
+	source_url, source_title, source_at, edited, created_at`
 
 func scanEvents(rows *sql.Rows, err error) ([]Event, error) {
 	if err != nil {
@@ -300,7 +324,8 @@ func scanEvents(rows *sql.Rows, err error) ([]Event, error) {
 	out := []Event{}
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.CourseID, &e.Kind, &e.Title, &e.Date, &e.Time, &e.ScopeFrom, &e.ScopeTo, &e.ScopeText, &e.Minutes); err != nil {
+		if err := rows.Scan(&e.ID, &e.CourseID, &e.Kind, &e.Title, &e.Date, &e.Time, &e.ScopeFrom, &e.ScopeTo, &e.ScopeText, &e.Minutes,
+			&e.Place, &e.Format, &e.Weight, &e.SourceURL, &e.SourceTitle, &e.SourceAt, &e.Edited, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -326,9 +351,9 @@ func (u *UserStore) AddEvent(ctx context.Context, courseID int64, e Event) (Even
 		if err := courseExists(ctx, tx, courseID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO course_events (user_id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id`,
-			courseID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes, now()).Scan(&e.ID)
+		var err error
+		e.ID, err = insertEvent(ctx, tx, courseID, e)
+		return err
 	})
 	e.CourseID = courseID
 	return e, err
@@ -356,11 +381,14 @@ func (u *UserStore) ProposeEventDate(ctx context.Context, eventID int64, date, c
 	return waits, err
 }
 
-func insertEvent(ctx context.Context, tx tenant.DB, courseID int64, e Event) error {
-	_, err := tx.Exec(ctx, `INSERT INTO course_events (user_id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,
-		courseID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes, now())
-	return err
+func insertEvent(ctx context.Context, tx tenant.DB, courseID int64, e Event) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO course_events (user_id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes,
+		place, format, weight, source_url, source_title, source_at, edited, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18) RETURNING id`,
+		courseID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes,
+		e.Place, e.Format, e.Weight, e.SourceURL, e.SourceTitle, e.SourceAt, e.Edited, now()).Scan(&id)
+	return id, err
 }
 
 // AddWeekMaterial puts a material in a week of the course's table (1 to
@@ -403,7 +431,9 @@ func putWeek(ctx context.Context, tx tenant.DB, courseID int64, w Week) error {
 
 // SaveCourse replaces the course's information, week table and events with
 // what the student edited: events with an ID are updated, those without are
-// added, and those left out are deleted with their part of the plan.
+// added, and those left out are deleted with their part of the plan. An
+// event added here, or one whose values the student changed, is marked as
+// edited by hand; the notice an event's values came from stays named.
 func (u *UserStore) SaveCourse(ctx context.Context, courseID int64, s Syllabus) error {
 	return u.db.Tx(ctx, func(tx tenant.DB) error {
 		if err := courseExists(ctx, tx, courseID); err != nil {
@@ -433,25 +463,35 @@ func (u *UserStore) SaveCourse(ctx context.Context, courseID int64, s Syllabus) 
 				keep = append(keep, e.ID)
 			}
 		}
+		saved, err := scanEvents(tx.Query(ctx, `SELECT `+eventColumns+` FROM course_events WHERE user_id = ?1 AND course_id = ?2`, courseID))
+		if err != nil {
+			return err
+		}
+		old := map[int64]Event{}
+		for _, e := range saved {
+			old[e.ID] = e
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM course_events WHERE user_id = ?1 AND course_id = ?2 AND id NOT IN (SELECT value FROM json_each(?3))`,
 			courseID, jsonText(keep)); err != nil {
 			return err
 		}
 		for _, e := range s.Events {
+			was, ok := old[e.ID]
 			if e.ID == 0 {
-				if err := insertEvent(ctx, tx, courseID, e); err != nil {
+				e.Edited, e.SourceURL, e.SourceTitle, e.SourceAt = true, "", "", ""
+				if _, err := insertEvent(ctx, tx, courseID, e); err != nil {
 					return err
 				}
 				continue
 			}
-			res, err := tx.Exec(ctx, `UPDATE course_events SET kind = ?4, title = ?5, date = ?6, time = ?7, scope_from = ?8, scope_to = ?9, scope_text = ?10, minutes = ?11
-				WHERE user_id = ?1 AND course_id = ?2 AND id = ?3`,
-				courseID, e.ID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes)
-			if err != nil {
-				return err
-			}
-			if n, _ := res.RowsAffected(); n == 0 {
+			if !ok {
 				return ErrNotFound
+			}
+			edited := was.Edited || handValues(e) != handValues(was)
+			if _, err := tx.Exec(ctx, `UPDATE course_events SET kind = ?4, title = ?5, date = ?6, time = ?7, scope_from = ?8, scope_to = ?9, scope_text = ?10, minutes = ?11,
+				place = ?12, format = ?13, weight = ?14, edited = ?15 WHERE user_id = ?1 AND course_id = ?2 AND id = ?3`,
+				courseID, e.ID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes, e.Place, e.Format, e.Weight, edited); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -557,7 +597,8 @@ func (u *UserStore) ApplySyllabus(ctx context.Context, courseID int64, s Syllabu
 				}
 			}
 			if old == nil {
-				if err := insertEvent(ctx, tx, courseID, e); err != nil {
+				e.Edited, e.SourceURL, e.SourceTitle, e.SourceAt = false, "", "", ""
+				if _, err := insertEvent(ctx, tx, courseID, e); err != nil {
 					return err
 				}
 				out.EventsAdded++

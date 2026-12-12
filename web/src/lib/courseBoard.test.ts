@@ -27,6 +27,14 @@ const event = (id: number, kind: CourseEvent['kind'], date: string): CourseEvent
   scope_to: 0,
   scope_text: '',
   minutes: 0,
+  place: '',
+  format: '',
+  weight: 0,
+  source_url: '',
+  source_title: '',
+  source_at: '',
+  edited: false,
+  created_at: 0,
 });
 
 const job = (id: number, kind: string, materials: number[], status: Job['status']): Job => ({
@@ -66,6 +74,7 @@ function course(over: Partial<CourseHomeDetail> = {}): CourseHomeDetail {
     last_place: null,
     lms_videos: [],
     week_pages: [],
+    notice_exams: [],
     ...over,
   };
 }

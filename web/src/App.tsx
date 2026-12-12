@@ -25,6 +25,7 @@ import { ProgressPage } from './pages/ProgressPage.tsx';
 import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { LecturePage } from './pages/LecturePage.tsx';
+import { CourseNoticesPage } from './pages/NoticeExamsPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
@@ -40,6 +41,7 @@ const COURSE_PAGES: Route['page'][] = [
   'material',
   'remarks',
   'course-exam',
+  'course-notices',
   'course-memory',
   'course-settings',
   'course-progress',
@@ -61,6 +63,7 @@ const BROAD_PAGES: Route['page'][] = [
 const COURSE_ID_PAGES: Route['page'][] = [
   'course',
   'course-exam',
+  'course-notices',
   'course-memory',
   'course-settings',
   'course-progress',
@@ -230,6 +233,7 @@ export default function App() {
             {route.page === 'course-progress' && <ProgressPage key={route.id} id={route.id} config={config} />}
             {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
             {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
+            {route.page === 'course-notices' && <CourseNoticesPage key={route.id} id={route.id} />}
             {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}
             {route.page === 'course-settings' && <CourseSettingsPage key={route.id} id={route.id} config={config} />}
             {route.page === 'settings' && <SettingsPage config={config} />}

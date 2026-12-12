@@ -92,6 +92,41 @@ func (s *Server) undoImportance(w http.ResponseWriter, r *http.Request, a accoun
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// applyNoticeExam puts the values the student chose for what a notice
+// announced in the course's event, and makes the plan again.
+func (s *Server) applyNoticeExam(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Event store.Event `json:"event"`
+		Today string      `json:"today"`
+		Now   int         `json:"now"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	out, err := s.svc.ApplyNoticeExam(r.Context(), a.us, id, in.Event, in.Today, in.Now)
+	if err != nil {
+		fail(w, "apply notice exam", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) dismissNoticeExam(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := s.svc.DismissNoticeExam(r.Context(), a.us, id); err != nil {
+		fail(w, "dismiss notice exam", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) decideChange(accept bool) func(http.ResponseWriter, *http.Request, account) {
 	return func(w http.ResponseWriter, r *http.Request, a account) {
 		id, ok := pathID(w, r, "id")
@@ -197,6 +232,9 @@ func (s *Server) getPlanner(w http.ResponseWriter, r *http.Request, a account) {
 		Events   []store.Event         `json:"events"`
 		Items    []store.PlanItem      `json:"items"`
 		State    store.PlanState       `json:"state"`
+		// NoticeExams are what the LMS's notices announce that waits for
+		// the student, of every course.
+		NoticeExams []study.NoticeExamView `json:"notice_exams"`
 	}{Courses: []plannerCourse{}, Events: []store.Event{}}
 	var err error
 	defer func() {
@@ -234,6 +272,9 @@ func (s *Server) getPlanner(w http.ResponseWriter, r *http.Request, a account) {
 		return
 	}
 	if out.State, err = a.us.PlanState(ctx, today); err != nil {
+		return
+	}
+	if out.NoticeExams, err = s.svc.NoticeExamsOf(ctx, a.us, 0); err != nil {
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

@@ -13,6 +13,14 @@ const event = (patch: Partial<CourseEvent>): CourseEvent => ({
   scope_to: 0,
   scope_text: '',
   minutes: 0,
+  place: '',
+  format: '',
+  weight: 0,
+  source_url: '',
+  source_title: '',
+  source_at: '',
+  edited: false,
+  created_at: 0,
   ...patch,
 });
 

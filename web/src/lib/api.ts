@@ -10,6 +10,7 @@ import type {
   DraftAttachment,
   Config,
   Course,
+  CourseEvent,
   CourseHomeDetail,
   CourseImportance,
   Importance,
@@ -29,6 +30,7 @@ import type {
   Material,
   MaterialDependents,
   MaterialEdit,
+  NoticeApplied,
   Organizing,
   Planner,
   PlannerSettings,
@@ -377,6 +379,10 @@ export const api = {
   markStudied: (materialId: number, done: boolean) =>
     json<void>('POST', `/api/materials/${materialId}/studied`, { done }),
   markEventDone: (eventId: number, done: boolean) => json<void>('POST', `/api/events/${eventId}/done`, { done }),
+  /** Puts the values the student chose for a notice's exam in its event (or a new one); a saved plan is made again. */
+  applyNoticeExam: (id: number, event: CourseEvent, today: string, now: number) =>
+    json<NoticeApplied>('POST', `/api/notice-exams/${id}/apply`, { event, today, now }),
+  dismissNoticeExam: (id: number) => send<void>('POST', `/api/notice-exams/${id}/dismiss`),
   acceptChange: (id: number) => send<void>('POST', `/api/changes/${id}/accept`),
   rejectChange: (id: number) => send<void>('POST', `/api/changes/${id}/reject`),
   everytimeTimetable: (link: string) => json<Timetable>('POST', '/api/timetables/everytime', { link }),

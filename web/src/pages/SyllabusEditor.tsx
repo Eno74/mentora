@@ -76,6 +76,14 @@ function emptyEvent(): CourseEvent {
     scope_to: 0,
     scope_text: '',
     minutes: 0,
+    place: '',
+    format: '',
+    weight: 0,
+    source_url: '',
+    source_title: '',
+    source_at: '',
+    edited: false,
+    created_at: 0,
   };
 }
 
@@ -304,6 +312,28 @@ export function SyllabusEditor({
                 <label className="field">
                   <span>시험 범위</span>
                   <input value={ev.scope_text} onChange={(e) => setEvent(i, { scope_text: e.target.value })} />
+                </label>
+              </div>
+            )}
+            {ev.kind !== 'assignment' && (
+              <div className="inline-form">
+                <label className="field">
+                  <span>장소</span>
+                  <input maxLength={100} value={ev.place} onChange={(e) => setEvent(i, { place: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>방식(오픈북, 계산기 등)</span>
+                  <input maxLength={200} value={ev.format} onChange={(e) => setEvent(i, { format: e.target.value })} />
+                </label>
+                <label className="field">
+                  <span>비중(%)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={ev.weight || ''}
+                    onChange={(e) => setEvent(i, { weight: Number(e.target.value) })}
+                  />
                 </label>
               </div>
             )}

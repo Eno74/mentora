@@ -55,6 +55,17 @@ export function lmsStepText(line: LmsRunLine): string {
       return `온라인 강의 ${n}개 (제목만 읽고 열지 않습니다)`;
     case 'syllabus':
       return syllabusOutcomes[line.detail ?? ''] ?? `강의계획서를 읽기 시작하지 못했습니다: ${lmsProblemText(line.detail)}`;
+    case 'notice_exams':
+      if (line.detail === 'rules') {
+        return n > 0
+          ? `공지에서 시험·일정 ${n}개를 낱말·날짜 규칙으로 읽었습니다(AI 키가 없어 추정). 과목 화면에서 확인하세요.`
+          : '시험 공지를 낱말·날짜 규칙으로 읽었지만 새로 바뀐 일정은 없습니다.';
+      }
+      return n > 0
+        ? `공지에서 시험·일정 ${n}개를 AI로 읽었습니다. 과목 화면에서 확인하고 반영하세요.`
+        : '시험 공지를 AI로 읽었지만 새로 바뀐 일정은 없습니다.';
+    case 'notice_exams_failed':
+      return `시험 공지를 AI로 읽지 못해 다음 동기화에 다시 읽습니다: ${lmsProblemText(line.detail)}`;
     case 'course_failed':
       return `이 과목은 읽지 못하고 건너뛰었습니다: ${lmsProblemText(line.detail)}`;
     case 'relogin':

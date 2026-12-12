@@ -146,50 +146,66 @@ func normalize(in store.Syllabus, strict bool, materials map[int64]bool) (store.
 	}
 	slices.SortFunc(out.Weeks, func(a, b store.Week) int { return a.Week - b.Week })
 	for _, e := range in.Events {
-		e.CourseID = 0
-		e.Title = cleanName(e.Title, 120)
-		if !slices.Contains(eventKinds, e.Kind) {
-			if strict {
-				return out, invalidSyllabus("Unknown kind of event.")
-			}
-			e.Kind = "other"
+		e, err := normalizeEvent(e, strict)
+		if err != nil {
+			return out, err
 		}
-		if e.Title == "" {
-			if strict {
-				return out, invalidSyllabus("An event needs a title.")
-			}
-			continue
-		}
-		if e.Date != "" && !validDate(e.Date) {
-			if strict {
-				return out, invalidSyllabus("A date is not YYYY-MM-DD.")
-			}
-			e.Date = ""
-		}
-		if _, ok := clockMinutes(e.Time); e.Time != "" && (!ok || e.Time == "24:00") {
-			if strict {
-				return out, invalidSyllabus("A time is not HH:MM.")
-			}
-			e.Time = ""
-		}
-		if e.ScopeFrom < 0 || e.ScopeTo < e.ScopeFrom || e.ScopeTo > maxWeeks || (e.ScopeFrom == 0) != (e.ScopeTo == 0) {
-			if strict {
-				return out, invalidSyllabus("The scope runs from one week to a later one.")
-			}
-			e.ScopeFrom, e.ScopeTo = 0, 0
-		}
-		e.ScopeText = cleanText(e.ScopeText, 500)
-		if e.Minutes < 0 || e.Minutes > 100*60 {
-			if strict {
-				return out, invalidSyllabus("An estimate is at most 100 hours.")
-			}
-			e.Minutes = 0
-		}
-		if len(out.Events) < maxEvents {
+		if e.Title != "" && len(out.Events) < maxEvents {
 			out.Events = append(out.Events, e)
 		}
 	}
 	return out, nil
+}
+
+// normalizeEvent checks and tidies one event as normalize does; a lenient
+// one without a title comes back without one, to be left out. What the store
+// keeps of an event by itself (its notice, whether it was edited by hand,
+// when it was added) is not taken from in.
+func normalizeEvent(e store.Event, strict bool) (store.Event, error) {
+	e.CourseID, e.SourceURL, e.SourceTitle, e.SourceAt, e.Edited, e.CreatedAt = 0, "", "", "", false, 0
+	e.Title = cleanName(e.Title, 120)
+	if !slices.Contains(eventKinds, e.Kind) {
+		if strict {
+			return e, invalidSyllabus("Unknown kind of event.")
+		}
+		e.Kind = "other"
+	}
+	if e.Title == "" && strict {
+		return e, invalidSyllabus("An event needs a title.")
+	}
+	if e.Date != "" && !validDate(e.Date) {
+		if strict {
+			return e, invalidSyllabus("A date is not YYYY-MM-DD.")
+		}
+		e.Date = ""
+	}
+	if _, ok := clockMinutes(e.Time); e.Time != "" && (!ok || e.Time == "24:00") {
+		if strict {
+			return e, invalidSyllabus("A time is not HH:MM.")
+		}
+		e.Time = ""
+	}
+	if e.ScopeFrom < 0 || e.ScopeTo < e.ScopeFrom || e.ScopeTo > maxWeeks || (e.ScopeFrom == 0) != (e.ScopeTo == 0) {
+		if strict {
+			return e, invalidSyllabus("The scope runs from one week to a later one.")
+		}
+		e.ScopeFrom, e.ScopeTo = 0, 0
+	}
+	e.ScopeText = cleanText(e.ScopeText, 500)
+	if e.Minutes < 0 || e.Minutes > 100*60 {
+		if strict {
+			return e, invalidSyllabus("An estimate is at most 100 hours.")
+		}
+		e.Minutes = 0
+	}
+	e.Place, e.Format = cleanName(e.Place, 100), cleanName(e.Format, 200)
+	if math.IsNaN(e.Weight) || e.Weight < 0 || e.Weight > 100 {
+		if strict {
+			return e, invalidSyllabus("A weight is a percent from 0 to 100.")
+		}
+		e.Weight = 0
+	}
+	return e, nil
 }
 
 // normalizeMeetings checks and tidies class times the way normalize does.
@@ -243,6 +259,9 @@ type CourseHome struct {
 	// WeekPages are the pages each week went through of the lecture PDFs
 	// that run over several weeks.
 	WeekPages []store.WeekPages `json:"week_pages"`
+	// NoticeExams are what the LMS's notices announce that waits for the
+	// student.
+	NoticeExams []NoticeExamView `json:"notice_exams"`
 }
 
 // CourseHome reads the course's information. The caller checked the course.
@@ -270,6 +289,11 @@ func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID 
 	if h.WeekPages, err = us.CourseWeekPages(ctx, courseID); err != nil {
 		return h, err
 	}
+	notices, err := us.NoticeExams(ctx, courseID)
+	if err != nil {
+		return h, err
+	}
+	h.NoticeExams = noticeExamViews(notices, h.Events)
 	h.LastPlace, err = us.LastPlace(ctx, courseID)
 	return h, err
 }

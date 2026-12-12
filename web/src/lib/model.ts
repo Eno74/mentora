@@ -374,6 +374,54 @@ export interface CourseEvent {
   scope_text: string;
   /** The student's estimate for an assignment; 0 for the default. */
   minutes: number;
+  /** The room; how it is taken (오픈북, 계산기, 온라인, ...); its percent of the grade, 0 when not known. */
+  place: string;
+  format: string;
+  weight: number;
+  /** The LMS notice the values came from (set by the server): its address, title and 'YYYY-MM-DD HH:MM'. */
+  source_url: string;
+  source_title: string;
+  source_at: string;
+  /** The student changed its values by hand, or added it by hand: a notice then only proposes (set by the server). */
+  edited: boolean;
+  /** When it was added (Unix ms; set by the server). */
+  created_at: number;
+}
+
+/**
+ * An exam, quiz, presentation or deadline an LMS notice announces, waiting for the student to apply it to the course's
+ * event (`event_id`; 0 for a new one) or dismiss it. `recommend`: take the notice's values; `why` says why or why not.
+ */
+export interface NoticeExam {
+  id: number;
+  course_id: number;
+  event_id: number;
+  notice_title: string;
+  notice_url: string;
+  /** 'YYYY-MM-DD HH:MM', '' when unknown. */
+  posted: string;
+  kind: EventKind;
+  title: string;
+  date: string;
+  time: string;
+  place: string;
+  scope_from: number;
+  scope_to: number;
+  scope_text: string;
+  format: string;
+  weight: number;
+  /** Read by rules without a model: an estimate. */
+  estimated: boolean;
+  status: string;
+  created_at: number;
+  recommend: boolean;
+  why: 'new' | 'newer' | 'older' | 'edited';
+}
+
+/** What applying a notice's exam did: the event as saved, and the plan made again. */
+export interface NoticeApplied {
+  event: CourseEvent;
+  replan: ImportanceResult;
 }
 
 /** Everything about a course at once: an extraction, the confirm screen, the editor. */
@@ -431,6 +479,8 @@ export interface CourseHomeDetail extends CourseDetail {
   lms_videos: LmsVideo[];
   /** The pages each week went through of the lecture PDFs that run over several weeks. */
   week_pages: WeekPages[];
+  /** What the LMS's notices announce that waits for the student. */
+  notice_exams: NoticeExam[];
 }
 
 /** What a week's pages were worked out from: the student, the week's class transcript, the LMS, a model, or an estimate. */
@@ -588,6 +638,8 @@ export interface Planner {
   events: CourseEvent[];
   items: PlanItem[];
   state: { built_on: string; unplaced: Unplaced[]; missed: number };
+  /** What the LMS's notices announce that waits for the student, of every course. */
+  notice_exams: NoticeExam[];
 }
 
 /**

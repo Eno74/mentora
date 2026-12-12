@@ -17,7 +17,9 @@ import {
 import { problemText } from '../lib/messages.ts';
 import { useImportanceRefresh } from '../lib/ImportanceNotice.tsx';
 import type { Block, BlockKind, Planner, PlanItem, PlanProposal } from '../lib/model.ts';
+import { noticeChanged } from '../lib/noticeExams.ts';
 import { replanQuietly } from './CourseInfoPages.tsx';
+import { NoticeBadge } from './CourseHome.tsx';
 import { CourseImportancePicker, IMPORTANCE } from './Importance.tsx';
 import { EVENT_KINDS } from './SyllabusEditor.tsx';
 
@@ -79,6 +81,7 @@ export function PlannerPage() {
     }
   };
   const soon = planner.events.filter((e) => e.kind !== 'other');
+  const changed = noticeChanged(planner.notice_exams);
 
   return (
     <>
@@ -156,6 +159,26 @@ export function PlannerPage() {
             </div>
           </section>
 
+          {planner.notice_exams.length > 0 && (
+            <section className="card">
+              <h2>공지로 바뀐 시험</h2>
+              <p className="muted">학교 LMS 공지에서 읽었습니다. 적용하면 계획을 바로 다시 짭니다.</p>
+              <ul className="list">
+                {planner.notice_exams.map((n) => (
+                  <li className="row" key={n.id}>
+                    <span>
+                      <span className="badge badge-extra">{n.event_id > 0 ? '공지로 바뀜' : '새 일정'}</span>{' '}
+                      <a className="row-title" href={`#/courses/${n.course_id}/notices`}>
+                        {courseName(planner, n.course_id)} {n.title}
+                      </a>
+                    </span>
+                    <span className="muted">{n.date ? `${shortDay(n.date)} ${n.time}` : n.notice_title}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="card">
             <h2>다가오는 시험·과제</h2>
             {soon.length === 0 ? (
@@ -168,7 +191,8 @@ export function PlannerPage() {
                       <span className="badge">{EVENT_KINDS[e.kind]}</span>{' '}
                       <a className="row-title" href={`#/courses/${e.course_id}`}>
                         {courseName(planner, e.course_id)} {e.title}
-                      </a>
+                      </a>{' '}
+                      {changed.has(e.id) && <NoticeBadge courseId={e.course_id} />}
                     </span>
                     <span className="muted">
                       {shortDay(e.date)} {e.time} · {dDay(day, e.date)}
@@ -379,6 +403,7 @@ export function CalendarPage() {
     }
   };
 
+  const changed = noticeChanged(planner?.notice_exams ?? []);
   const entries = (day: string) => {
     if (!planner) return [];
     const events = planner.events
@@ -386,7 +411,7 @@ export function CalendarPage() {
       .map((e) => ({
         key: `e${e.id}`,
         time: e.time,
-        text: `${EVENT_KINDS[e.kind]} · ${courseName(planner, e.course_id)} ${e.title}`,
+        text: `${EVENT_KINDS[e.kind]} · ${courseName(planner, e.course_id)} ${e.title}${changed.has(e.id) ? ' (공지로 바뀜)' : ''}`,
         minutes: 0,
         strong: true,
       }));
