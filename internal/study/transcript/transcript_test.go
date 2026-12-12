@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"bytes"
 	"os"
 	"slices"
 	"strings"
@@ -29,7 +30,7 @@ func joined(segments []Segment) string {
 }
 
 func TestParseSRT(t *testing.T) {
-	format, segments, err := Parse(fixture(t, "class.srt"))
+	format, segments, err := Parse(bytes.NewReader(fixture(t, "class.srt")))
 	if err != nil || format != SRT {
 		t.Fatalf("Parse: %q %v", format, err)
 	}
@@ -52,7 +53,7 @@ func TestParseSRT(t *testing.T) {
 }
 
 func TestParseVTT(t *testing.T) {
-	format, segments, err := Parse(fixture(t, "class.vtt"))
+	format, segments, err := Parse(bytes.NewReader(fixture(t, "class.vtt")))
 	if err != nil || format != VTT {
 		t.Fatalf("Parse: %q %v", format, err)
 	}
@@ -79,7 +80,7 @@ func TestParseVTT(t *testing.T) {
 }
 
 func TestParseText(t *testing.T) {
-	format, segments, err := Parse(fixture(t, "class.txt"))
+	format, segments, err := Parse(bytes.NewReader(fixture(t, "class.txt")))
 	if err != nil || format != TXT {
 		t.Fatalf("Parse: %q %v", format, err)
 	}
@@ -103,11 +104,11 @@ func TestParseRefuses(t *testing.T) {
 		"empty":           "\n \n\t\n",
 		"only cue markup": "1\n00:00:01,000 --> 00:00:02,000\n<i></i>\n",
 	} {
-		if _, _, err := Parse([]byte(data)); err == nil {
+		if _, _, err := Parse(strings.NewReader(data)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, _, err := Parse([]byte("\xEF\xBB\xBF첫 줄\r\n둘째 줄\r\n")); err != nil {
+	if _, _, err := Parse(strings.NewReader("\xEF\xBB\xBF첫 줄\r\n둘째 줄\r\n")); err != nil {
 		t.Errorf("BOM and CRLF: %v", err)
 	}
 }
@@ -117,7 +118,7 @@ func TestParseRefuses(t *testing.T) {
 func TestHideNamesTakesOutTheRollCall(t *testing.T) {
 	for _, file := range []string{"class.srt", "class.vtt", "class.txt"} {
 		t.Run(file, func(t *testing.T) {
-			_, segments, err := Parse(fixture(t, file))
+			_, segments, err := Parse(bytes.NewReader(fixture(t, file)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -183,7 +184,7 @@ func TestHideNamesTakesOutAListOfNames(t *testing.T) {
 }
 
 func TestParagraphs(t *testing.T) {
-	_, segments, err := Parse(fixture(t, "class.srt"))
+	_, segments, err := Parse(bytes.NewReader(fixture(t, "class.srt")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestParagraphs(t *testing.T) {
 		t.Errorf("third paragraph: %+v", p)
 	}
 
-	_, lines, err := Parse(fixture(t, "class.txt"))
+	_, lines, err := Parse(bytes.NewReader(fixture(t, "class.txt")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ var slides = []string{
 }
 
 func TestMatchPlacesParagraphsOnPages(t *testing.T) {
-	_, segments, err := Parse(fixture(t, "class.srt"))
+	_, segments, err := Parse(bytes.NewReader(fixture(t, "class.srt")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestBestPath(t *testing.T) {
 		{0, 0, 0.5, 0},
 		{0.6, 0, 0, 0}, // clearly back to page 1
 	}
-	if got := bestPath(scores); !slices.Equal(got, []int{0, 0, 1, 1, 2, 0}) {
+	if got := bestPath(len(scores), 4, func(i int) []float64 { return scores[i] }); !slices.Equal(got, []int{0, 0, 1, 1, 2, 0}) {
 		t.Fatalf("path %v", got)
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 
@@ -16,46 +18,58 @@ import (
 // transcriptView is a class transcript. Its paragraphs are there only when
 // one transcript is read.
 type transcriptView struct {
-	ID           int64           `json:"id"`
-	MaterialID   int64           `json:"material_id"`
-	MaterialName string          `json:"material_name"`
-	Name         string          `json:"name"`
-	Format       string          `json:"format"`
-	RollCalls    int             `json:"roll_calls"`
-	Names        int             `json:"names"`
-	Masked       int             `json:"masked"`
-	Paragraphs   int             `json:"paragraphs"`
-	Pending      int             `json:"pending"`
-	JobID        int64           `json:"job_id"`
-	Status       string          `json:"status"` // ready (nothing started), queued, running, done or failed
-	Error        *jobError       `json:"error,omitempty"`
-	Provider     string          `json:"provider"`
-	Model        string          `json:"model"`
-	InputTokens  int             `json:"input_tokens"`
-	OutputTokens int             `json:"output_tokens"`
-	CreatedAt    int64           `json:"created_at"`
-	FinishedAt   int64           `json:"finished_at"`
-	Items        []paragraphView `json:"items,omitempty"`
+	ID int64 `json:"id"`
+	// Materials are the PDFs the transcript covers, in the order the class
+	// went through them.
+	Materials    []transcriptMaterialView `json:"materials"`
+	Name         string                   `json:"name"`
+	Format       string                   `json:"format"`
+	RollCalls    int                      `json:"roll_calls"`
+	Names        int                      `json:"names"`
+	Masked       int                      `json:"masked"`
+	Paragraphs   int                      `json:"paragraphs"`
+	Pending      int                      `json:"pending"`
+	JobID        int64                    `json:"job_id"`
+	Status       string                   `json:"status"` // ready (nothing started), queued, running, done or failed
+	Error        *jobError                `json:"error,omitempty"`
+	Provider     string                   `json:"provider"`
+	Model        string                   `json:"model"`
+	InputTokens  int                      `json:"input_tokens"`
+	OutputTokens int                      `json:"output_tokens"`
+	CreatedAt    int64                    `json:"created_at"`
+	FinishedAt   int64                    `json:"finished_at"`
+	Items        []paragraphView          `json:"items,omitempty"`
+}
+
+type transcriptMaterialView struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 type paragraphView struct {
-	Seq     int    `json:"seq"`
-	Start   int64  `json:"start"` // milliseconds; -1 without times
-	End     int64  `json:"end"`
-	Text    string `json:"text"`
-	Page    int    `json:"page"`
-	Kind    string `json:"kind"`    // explain, extra, exam
-	Decided string `json:"decided"` // text, order, model, pending
+	Seq        int    `json:"seq"`
+	Start      int64  `json:"start"` // milliseconds; -1 without times
+	End        int64  `json:"end"`
+	Text       string `json:"text"`
+	MaterialID int64  `json:"material_id"` // the PDF it was said at
+	Page       int    `json:"page"`        // the page of that PDF
+	Kind       string `json:"kind"`        // explain, extra, exam
+	Decided    string `json:"decided"`     // text, order, model, pending
 }
 
-func viewParagraph(p store.TranscriptParagraph) paragraphView {
-	return paragraphView{Seq: p.Seq, Start: p.Start, End: p.End, Text: p.Text, Page: p.Page, Kind: p.Kind, Decided: p.Decided}
+// viewParagraph shapes a paragraph said at page of the material.
+func viewParagraph(p store.TranscriptParagraph, materialID int64, page int) paragraphView {
+	return paragraphView{Seq: p.Seq, Start: p.Start, End: p.End, Text: p.Text, MaterialID: materialID, Page: page, Kind: p.Kind, Decided: p.Decided}
 }
 
 // transcriptFields is a transcript without the state of its job.
 func transcriptFields(t store.Transcript) transcriptView {
+	materials := make([]transcriptMaterialView, len(t.Materials))
+	for i, m := range t.Materials {
+		materials[i] = transcriptMaterialView{m.ID, m.Name}
+	}
 	return transcriptView{
-		ID: t.ID, MaterialID: t.MaterialID, MaterialName: t.MaterialName, Name: t.Name, Format: t.Format,
+		ID: t.ID, Materials: materials, Name: t.Name, Format: t.Format,
 		RollCalls: t.RollCalls, Names: t.Names, Masked: t.Masked, Paragraphs: t.Paragraphs, Pending: t.Pending,
 		JobID: t.JobID, Provider: t.Provider, Model: t.Model, InputTokens: t.InputTokens, OutputTokens: t.OutputTokens,
 		CreatedAt: t.CreatedAt, FinishedAt: t.FinishedAt,
@@ -129,12 +143,34 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 		writeError(w, http.StatusBadRequest, "invalid_request", "Send the file as multipart/form-data.")
 		return
 	}
-	part, err := reader.NextPart()
-	if err != nil || part.FormName() != "file" {
+	// The class went through the material of the path first, then those of
+	// the material fields, in order; the file comes last.
+	ids := []int64{id}
+	var part *multipart.Part
+	for {
+		if part, err = reader.NextPart(); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "The form needs one field named file.")
+			return
+		}
+		if part.FormName() != "material" {
+			break
+		}
+		value, _ := io.ReadAll(io.LimitReader(part, 20))
+		next, err := strconv.ParseInt(string(value), 10, 64)
+		if err != nil || next <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "A material field holds the ID of a material.")
+			return
+		}
+		if ids = append(ids, next); len(ids) > study.MaxTranscriptMaterials {
+			writeError(w, http.StatusBadRequest, "invalid_transcript_materials", fmt.Sprintf("Select between 1 and %d PDF materials, each once.", study.MaxTranscriptMaterials))
+			return
+		}
+	}
+	if part.FormName() != "file" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "The form needs one field named file.")
 		return
 	}
-	t, err := s.svc.AddTranscript(r.Context(), a.us, id, part.FileName(), part)
+	t, err := s.svc.AddTranscript(r.Context(), a.us, ids, part.FileName(), part)
 	if err != nil {
 		fail(w, "add transcript", err)
 		return
@@ -168,7 +204,8 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, a account
 		}
 		v.Items = make([]paragraphView, len(list))
 		for i, p := range list {
-			v.Items[i] = viewParagraph(p)
+			material, page := t.Locate(p.Page)
+			v.Items[i] = viewParagraph(p, material, page)
 		}
 		return nil
 	})
@@ -181,6 +218,26 @@ func (s *Server) getTranscript(w http.ResponseWriter, r *http.Request, a account
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// estimateTranscript says what placing the open paragraphs with the provider
+// of the query is expected to take, before the student starts it.
+func (s *Server) estimateTranscript(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	e, err := s.svc.EstimateTranscript(r.Context(), a.us, id, r.URL.Query().Get("provider"))
+	if err != nil {
+		fail(w, "estimate transcript job", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Paragraphs   int `json:"paragraphs"`
+		Runs         int `json:"runs"`
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	}{e.Paragraphs, e.Runs, e.InputTokens, e.OutputTokens})
 }
 
 // placeTranscript starts the job that places the open paragraphs, or resumes
@@ -222,7 +279,6 @@ func (s *Server) deleteTranscript(w http.ResponseWriter, r *http.Request, a acco
 type remarkView struct {
 	TranscriptID   int64  `json:"transcript_id"`
 	TranscriptName string `json:"transcript_name"`
-	MaterialID     int64  `json:"material_id"`
 	MaterialName   string `json:"material_name"`
 	paragraphView
 }
@@ -268,7 +324,7 @@ func (s *Server) getRemarks(w http.ResponseWriter, r *http.Request, a account) {
 		}
 		views := make([]remarkView, len(list))
 		for i, rm := range list {
-			views[i] = remarkView{rm.TranscriptID, rm.TranscriptName, rm.MaterialID, rm.MaterialName, viewParagraph(rm.TranscriptParagraph)}
+			views[i] = remarkView{rm.TranscriptID, rm.TranscriptName, rm.MaterialName, viewParagraph(rm.TranscriptParagraph, rm.MaterialID, rm.Page)}
 		}
 		if kind == "extra" {
 			out.Extra = views

@@ -444,14 +444,23 @@ func (u *UserStore) MaterialTexts(ctx context.Context, courseID int64, ids []int
 	return out, nil
 }
 
-// DeleteMaterial removes a material and returns its stored file, which the
-// caller deletes from disk.
+// DeleteMaterial removes a material, and the transcripts that cover it, and
+// returns its stored file, which the caller deletes from disk.
 func (u *UserStore) DeleteMaterial(ctx context.Context, id int64) (string, error) {
 	var file string
-	err := u.db.QueryRow(ctx, `DELETE FROM materials WHERE user_id = ?1 AND id = ?2 RETURNING file`, id).Scan(&file)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		// A transcript is placed on all its PDFs together; without one of them
+		// its pages no longer add up.
+		if _, err := tx.Exec(ctx, `DELETE FROM transcripts WHERE user_id = ?1
+			AND id IN (SELECT transcript_id FROM transcript_materials WHERE user_id = ?1 AND material_id = ?2)`, id); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `DELETE FROM materials WHERE user_id = ?1 AND id = ?2 RETURNING file`, id).Scan(&file)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	})
 	return file, err
 }
 

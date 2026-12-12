@@ -638,7 +638,7 @@ func (s *Service) AttachLMSCaption(ctx context.Context, us *store.UserStore, ite
 	if path.Ext(name) == "" {
 		name += ".vtt"
 	}
-	if _, err := s.AddTranscript(ctx, us, material, name, bytes.NewReader(it.Data)); err != nil {
+	if _, err := s.AddTranscript(ctx, us, []int64{material}, name, bytes.NewReader(it.Data)); err != nil {
 		return err
 	}
 	return us.TookLMSCaption(ctx, item, material)

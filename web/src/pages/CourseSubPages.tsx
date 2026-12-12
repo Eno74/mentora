@@ -176,7 +176,7 @@ export function CourseSettingsPage({ id, config }: { id: number; config: Config 
       setRated(true);
     });
   const removeMaterial = (materialId: number, name: string) => {
-    if (!window.confirm(`자료 "${name}"을(를) 지울까요?`)) return;
+    if (!window.confirm(`자료 "${name}"을(를) 지울까요? 이 자료와 짝지은 수업 녹취도 함께 지워집니다.`)) return;
     void act(() => api.deleteMaterial(materialId));
   };
   const summarize = (event: FormEvent) => {

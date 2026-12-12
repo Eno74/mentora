@@ -96,11 +96,15 @@ const (
 	maxCandidates = 8
 )
 
+// MaxPages bounds the pages Match places paragraphs on.
+const MaxPages = 1 << 16
+
 // Match places paragraphs, in the order they were said, on the pages of the
 // slides. A paragraph whose words are those of a page goes to that page; the
 // rest follow the order of the lecture (slides go forward and rarely back).
 // What the text and the order settle is decided here; the rest is Pending,
-// with the pages a model should choose from.
+// with the pages a model should choose from. pages has at most MaxPages
+// entries. Besides the result, Match holds two bytes per paragraph and page.
 func Match(pages []string, paragraphs []Paragraph) []Placement {
 	out := make([]Placement, len(paragraphs))
 	if len(paragraphs) == 0 {
@@ -113,20 +117,39 @@ func Match(pages []string, paragraphs []Paragraph) []Placement {
 		return out
 	}
 	idx := newIndex(pages)
-	scores := make([][]float64, len(paragraphs))
-	support := make([][]int, len(paragraphs))
-	for i, p := range paragraphs {
-		scores[i], support[i] = idx.score(p.Text)
-	}
-	path := bestPath(scores)
+	scores, shared := make([]float64, len(pages)), make([]int, len(pages))
+	path := bestPath(len(paragraphs), len(pages), func(i int) []float64 {
+		idx.score(paragraphs[i].Text, scores, shared)
+		return scores
+	})
 
+	// The scores are taken again, one paragraph at a time, for the page each
+	// one is on.
 	strong := make([]bool, len(paragraphs))
+	best := make([]float64, len(paragraphs))
 	for i, page := range path {
-		best := 0.0
-		for _, s := range scores[i] {
-			best = max(best, s)
+		idx.score(paragraphs[i].Text, scores, shared)
+		for _, s := range scores {
+			best[i] = max(best[i], s)
 		}
-		strong[i] = scores[i][page] >= strongScore && support[i][page] >= strongSupport && scores[i][page] >= 0.8*best
+		strong[i] = scores[page] >= strongScore && shared[page] >= strongSupport && scores[page] >= 0.8*best[i]
+	}
+	// The pages around each paragraph: those of the nearest paragraphs placed
+	// by their text, before and after it; -1 for none.
+	before, after := make([]int, len(path)), make([]int, len(path))
+	last := -1
+	for i := range path {
+		before[i] = last
+		if strong[i] {
+			last = path[i]
+		}
+	}
+	last = -1
+	for i := len(path) - 1; i >= 0; i-- {
+		after[i] = last
+		if strong[i] {
+			last = path[i]
+		}
 	}
 	for i, page := range path {
 		p := &out[i]
@@ -139,36 +162,19 @@ func Match(pages []string, paragraphs []Paragraph) []Placement {
 			}
 			continue
 		}
-		// The pages around: those of the nearest paragraphs placed by their text.
-		before, after := -1, -1
-		for j := i - 1; j >= 0; j-- {
-			if strong[j] {
-				before = path[j]
-				break
-			}
-		}
-		for j := i + 1; j < len(path); j++ {
-			if strong[j] {
-				after = path[j]
-				break
-			}
-		}
-		best := 0.0
-		for _, s := range scores[i] {
-			best = max(best, s)
-		}
+		before, after := before[i], after[i]
 		settled := (before == page || before < 0) && (after == page || after < 0) && (before >= 0 || after >= 0)
 		switch {
 		case settled && exam:
 			p.Decided, p.Kind = ByOrder, Exam
-		case settled && best < offScore:
+		case settled && best[i] < offScore:
 			p.Decided, p.Kind = ByOrder, Extra
 		default:
 			p.Decided = Pending
 			p.Kind = Extra
 			if exam {
 				p.Kind = Exam
-			} else if best >= offScore {
+			} else if best[i] >= offScore {
 				p.Kind = Explain
 			}
 			from, to := page, page
@@ -192,20 +198,23 @@ func Match(pages []string, paragraphs []Paragraph) []Placement {
 	return out
 }
 
-// bestPath picks a page for every paragraph: the path that matches the
-// paragraphs' text best, less the cost of moving between pages. Moving is
-// priced by direction and distance only, so each step is linear in the pages.
-func bestPath(scores [][]float64) []int {
-	n := len(scores[0])
+// bestPath picks one of pages for each of rows: the path that matches the
+// rows' scores best, less the cost of moving between pages. score(i) is the
+// score of row i on every page; it is asked for once per row, in order, and
+// may reuse its slice. Moving is priced by direction and distance only, so
+// each step is linear in the pages, and only where each step came from is
+// kept: two bytes per row and page.
+func bestPath(rows, pages int, score func(i int) []float64) []int {
+	n := pages
 	value := make([]float64, n)
+	first := score(0)
 	for p := range n {
-		value[p] = scores[0][p] - skipCost*float64(p)/2 // a lecture usually starts at the start
+		value[p] = first[p] - skipCost*float64(p)/2 // a lecture usually starts at the start
 	}
-	from := make([][]int32, len(scores))
-	from[0] = make([]int32, n)
+	from := make([][]uint16, rows)
 	next := make([]float64, n)
-	for i := 1; i < len(scores); i++ {
-		from[i] = make([]int32, n)
+	for i := 1; i < rows; i++ {
+		from[i] = make([]uint16, n)
 		// Best arrival from a page before p: value[q] - forward - skip*(p-1-q).
 		fwd, fwdAt := math.Inf(-1), -1
 		for p := range n {
@@ -215,7 +224,7 @@ func bestPath(scores [][]float64) []int {
 					best, at = v, fwdAt
 				}
 			}
-			next[p], from[i][p] = best, int32(at)
+			next[p], from[i][p] = best, uint16(at)
 			if v := value[p] + skipCost*float64(p); v > fwd {
 				fwd, fwdAt = v, p
 			}
@@ -225,15 +234,16 @@ func bestPath(scores [][]float64) []int {
 		for p := n - 1; p >= 0; p-- {
 			if bwdAt >= 0 {
 				if v := bwd - backCost + skipCost*float64(p); v > next[p] {
-					next[p], from[i][p] = v, int32(bwdAt)
+					next[p], from[i][p] = v, uint16(bwdAt)
 				}
 			}
 			if v := value[p] - skipCost*float64(p); v > bwd {
 				bwd, bwdAt = v, p
 			}
 		}
+		row := score(i)
 		for p := range n {
-			value[p] = next[p] + scores[i][p]
+			value[p] = next[p] + row[p]
 		}
 	}
 	end := 0
@@ -242,9 +252,9 @@ func bestPath(scores [][]float64) []int {
 			end = p
 		}
 	}
-	path := make([]int, len(scores))
-	path[len(path)-1] = end
-	for i := len(scores) - 1; i > 0; i-- {
+	path := make([]int, rows)
+	path[rows-1] = end
+	for i := rows - 1; i > 0; i-- {
 		path[i-1] = int(from[i][path[i]])
 	}
 	return path
@@ -300,14 +310,14 @@ func newIndex(pages []string) *index {
 	return idx
 }
 
-// score is the cosine between a paragraph and every page, and how many
-// distinct terms it shares with each page. Words no page has count at an
-// average weight: a paragraph mostly about something else scores low. A page
-// that shares fewer than strongSupport terms scores less, so one common word
-// does not place a paragraph.
-func (idx *index) score(text string) ([]float64, []int) {
-	scores := make([]float64, idx.pages)
-	shared := make([]int, idx.pages)
+// score writes into scores the cosine between a paragraph and every page,
+// and into shared how many distinct terms it shares with each page. Words no
+// page has count at an average weight: a paragraph mostly about something
+// else scores low. A page that shares fewer than strongSupport terms scores
+// less, so one common word does not place a paragraph.
+func (idx *index) score(text string, scores []float64, shared []int) {
+	clear(scores)
+	clear(shared)
 	norm := 0.0
 	for t, n := range terms(text) {
 		idf, ok := idx.idf[t]
@@ -327,7 +337,6 @@ func (idx *index) score(text string) ([]float64, []int) {
 			scores[i] *= min(1, float64(shared[i])/strongSupport) / norm
 		}
 	}
-	return scores, shared
 }
 
 // terms are what texts are compared by: pairs of adjacent syllables of Korean

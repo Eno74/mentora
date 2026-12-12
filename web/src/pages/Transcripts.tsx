@@ -1,12 +1,67 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
-import type { Config, Material, Remark, Remarks, StoredKey, Transcript } from '../lib/model.ts';
+import type { Config, Material, Remark, Remarks, StoredKey, Transcript, TranscriptEstimate } from '../lib/model.ts';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import { isPlacing, privacyText } from '../lib/transcript.ts';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 
-const TRANSCRIPT_FILES = '.txt,.srt,.vtt,text/plain,text/vtt';
+export const TRANSCRIPT_FILES = '.txt,.srt,.vtt,text/plain,text/vtt';
+
+/** Why the server would refuse the file for its size, checked before the upload starts; '' when it is within bounds. */
+export function transcriptTooLarge(file: File, config: Config): string {
+  return file.size > config.transcript_mb * 1024 * 1024
+    ? `녹취 파일은 ${config.transcript_mb}MB까지 올릴 수 있습니다. 수업 하나씩 나눠서 올려 주세요.`
+    : '';
+}
+
+/**
+ * The lecture PDFs a transcript is paired with, in the order they were picked; the first PDF until the student picks.
+ * PDFs no longer in the course drop out.
+ */
+export function usePickedPdfs(pdfs: readonly Material[]): [number[], (ids: number[]) => void] {
+  const [picked, setPicked] = useState<number[] | null>(null);
+  const selected = (picked ?? pdfs.slice(0, 1).map((m) => m.id)).filter((id) => pdfs.some((m) => m.id === id));
+  return [selected, setPicked];
+}
+
+/** Checkboxes for the PDFs a class went through; with more than one picked, each shows its place in the order. */
+export function PdfPicker({
+  pdfs,
+  selected,
+  max,
+  onChange,
+}: {
+  pdfs: readonly Material[];
+  selected: number[];
+  max: number;
+  onChange: (ids: number[]) => void;
+}) {
+  return (
+    <fieldset className="checks">
+      <legend className="muted">
+        짝지을 강의자료 · 한 수업이 여러 자료에 걸치면 다룬 순서대로 고르세요 (최대 {max}개)
+      </legend>
+      {pdfs.map((m) => {
+        const at = selected.indexOf(m.id);
+        return (
+          <label className="check" key={m.id}>
+            <input
+              type="checkbox"
+              checked={at >= 0}
+              disabled={at < 0 && selected.length >= max}
+              onChange={() => onChange(at >= 0 ? selected.filter((id) => id !== m.id) : [...selected, m.id])}
+            />
+            <span>
+              {at >= 0 && selected.length > 1 && `${at + 1}. `}
+              {m.name}
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
 
 /** A file input and its button; `onUpload` gets the chosen file. */
 function UploadForm({
@@ -48,11 +103,17 @@ function UploadForm({
   );
 }
 
-/** One transcript: what it holds, what was taken out, and the model run for the paragraphs left open. */
+/**
+ * One transcript: what it holds, what was taken out, and the model run for the paragraphs left open. The run starts
+ * only after its estimate is shown.
+ */
 function TranscriptRow({
   transcript: t,
   canPlace,
   busy,
+  estimate,
+  onEstimate,
+  onDismiss,
   onPlace,
   onCancel,
   onDelete,
@@ -61,6 +122,10 @@ function TranscriptRow({
   transcript: Transcript;
   canPlace: boolean;
   busy: boolean;
+  /** The estimate asked for, shown until the run starts or the student says no. */
+  estimate?: TranscriptEstimate;
+  onEstimate: () => void;
+  onDismiss: () => void;
   onPlace: () => void;
   onCancel: () => void;
   onDelete: () => void;
@@ -86,16 +151,32 @@ function TranscriptRow({
             {failureText({ error: t.error })} 정한 문단은 저장돼 있어 이어서 정리할 수 있습니다.
           </span>
         )}
+        {estimate && !isPlacing(t) && (
+          <span className="notice">
+            예상 비용: 문단 {estimate.paragraphs}개를 AI에 {estimate.runs}번 나눠 보내고, 입력 약{' '}
+            {estimate.input_tokens.toLocaleString('ko-KR')} 토큰 · 출력 약{' '}
+            {estimate.output_tokens.toLocaleString('ko-KR')} 토큰을 씁니다. 답을 다시 받아야 하면 더 듭니다.
+          </span>
+        )}
       </span>
       <span className="actions">
         {isPlacing(t) ? (
           <button type="button" className="button button-quiet" onClick={onCancel}>
             취소
           </button>
+        ) : estimate ? (
+          <>
+            <button type="button" className="button button-primary" disabled={busy} onClick={onPlace}>
+              이대로 시작
+            </button>
+            <button type="button" className="button button-quiet" onClick={onDismiss}>
+              그만두기
+            </button>
+          </>
         ) : (
           t.pending > 0 &&
           canPlace && (
-            <button type="button" className="button button-primary" disabled={busy} onClick={onPlace}>
+            <button type="button" className="button button-primary" disabled={busy} onClick={onEstimate}>
               {t.status === 'failed' ? `남은 ${t.pending}개 이어서 정리` : `남은 ${t.pending}개 AI로 정리`}
             </button>
           )
@@ -109,9 +190,11 @@ function TranscriptRow({
 }
 
 /** What starting, cancelling and deleting a transcript's run needs; shared by the lecture screen and the course page. */
-function useTranscriptActions(provider: string, refresh: () => Promise<void>) {
+function useTranscriptActions(provider: string, config: Config, refresh: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // The estimate shown before a run starts: of one transcript, with one provider.
+  const [estimate, setEstimate] = useState<{ id: number; provider: string; value: TranscriptEstimate } | null>(null);
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
@@ -124,20 +207,41 @@ function useTranscriptActions(provider: string, refresh: () => Promise<void>) {
       setBusy(false);
     }
   };
-  return {
+  const rowProps = (t: Transcript) => ({
+    transcript: t,
     busy,
-    error,
-    setError,
-    place: (t: Transcript) => act(() => api.placeTranscript(t.id, provider)),
-    cancel: (t: Transcript) => act(() => api.cancelJob(t.job_id)),
-    remove: (t: Transcript) => {
+    estimate: estimate?.id === t.id && estimate.provider === provider ? estimate.value : undefined,
+    onEstimate: async () => {
+      setBusy(true);
+      setError('');
+      try {
+        setEstimate({ id: t.id, provider, value: await api.estimateTranscript(t.id, provider) });
+      } catch (failure) {
+        setError(problemText(failure));
+      } finally {
+        setBusy(false);
+      }
+    },
+    onDismiss: () => setEstimate(null),
+    onPlace: () => {
+      setEstimate(null);
+      void act(() => api.placeTranscript(t.id, provider));
+    },
+    onCancel: () => void act(() => api.cancelJob(t.job_id)),
+    onDelete: () => {
       if (!window.confirm(`녹취 "${t.name}"을(를) 지울까요? 쪽마다 붙은 교수님 말씀도 함께 지워집니다.`)) return;
       void act(() => api.deleteTranscript(t.id));
     },
-    upload: async (materialId: number, file: File) => {
-      setError('');
+  });
+  return {
+    error,
+    rowProps,
+    upload: async (materialIds: number[], file: File) => {
+      const tooLarge = transcriptTooLarge(file, config);
+      setError(tooLarge);
+      if (tooLarge) return;
       try {
-        await api.uploadTranscript(materialId, file);
+        await api.uploadTranscript(materialIds, file);
         await refresh();
       } catch (failure) {
         setError(problemText(failure));
@@ -187,6 +291,7 @@ const howItWorks =
 /** The transcripts of one material, on its lecture screen. */
 export function MaterialTranscripts({
   materialId,
+  config,
   transcripts,
   keys,
   provider,
@@ -195,6 +300,7 @@ export function MaterialTranscripts({
   refresh,
 }: {
   materialId: number;
+  config: Config;
   transcripts: Transcript[];
   keys: StoredKey[];
   provider: string;
@@ -202,11 +308,16 @@ export function MaterialTranscripts({
   onProvider: (name: string) => void;
   refresh: () => Promise<void>;
 }) {
-  const actions = useTranscriptActions(provider, refresh);
+  const actions = useTranscriptActions(provider, config, refresh);
   return (
     <div className="note-controls">
-      <p className="muted">{howItWorks}</p>
-      <UploadForm label="녹취 파일 (txt, srt, vtt)" onUpload={(file) => actions.upload(materialId, file)} />
+      <p className="muted">
+        {howItWorks} 한 수업이 강의자료 여러 개에 걸치면 과목의 녹취 모아보기에서 자료를 함께 골라 올리세요.
+      </p>
+      <UploadForm
+        label={`녹취 파일 (txt, srt, vtt · 최대 ${config.transcript_mb}MB)`}
+        onUpload={(file) => actions.upload([materialId], file)}
+      />
       {transcripts.some((t) => t.pending > 0) && (
         <ProviderField keys={keys} provider={provider} providerLabel={providerLabel} onProvider={onProvider} />
       )}
@@ -216,12 +327,15 @@ export function MaterialTranscripts({
           {transcripts.map((t) => (
             <TranscriptRow
               key={t.id}
-              transcript={t}
+              {...actions.rowProps(t)}
               canPlace={keys.length > 0}
-              busy={actions.busy}
-              onPlace={() => actions.place(t)}
-              onCancel={() => actions.cancel(t)}
-              onDelete={() => actions.remove(t)}
+              title={
+                t.materials.length > 1 ? (
+                  <span className="row-title">
+                    {t.name} · {t.materials.map((m) => m.name).join(' → ')}
+                  </span>
+                ) : undefined
+              }
             />
           ))}
         </ul>
@@ -233,22 +347,23 @@ export function MaterialTranscripts({
 /** The course's transcripts: upload one for a lecture PDF of the course, and the list of all of them. */
 export function CourseTranscripts({
   materials,
+  config,
   transcripts,
   keys,
   providerLabel,
   refresh,
 }: {
   materials: Material[];
+  config: Config;
   transcripts: Transcript[];
   keys: StoredKey[];
   providerLabel: (name: string) => string;
   refresh: () => Promise<void>;
 }) {
   const pdfs = materials.filter((m) => m.kind === 'pdf');
-  const [materialId, setMaterialId] = useState(0);
+  const [chosen, setChosen] = usePickedPdfs(pdfs);
   const [provider, setProvider] = useState('');
-  const chosen = pdfs.some((m) => m.id === materialId) ? materialId : (pdfs[0]?.id ?? 0);
-  const actions = useTranscriptActions(provider || keys[0]?.provider || '', refresh);
+  const actions = useTranscriptActions(provider || keys[0]?.provider || '', config, refresh);
 
   return (
     <section className="card">
@@ -259,17 +374,12 @@ export function CourseTranscripts({
       {pdfs.length === 0 ? (
         <p className="muted">녹취는 PDF 강의자료와 짝지어 올립니다. 먼저 PDF 자료를 올려 주세요.</p>
       ) : (
-        <UploadForm label="녹취 파일 (txt, srt, vtt)" onUpload={(file) => actions.upload(chosen, file)}>
-          <label className="field">
-            <span>짝지을 강의자료</span>
-            <select value={chosen} onChange={(e) => setMaterialId(Number(e.target.value))}>
-              {pdfs.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
+        <UploadForm
+          label={`녹취 파일 (txt, srt, vtt · 최대 ${config.transcript_mb}MB)`}
+          disabled={chosen.length === 0}
+          onUpload={(file) => actions.upload(chosen, file)}
+        >
+          <PdfPicker pdfs={pdfs} selected={chosen} max={config.transcript_materials} onChange={setChosen} />
         </UploadForm>
       )}
       {transcripts.some((t) => t.pending > 0) && (
@@ -288,17 +398,19 @@ export function CourseTranscripts({
           {transcripts.map((t) => (
             <TranscriptRow
               key={t.id}
-              transcript={t}
+              {...actions.rowProps(t)}
               title={
-                <a className="row-title" href={`#/materials/${t.material_id}`}>
-                  {t.name} · {t.material_name}
-                </a>
+                <span className="row-title">
+                  {t.name} ·{' '}
+                  {t.materials.map((m, i) => (
+                    <span key={m.id}>
+                      {i > 0 && ' → '}
+                      <a href={`#/materials/${m.id}`}>{m.name}</a>
+                    </span>
+                  ))}
+                </span>
               }
               canPlace={keys.length > 0}
-              busy={actions.busy}
-              onPlace={() => actions.place(t)}
-              onCancel={() => actions.cancel(t)}
-              onDelete={() => actions.remove(t)}
             />
           ))}
         </ul>
@@ -355,6 +467,7 @@ export function RemarksPage({ id, config }: { id: number; config: Config }) {
       <CourseHeader id={id} name={course.name} title="녹취 모아보기" current="remarks" />
       <CourseTranscripts
         materials={course.material_list}
+        config={config}
         transcripts={course.transcripts}
         keys={keys}
         providerLabel={providerLabel}
