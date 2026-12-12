@@ -1,10 +1,21 @@
 // What the lecture screen and the course's collection show of class transcripts: the professor's words page by page.
 import type { RemarkKind, Transcript, TranscriptGuess, TranscriptParagraph, Week } from './model.ts';
 
-/** The PDFs of a week of the course, in the order of the week's row; materials not among `pdfs` are left out. */
+/**
+ * The PDFs of a week of the course, in the order of the week's row; materials not among `pdfs` are left out. A week
+ * whose row has none goes on with the last PDF of the nearest week before it (up to three weeks back): a note handed
+ * out earlier and still being taught. The server then chooses the notes the transcript's words cover.
+ */
 export function weekPdfs(weeks: readonly Week[], pdfs: readonly { id: number }[], week: number): number[] {
-  const row = weeks.find((w) => w.week === week)?.material_ids ?? [];
-  return row.filter((id) => pdfs.some((m) => m.id === id));
+  const of = (n: number) =>
+    (weeks.find((w) => w.week === n)?.material_ids ?? []).filter((id) => pdfs.some((m) => m.id === id));
+  const row = of(week);
+  if (row.length > 0) return row;
+  for (let n = week - 1; n >= week - 3 && n > 0; n--) {
+    const before = of(n);
+    if (before.length > 0) return before.slice(-1);
+  }
+  return [];
 }
 
 /** What the upload form says of a guess: "3주차 · 근거: …", "추정 3주차 · 근거: …", or why there is none. */
@@ -34,10 +45,43 @@ export function clock(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-/** A paragraph of one transcript of the material, with which one. */
+/** A paragraph of one transcript of the material, with which one and the week of its class (0: not known). */
 export interface PageRemark extends TranscriptParagraph {
   transcriptId: number;
   transcript: string;
+  week: number;
+}
+
+/** The pages of a note one class went through: "3주차 수업 p.1–20". */
+export interface ClassPages {
+  transcriptId: number;
+  week: number;
+  from: number;
+  to: number;
+}
+
+/**
+ * The pages of the material each class transcript of it went through, by the pages its placed paragraphs are on
+ * (guesses left for the model are left out), in the order of the weeks. Only information: the note stays whole.
+ */
+export function classPages(transcripts: readonly Transcript[], materialId: number): ClassPages[] {
+  const out: ClassPages[] = [];
+  for (const t of transcripts) {
+    const pages = (t.items ?? [])
+      .filter((p) => p.material_id === materialId && p.decided !== 'pending')
+      .map((p) => p.page);
+    if (pages.length > 0) {
+      out.push({ transcriptId: t.id, week: t.week, from: Math.min(...pages), to: Math.max(...pages) });
+    }
+  }
+  return out.sort((a, b) => (a.week || 99) - (b.week || 99) || a.from - b.from);
+}
+
+/** "3주차 수업 p.1–20 · 4주차 수업 p.21–45"; a class of no known week is "수업". */
+export function classPagesText(list: readonly ClassPages[]): string {
+  return list
+    .map((c) => `${c.week ? `${c.week}주차 ` : ''}수업 ${c.from === c.to ? `p.${c.from}` : `p.${c.from}–${c.to}`}`)
+    .join(' · ');
 }
 
 /**
@@ -53,7 +97,7 @@ export function remarksOfPages(
   return transcripts.flatMap((t) =>
     (t.items ?? [])
       .filter((p) => p.material_id === materialId && from <= p.page && p.page <= to)
-      .map((p) => ({ ...p, transcriptId: t.id, transcript: t.name })),
+      .map((p) => ({ ...p, transcriptId: t.id, transcript: t.name, week: t.week })),
   );
 }
 

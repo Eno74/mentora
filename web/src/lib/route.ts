@@ -7,11 +7,8 @@ export type Route =
   | { page: 'course-import'; id: number; job: number }
   | { page: 'timetable' }
   | { page: 'job'; id: number }
-  /**
-   * `at`: the page of the PDF to open, from #/materials/7/12. `week`: only the pages that week of the course went
-   * through, from #/materials/7/week/3 (a lecture PDF that runs over several weeks).
-   */
-  | { page: 'material'; id: number; at?: number; week?: number }
+  /** `at`: the page of the PDF to open, from #/materials/7/12. */
+  | { page: 'material'; id: number; at?: number }
   | { page: 'remarks'; id: number }
   /** The course's exams with their scope, what the transcripts say about them, and its exam memories. */
   | { page: 'course-exam'; id: number }
@@ -20,7 +17,7 @@ export type Route =
   | { page: 'course-memory'; id: number }
   /** The course's importance, its materials and notes, and the danger zone. */
   | { page: 'course-settings'; id: number }
-  /** The pages each week went through of the course's lecture PDFs that run over several weeks, to check and correct. */
+  /** Which lecture notes each class transcript of the course went with, to check and correct. */
   | { page: 'course-progress'; id: number }
   | { page: 'planner' }
   | { page: 'replan' }
@@ -57,12 +54,9 @@ export function parseRoute(hash: string): Route {
   }
   if (head === 'materials' && rawId !== undefined && ID.test(rawId)) {
     if (rest.length === 0) return { page: 'material', id: Number(rawId) };
-    const [at, week] = rest;
+    const [at] = rest;
     if (rest.length === 1 && at !== undefined && /^[1-9]\d{0,4}$/.test(at)) {
       return { page: 'material', id: Number(rawId), at: Number(at) };
-    }
-    if (rest.length === 2 && at === 'week' && week !== undefined && /^([1-9]|[12]\d|30)$/.test(week)) {
-      return { page: 'material', id: Number(rawId), week: Number(week) };
     }
   }
   if ((head === 'courses' || head === 'jobs') && rawId !== undefined && ID.test(rawId)) {

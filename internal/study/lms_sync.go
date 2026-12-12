@@ -359,9 +359,6 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 	if err != nil {
 		return err
 	}
-	// New files, titles and captions of its weeks: the pages of each week
-	// are worked out again.
-	defer s.RefreshWeekPages(ctx, us, courseID)
 	read, err := us.LMSReadKeys(ctx, c.ID)
 	if err != nil {
 		return err
@@ -840,7 +837,9 @@ func (s *Service) takeLMSCaptions(ctx context.Context, us *store.UserStore, clie
 			}
 		}
 		if len(pdfs) == 1 {
-			if err := s.AttachLMSCaption(ctx, us, id, pdfs[0]); err != nil {
+			// The note of its week, unless its words clearly cover others
+			// (a note handed out in an earlier week still being taught).
+			if err := s.AttachLMSCaption(ctx, us, id, pdfs[0], true); err != nil {
 				var prob *Problem
 				if !errors.As(err, &prob) {
 					return err
@@ -852,8 +851,10 @@ func (s *Service) takeLMSCaptions(ctx context.Context, us *store.UserStore, clie
 	return nil
 }
 
-// AttachLMSCaption makes a waiting caption a transcript of the material.
-func (s *Service) AttachLMSCaption(ctx context.Context, us *store.UserStore, item, material int64) error {
+// AttachLMSCaption makes a waiting caption a transcript of the material:
+// chosen by the student, or with auto the note of its week that the
+// caption's words may replace with the notes they cover.
+func (s *Service) AttachLMSCaption(ctx context.Context, us *store.UserStore, item, material int64, auto bool) error {
 	it, err := us.PendingLMSCaption(ctx, item)
 	if errors.Is(err, store.ErrNotFound) {
 		return errNotFound
@@ -865,15 +866,14 @@ func (s *Service) AttachLMSCaption(ctx context.Context, us *store.UserStore, ite
 	if path.Ext(name) == "" {
 		name += ".vtt"
 	}
-	t, err := s.AddTranscript(ctx, us, []int64{material}, name, bytes.NewReader(it.Data), TranscriptMeta{MaterialsBy: "user"})
-	if err != nil {
+	meta := TranscriptMeta{MaterialsBy: "user", Week: it.Week}
+	if auto {
+		meta.MaterialsBy = ""
+	}
+	if _, err := s.AddTranscript(ctx, us, []int64{material}, name, bytes.NewReader(it.Data), meta); err != nil {
 		return err
 	}
-	if err := us.TookLMSCaption(ctx, item, material); err != nil {
-		return err
-	}
-	s.RefreshWeekPages(ctx, us, t.CourseID)
-	return nil
+	return us.TookLMSCaption(ctx, item, material)
 }
 
 // DecideLMSDeadline adds a deadline to the planner (as an event of its

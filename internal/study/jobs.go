@@ -115,7 +115,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 		handlers[name] = s.run
 	}
 	handlers[LectureNote.Name] = s.runLectureNote
-	handlers[TranscriptMap.Name] = s.afterTranscriptJob(s.runTranscriptMap)
+	handlers[TranscriptMap.Name] = s.runTranscriptMap
 	s.lmsHandlers(handlers)
 	handlers[InboxSort.Name] = s.runInboxSort
 	for name, h := range handlers {

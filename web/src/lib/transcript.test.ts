@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { Transcript, TranscriptGuess, TranscriptParagraph, Week } from './model.ts';
-import { clock, guessText, kindCounts, privacyText, remarksOfPages, weekPdfs } from './transcript.ts';
+import {
+  classPages,
+  classPagesText,
+  clock,
+  guessText,
+  kindCounts,
+  privacyText,
+  remarksOfPages,
+  weekPdfs,
+} from './transcript.ts';
 
 describe('the week of a transcript about to be uploaded', () => {
   const week = (n: number, ids: number[]): Week => ({ week: n, date: '', topic: '', question: '', material_ids: ids });
@@ -19,6 +28,13 @@ describe('the week of a transcript about to be uploaded', () => {
     const weeks = [week(1, [1]), week(3, [5, 4, 9])];
     expect(weekPdfs(weeks, [{ id: 4 }, { id: 5 }], 3)).toEqual([5, 4]);
     expect(weekPdfs(weeks, [{ id: 4 }], 2)).toEqual([]);
+  });
+
+  it('goes on with the last note of the weeks before a week without one', () => {
+    const weeks = [week(3, [5, 4]), week(4, []), week(8, [])];
+    expect(weekPdfs(weeks, [{ id: 4 }, { id: 5 }], 4)).toEqual([4]);
+    // More than three weeks back is too far.
+    expect(weekPdfs(weeks, [{ id: 4 }, { id: 5 }], 8)).toEqual([]);
   });
 
   it('says the week and why, and when it is only an estimate', () => {
@@ -48,7 +64,7 @@ const paragraph = (
   decided: 'text',
 });
 
-const transcript = (id: number, name: string, items: TranscriptParagraph[]): Transcript => ({
+const transcript = (id: number, name: string, items: TranscriptParagraph[], week = 0): Transcript => ({
   id,
   materials: [
     { id: 1, name: 'week1.pdf' },
@@ -64,6 +80,7 @@ const transcript = (id: number, name: string, items: TranscriptParagraph[]): Tra
   failed: 0,
   job_id: 0,
   status: 'done',
+  week,
   provider: '',
   model: '',
   input_tokens: 0,
@@ -97,6 +114,18 @@ describe('transcript remarks', () => {
     expect(kindCounts([])).toBe('');
     // A transcript whose paragraphs are not loaded yet adds nothing.
     expect(remarksOfPages([{ ...second, items: undefined }], 1, 1, 9)).toEqual([]);
+  });
+
+  it('says which pages of a note each class went through, by week, leaving out guesses', () => {
+    const third = transcript(1, '0317.srt', [paragraph(1, 1, 'explain'), paragraph(2, 20, 'explain')], 3);
+    const fourth = transcript(
+      2,
+      '0324.srt',
+      [paragraph(1, 21, 'explain'), { ...paragraph(2, 60, 'extra'), decided: 'pending' }, paragraph(3, 45, 'explain')],
+      4,
+    );
+    const other = transcript(3, 'other.srt', [paragraph(1, 3, 'explain', 2)], 5);
+    expect(classPagesText(classPages([fourth, third, other], 1))).toBe('3주차 수업 p.1–20 · 4주차 수업 p.21–45');
   });
 
   it('says what was taken out, never which names', () => {

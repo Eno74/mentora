@@ -14,7 +14,6 @@ import {
 } from '../lib/courseBoard.ts';
 import { clock, dayOf, dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
 import { CATEGORY_TEXT, HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
-import { basisText, isEstimate, pagesText } from '../lib/weekPages.ts';
 import { isActive, problemText } from '../lib/messages.ts';
 import {
   type ChatSession,
@@ -323,14 +322,8 @@ function ItemRow({
 }) {
   if (item.kind === 'material') {
     const m = item.material;
-    const pages = item.pages;
     const meta = [
-      pages
-        ? `${pagesText(pages)} / ${m.pages}쪽`
-        : paged(m)
-          ? `${documentType(m)} ${m.pages}쪽`
-          : '텍스트',
-      pages && pages.basis !== 'user' ? basisText(pages) : '',
+      paged(m) ? `${documentType(m)} ${m.pages}쪽` : '텍스트',
       paged(m) ? noteText(item.note) : '',
       item.transcripts.length > 0 ? `녹취 ${item.transcripts.length}개` : '',
       m.category !== 'lecture' ? CATEGORY_TEXT[m.category] : '',
@@ -342,7 +335,7 @@ function ItemRow({
         </span>
         <span className="item-body">
           {paged(m) ? (
-            <a className="row-title" href={pages ? `#/materials/${m.id}/week/${week}` : `#/materials/${m.id}`}>
+            <a className="row-title" href={`#/materials/${m.id}`}>
               {m.name}
             </a>
           ) : (
@@ -350,17 +343,6 @@ function ItemRow({
           )}
           <span className="item-meta">
             {meta.join(' · ')} <HandPlaced material={m} />
-            {pages && pages.basis === 'user' && (
-              <span className="badge hand-placed" title="이 주차의 쪽 범위를 손으로 정함: 자동 정리가 바꾸지 않습니다">
-                손으로 정함
-              </span>
-            )}
-            {pages && isEstimate(pages) && (
-              <a className="muted" href={`#/courses/${course.id}/progress`}>
-                {' '}
-                확인하기
-              </a>
-            )}
           </span>
         </span>
         <Mark done={item.studied} label="공부함" onChange={(done) => onMark(item, done)} />
@@ -714,9 +696,6 @@ export function CourseBoard({
         <span className="chips-gap" aria-hidden="true" />
         <a className="chip" href={`#/organize/${course.id}`}>
           자동 정리
-        </a>
-        <a className="chip" href={`#/courses/${course.id}/progress`}>
-          주차별 진도
         </a>
       </fieldset>
 

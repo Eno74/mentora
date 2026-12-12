@@ -9,17 +9,18 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"harness/internal/agent"
-	"harness/internal/queue"
 	"harness/internal/study/sorting"
 	"harness/internal/study/store"
 	"harness/internal/study/transcript"
 )
 
-// A class transcript goes with the lecture PDFs of the week it is of. Which
-// week that is, is guessed by rules (sorting.MatchTranscriptWeek): a week in
+// A class transcript goes with the lecture notes its words cover, of the
+// week it is of and the weeks before (transcript_notes.go). Which week that
+// is, is guessed by rules (sorting.MatchTranscriptWeek): a week in
 // its name, an LMS online lecture of the same name, the day of the class
 // against the week table or the semester's calendar, the topics of the week
 // table. Only when the rules are unsure, and only on the student's button, a
@@ -123,9 +124,11 @@ func (s *Service) GuessTranscript(ctx context.Context, us *store.UserStore, cour
 		}
 	}
 	text := ""
+	var paragraphs []transcript.Paragraph
 	switch _, segments, err := transcript.Parse(bytes.NewReader(data)); {
 	case err == nil:
 		text = transcriptExcerpt(segments)
+		paragraphs = transcript.Paragraphs(segments)
 	case errors.Is(err, transcript.ErrNotUTF8):
 		return TranscriptGuess{}, problem(http.StatusUnprocessableEntity, "not_utf8", "The text file is not UTF-8. Save it as UTF-8 and upload it again.")
 	}
@@ -151,11 +154,20 @@ func (s *Service) GuessTranscript(ctx context.Context, us *store.UserStore, cour
 	}
 	out.Estimated = out.Confidence < sorting.Sure
 	if out.Week > 0 {
-		pdfs := c.weekPDFs[out.Week]
-		out.MaterialIDs = append(out.MaterialIDs, pdfs[:min(len(pdfs), MaxTranscriptMaterials)]...)
-		if c.carried[out.Week] && len(pdfs) > 0 {
-			out.Reason += " · 이 주차 자료가 없어 앞 주차 강의자료에 이어 붙임"
+		// The notes its words cover, of its week and the weeks before; when
+		// the words do not tell, the notes of its week.
+		choice, err := noteChoiceFor(ctx, us, c, out.Week, nil, paragraphs)
+		if err != nil {
+			return TranscriptGuess{}, storeError(err)
 		}
+		pdfs := c.weekNotes(out.Week)
+		if choice.Sure {
+			pdfs = choice.IDs
+		}
+		if choice.Reason != "" {
+			out.Reason += " · " + choice.Reason
+		}
+		out.MaterialIDs = append(out.MaterialIDs, pdfs[:min(len(pdfs), MaxTranscriptMaterials)]...)
 	}
 	return out, nil
 }
@@ -236,9 +248,9 @@ type TranscriptProposal struct {
 	Estimated     bool            `json:"estimated"`
 }
 
-// organizeTranscripts proposes the PDFs of its week for every transcript of
-// the course that covers PDFs of no week or of another week. A transcript a
-// job is placing now is left alone.
+// organizeTranscripts proposes, for every transcript of the course, the
+// lecture notes its words cover (transcriptNotes) where those differ from
+// the notes it covers now. A transcript a job is placing now is left alone.
 func (s *Service) organizeTranscripts(ctx context.Context, us *store.UserStore, c *inboxCourse, all []sorting.Course) ([]TranscriptProposal, error) {
 	list, err := us.CourseTranscripts(ctx, c.ID)
 	if err != nil {
@@ -247,39 +259,28 @@ func (s *Service) organizeTranscripts(ctx context.Context, us *store.UserStore, 
 	jobs := s.Queue.ForUser(us.UserID())
 	out := []TranscriptProposal{}
 	for _, t := range list {
-		if t.JobID != 0 && t.FinishedAt == 0 {
-			job, err := jobs.Get(ctx, t.JobID)
-			if err != nil && !errors.Is(err, queue.ErrNotFound) {
-				return nil, err
-			}
-			if err == nil && (job.Status == queue.Queued || job.Status == queue.Running) {
-				continue
-			}
+		if t.FinishedAt == 0 && t.JobID != 0 && jobActive(ctx, jobs, t.JobID) {
+			continue
 		}
-		text, err := us.TranscriptOpening(ctx, t.ID, inboxExcerpt)
+		p, err := s.transcriptNotes(ctx, us, c, all, t)
 		if err != nil {
 			return nil, err
 		}
-		f := sorting.File{Name: t.Name, Kind: sorting.Transcript, Text: excerpt(text),
-			Taken: sorting.TakenAt(t.Name, text, t.Modified, time.UnixMilli(t.CreatedAt).Year())}
-		g := sorting.MatchTranscriptWeek(c.Course, f, sorting.TermOf(f.Taken.Date, all))
-		pdfs := c.weekPDFs[g.Week]
-		if g.Week == 0 || len(pdfs) == 0 {
+		if len(p.choice.IDs) == 0 || slices.Equal(p.choice.IDs, transcriptMaterialIDs(t)) {
 			continue
 		}
 		from := make([]InboxMaterial, len(t.Materials))
-		inWeek := true
 		for i, m := range t.Materials {
 			from[i] = InboxMaterial{ID: m.ID, Name: m.Name, Week: c.weekOf[m.ID]}
-			inWeek = inWeek && slices.Contains(pdfs, m.ID)
 		}
-		if inWeek {
-			continue
+		confidence := p.score
+		if !p.choice.Sure {
+			confidence = min(confidence, 0.3)
 		}
 		out = append(out, TranscriptProposal{
-			TranscriptID: t.ID, Name: t.Name, CourseID: c.ID, FromMaterials: from, Week: g.Week,
-			MaterialIDs: slices.Clone(pdfs[:min(len(pdfs), MaxTranscriptMaterials)]), Reason: g.Reason, Confidence: g.Score,
-			Locked: t.MaterialsBy == "user", Estimated: g.Score < sorting.Sure,
+			TranscriptID: t.ID, Name: t.Name, CourseID: c.ID, FromMaterials: from, Week: p.week,
+			MaterialIDs: p.choice.IDs, Reason: strings.TrimPrefix(p.reason+" · "+p.choice.Reason, " · "), Confidence: round2(confidence),
+			Locked: t.MaterialsBy == "user", Estimated: !p.choice.Sure || p.score < sorting.Sure,
 		})
 	}
 	return out, nil

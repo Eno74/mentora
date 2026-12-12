@@ -500,8 +500,6 @@ export interface CourseHomeDetail extends CourseDetail {
   last_place: ReadingPlace | null;
   /** Online lectures of the course's weeks in the school LMS: only their titles are read, never their pages. */
   lms_videos: LmsVideo[];
-  /** The pages each week went through of the lecture PDFs that run over several weeks. */
-  week_pages: WeekPages[];
   /** What the LMS's notices announce that waits for the student. */
   notice_exams: NoticeExam[];
   /** What the school LMS says of the events that came from its deadlines. */
@@ -515,51 +513,54 @@ export interface TaskLms {
   url: string;
 }
 
-/** What a week's pages were worked out from: the student, the week's class transcript, the LMS, a model, or an estimate. */
-export type PagesBasis = 'user' | 'transcript' | 'lms' | 'model' | 'topic' | 'even';
-
-/**
- * The pages a week went through of a lecture PDF that runs over several weeks. by: 'user' when the student set them,
- * which working the pages out again leaves alone. Two weeks may share pages.
- */
-export interface WeekPages {
-  material_id: number;
-  week: number;
-  from: number;
-  to: number;
-  by: '' | 'user';
-  basis: PagesBasis;
-  reason: string;
-}
-
-/** A lecture PDF of the course and its pages by week; no ranges: whole in its week. */
-export interface ProgressMaterial {
+/** A lecture note of the course a class transcript may cover: a material with pages. */
+export interface LinkNote {
   id: number;
   name: string;
-  pages: number;
   /** The first week of the table that lists it; 0 for none. */
   week: number;
-  /** The student's word: 0 automatic, -1 whole in its week, N over its weeks up to week N. */
-  split_weeks: number;
-  ranges: WeekPages[];
+  pages: number;
 }
 
-/** A class transcript as the pages were worked out: its week and whether its pages counted. */
-export interface ProgressTranscript {
+/** The pages of one lecture note a transcript's paragraphs are on. */
+export interface LinkedNote {
   id: number;
   name: string;
   week: number;
-  estimated: boolean;
-  status: 'used' | 'waiting' | 'placing' | 'no_week' | 'no_pages';
-  paragraphs: number;
-  pending: number;
+  /** 0 when none of its paragraphs is on a page of this note yet. */
+  from: number;
+  to: number;
 }
 
-/** The screen checking the pages each week went through. */
-export interface Progress {
+/** Which notes the automatic linking would have a transcript cover, and why; sure: the words matched clearly. */
+export interface LinkProposal {
+  material_ids: number[];
+  reason: string;
+  sure: boolean;
+}
+
+/**
+ * A class transcript of the course and the lecture notes it covers, in the order the class went through them. by:
+ * 'user' when the student chose the notes, which linking again leaves alone. proposal: what linking would choose, when
+ * it differs from the notes now.
+ */
+export interface TranscriptLink {
+  id: number;
+  name: string;
+  week: number;
+  by: '' | 'user';
+  status: Transcript['status'];
+  paragraphs: number;
+  pending: number;
+  notes: LinkedNote[];
+  proposal: LinkProposal | null;
+}
+
+/** The screen checking which lecture notes each class transcript of a course went with. */
+export interface TranscriptLinks {
   weeks: InboxWeek[];
-  materials: ProgressMaterial[];
-  transcripts: ProgressTranscript[];
+  notes: LinkNote[];
+  transcripts: TranscriptLink[];
 }
 
 export interface LmsVideo {
@@ -758,8 +759,6 @@ export interface MaterialDetail extends Material {
   place: ReadingPlace | null;
   /** The text of each page of an HWP document, which has no PDF to show; absent for the others. */
   page_texts?: string[];
-  /** The pages of it each week went through, when it runs over several weeks. */
-  week_pages: WeekPages[];
 }
 
 /** What a paragraph of a class transcript is to the material: it explains the page, says what is not in the material, or is about the exam. */
@@ -800,6 +799,8 @@ export interface Transcript {
   job_id: number;
   /** 'ready': nothing started yet; 'waiting': its turn to be placed (transcripts placed one after another) has not come. */
   status: JobStatus | 'ready' | 'waiting';
+  /** The week of the class, 0 when not known. */
+  week: number;
   error?: { code: string; message: string };
   provider: string;
   model: string;

@@ -590,8 +590,8 @@ func (u *UserStore) LMSWeekMaterials(ctx context.Context, course string, week in
 // PendingLMSCaption returns a caption track waiting to be a transcript.
 func (u *UserStore) PendingLMSCaption(ctx context.Context, id int64) (LMSItem, error) {
 	it := LMSItem{ID: id, Kind: "caption"}
-	err := u.db.QueryRow(ctx, `SELECT title, data FROM lms_items WHERE user_id = ?1 AND id = ?2 AND kind = 'caption' AND status = 'pending'`, id).
-		Scan(&it.Title, &it.Data)
+	err := u.db.QueryRow(ctx, `SELECT title, week, data FROM lms_items WHERE user_id = ?1 AND id = ?2 AND kind = 'caption' AND status = 'pending'`, id).
+		Scan(&it.Title, &it.Week, &it.Data)
 	if errors.Is(err, sql.ErrNoRows) {
 		return it, ErrNotFound
 	}

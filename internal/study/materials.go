@@ -243,16 +243,10 @@ func displayName(filename string) string {
 
 // DeleteMaterial removes the user's material and its stored file.
 func (s *Service) DeleteMaterial(ctx context.Context, us *store.UserStore, id int64) error {
-	m, _, err := us.MaterialFile(ctx, id)
-	if err != nil {
-		return storeError(err)
-	}
 	file, err := us.DeleteMaterial(ctx, id)
 	if err != nil {
 		return storeError(err)
 	}
 	s.Files.remove(file)
-	// A week it held may now go on with another PDF of many weeks.
-	s.RefreshWeekPages(ctx, us, m.CourseID)
 	return nil
 }

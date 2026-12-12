@@ -67,8 +67,6 @@ const problems: Record<string, string> = {
   transcript_empty: '이 파일에서 녹취 글을 읽지 못했습니다. txt, srt, vtt 파일인지 확인하세요.',
   transcript_too_long: '녹취가 너무 깁니다. 수업 하나씩 나눠서 올려 주세요.',
   invalid_transcript_materials: '짝지을 PDF 강의자료를 하나 이상, 같은 자료는 한 번씩만 고르세요.',
-  invalid_pages: '쪽 범위가 맞지 않습니다. 첫 쪽부터 마지막 쪽 사이에서, 시작 쪽이 끝 쪽보다 앞서게 고르세요.',
-  no_weeks: '이 자료부터 이어지는 주차가 주차 표에 둘 이상 있어야 AI에게 나눠 달라고 할 수 있습니다.',
   transcript_too_many_pages: '고른 강의자료의 쪽수를 모두 더하면 너무 많습니다. 자료를 줄여서 다시 올려 주세요.',
   transcript_busy: '이 녹취는 이미 다 정리됐거나 지금 정리하는 중입니다.',
   empty_memory: '메모리 내용을 쓰세요.',

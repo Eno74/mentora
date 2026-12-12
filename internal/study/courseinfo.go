@@ -257,9 +257,6 @@ type CourseHome struct {
 	// LMSVideos are the online lectures of the course's weeks in the
 	// school's LMS (title and week only).
 	LMSVideos []store.LMSVideo `json:"lms_videos"`
-	// WeekPages are the pages each week went through of the lecture PDFs
-	// that run over several weeks.
-	WeekPages []store.WeekPages `json:"week_pages"`
 	// NoticeExams are what the LMS's notices announce that waits for the
 	// student.
 	NoticeExams []NoticeExamView `json:"notice_exams"`
@@ -288,9 +285,6 @@ func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID 
 		return h, err
 	}
 	if h.LMSVideos, err = us.LMSVideos(ctx, courseID); err != nil {
-		return h, err
-	}
-	if h.WeekPages, err = us.CourseWeekPages(ctx, courseID); err != nil {
 		return h, err
 	}
 	notices, err := us.NoticeExams(ctx, courseID)
@@ -335,11 +329,7 @@ func (s *Service) SaveCourse(ctx context.Context, us *store.UserStore, courseID 
 	if err != nil {
 		return err
 	}
-	if err := us.SaveCourse(ctx, courseID, clean); err != nil {
-		return storeError(err)
-	}
-	s.RefreshWeekPages(ctx, us, courseID)
-	return nil
+	return storeError(us.SaveCourse(ctx, courseID, clean))
 }
 
 // ApplySyllabus stores an extraction the student checked and corrected on
@@ -362,7 +352,6 @@ func (s *Service) ApplySyllabus(ctx context.Context, us *store.UserStore, course
 	if term, ok := syllabusTerm(clean); ok {
 		err = us.SetCourseTerm(ctx, courseID, term, store.TermBySyllabus)
 	}
-	s.RefreshWeekPages(ctx, us, courseID)
 	return out, storeError(err)
 }
 

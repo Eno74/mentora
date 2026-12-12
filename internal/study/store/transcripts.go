@@ -27,6 +27,7 @@ type Transcript struct {
 	MaterialsBy  string
 	Modified     string // the file's time on the student's computer, or ""
 	PlaceWait    string // the provider it waits for its turn to be placed by, or ""
+	Week         int    // the week of the class, 0 when not known
 	Name         string
 	Format       string
 	RollCalls    int
@@ -93,6 +94,7 @@ type NewTranscript struct {
 	Materials                []int64
 	MaterialsBy              string // "user" or ""
 	Modified                 string
+	Week                     int
 	Name                     string
 	Format                   string
 	RollCalls, Names, Masked int
@@ -104,7 +106,7 @@ const transcriptColumns = `t.id, m.course_id, t.material_id,
 	(SELECT json_group_array(json_object('id', l.material_id, 'name', lm.name, 'first', l.first_page, 'pages', l.pages) ORDER BY l.position)
 		FROM transcript_materials l JOIN materials lm ON lm.user_id = l.user_id AND lm.id = l.material_id
 		WHERE l.user_id = t.user_id AND l.transcript_id = t.id),
-	t.materials_by, t.modified, t.place_wait, t.name, t.format, t.roll_calls, t.names, t.masked, t.job_id, t.provider, t.model,
+	t.materials_by, t.modified, t.place_wait, t.week, t.name, t.format, t.roll_calls, t.names, t.masked, t.job_id, t.provider, t.model,
 	t.input_tokens, t.output_tokens, t.created_at, t.finished_at,
 	(SELECT COUNT(*) FROM transcript_paragraphs p WHERE p.user_id = t.user_id AND p.transcript_id = t.id),
 	(SELECT COUNT(*) FROM transcript_paragraphs p WHERE p.user_id = t.user_id AND p.transcript_id = t.id AND p.decided = 'pending'),
@@ -115,7 +117,7 @@ const transcriptFrom = ` FROM transcripts t JOIN materials m ON m.user_id = t.us
 func scanTranscript(row interface{ Scan(...any) error }) (Transcript, error) {
 	var t Transcript
 	var materials string
-	err := row.Scan(&t.ID, &t.CourseID, &t.MaterialID, &materials, &t.MaterialsBy, &t.Modified, &t.PlaceWait, &t.Name, &t.Format, &t.RollCalls, &t.Names, &t.Masked, &t.JobID, &t.Provider, &t.Model,
+	err := row.Scan(&t.ID, &t.CourseID, &t.MaterialID, &materials, &t.MaterialsBy, &t.Modified, &t.PlaceWait, &t.Week, &t.Name, &t.Format, &t.RollCalls, &t.Names, &t.Masked, &t.JobID, &t.Provider, &t.Model,
 		&t.InputTokens, &t.OutputTokens, &t.CreatedAt, &t.FinishedAt, &t.Paragraphs, &t.Pending, &t.Failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Transcript{}, ErrNotFound
@@ -176,9 +178,9 @@ func (u *UserStore) AddTranscript(ctx context.Context, t NewTranscript) (Transcr
 			}
 		}
 		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO transcripts (user_id, material_id, materials_by, modified, name, format, roll_calls, names, masked, sha256, created_at, finished_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) RETURNING id`,
-			t.Materials[0], t.MaterialsBy, t.Modified, t.Name, t.Format, t.RollCalls, t.Names, t.Masked, t.SHA256, now(), finished).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO transcripts (user_id, material_id, materials_by, modified, week, name, format, roll_calls, names, masked, sha256, created_at, finished_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) RETURNING id`,
+			t.Materials[0], t.MaterialsBy, t.Modified, t.Week, t.Name, t.Format, t.RollCalls, t.Names, t.Masked, t.SHA256, now(), finished).Scan(&id); err != nil {
 			return err
 		}
 		if err := linkMaterials(ctx, tx, id, t.Materials, pages); err != nil {

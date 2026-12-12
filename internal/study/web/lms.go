@@ -206,7 +206,7 @@ func (s *Server) lmsCaption(w http.ResponseWriter, r *http.Request, a account) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.svc.AttachLMSCaption(r.Context(), a.us, id, in.MaterialID); err != nil {
+	if err := s.svc.AttachLMSCaption(r.Context(), a.us, id, in.MaterialID, false); err != nil {
 		lmsFail(w, "caption", err)
 		return
 	}

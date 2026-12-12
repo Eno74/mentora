@@ -17,7 +17,6 @@ import { type Config, type Job, paged, type Remarks } from '../lib/model.ts';
 import { RemarkList } from '../lib/Remarks.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { noticeChanged } from '../lib/noticeExams.ts';
-import { pagesText } from '../lib/weekPages.ts';
 import { eventTitle, examFacts, NoticeBadge, scopeText, when } from './CourseHome.tsx';
 import { NoticeSource } from './NoticeExamsPage.tsx';
 import { CourseImportancePicker } from './Importance.tsx';
@@ -110,13 +109,10 @@ export function CourseExamPage({ id }: { id: number }) {
                       {w.material_ids.map((m) => {
                         const material = course.material_list.find((x) => x.id === m);
                         if (!material) return null;
-                        // A lecture PDF over several weeks: the pages of this week of the exam's scope.
-                        const range = course.week_pages.find((p) => p.material_id === m && p.week === w.week);
                         return (
-                          <a key={m} href={range ? `#/materials/${m}/${range.from}` : `#/materials/${m}`}>
+                          <a key={m} href={`#/materials/${m}`}>
                             {studied.has(m) ? '✓ ' : ''}
                             {material.name}
-                            {range && ` ${pagesText(range)}`}
                           </a>
                         );
                       })}

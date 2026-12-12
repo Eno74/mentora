@@ -114,13 +114,6 @@ func place(ctx context.Context, tx tenant.DB, to MaterialPlace) error {
 		if err := unlinkWeeks(ctx, tx, from.Course, to.ID); err != nil {
 			return err
 		}
-		// Its weeks were those of the other course.
-		if _, err := tx.Exec(ctx, `DELETE FROM week_pages WHERE user_id = ?1 AND material_id = ?2`, to.ID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE materials SET split_weeks = 0, week_hints = '[]' WHERE user_id = ?1 AND id = ?2`, to.ID); err != nil {
-			return err
-		}
 	}
 	if to.Week != from.Week || to.Course != from.Course {
 		if err := unlinkWeeks(ctx, tx, to.Course, to.ID); err != nil {
