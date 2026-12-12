@@ -53,7 +53,7 @@ func TestScheduledLMS(t *testing.T) {
 	}
 }
 
-// 017_hwp and 018_pptx let an HWP or PPTX upload wait (format 'hwp',
+// 017_hwp and 019_pptx let an HWP or PPTX upload wait (format 'hwp',
 // 'pptx') and give back to the next sync the LMS files that stayed links only
 // because their type was not read.
 func TestMigrationsTakeHWPAndPPTXLinksAgain(t *testing.T) {
@@ -135,7 +135,7 @@ func TestMigrationsTakeHWPAndPPTXLinksAgain(t *testing.T) {
 		t.Errorf("an HWP upload after 017: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO inbox_items (user_id, name, format, file, size, sha256, created_at) VALUES (1, 'a.pptx', 'pptx', 'ccc', 10, 'z', 0)`); err != nil {
-		t.Errorf("a PPTX upload after 018: %v", err)
+		t.Errorf("a PPTX upload after 019: %v", err)
 	}
 }
 
