@@ -64,24 +64,21 @@ const (
 	breakPage    = 0x04
 )
 
-func (d *hwpDoc) readHWP5(data []byte) error {
-	c, err := openCFB(data)
-	if err != nil {
-		return err
-	}
+// readHWP5 reads the compound file c, of size bytes, which has a FileHeader.
+func (d *hwpDoc) readHWP5(c *cfbFile, size int) error {
 	header, ok := c.find("FileHeader")
 	if !ok {
-		return errNotHWP
+		return errOtherOffice
 	}
 	fh, err := c.stream(header, 4096)
 	if err != nil {
 		return err
 	}
 	if !bytes.HasPrefix(fh, []byte("HWP Document File")) {
-		return errNotHWP
+		return errOtherOffice
 	}
 	if len(fh) < 40 {
-		return errHWPDamaged
+		return errDamaged
 	}
 	props := binary.LittleEndian.Uint32(fh[36:])
 	switch {
@@ -95,7 +92,7 @@ func (d *hwpDoc) readHWP5(data []byte) error {
 		if _, view := c.find("ViewText"); view {
 			return errDistribution
 		}
-		return errHWPDamaged
+		return errDamaged
 	}
 	type section struct {
 		n     int
@@ -108,12 +105,12 @@ func (d *hwpDoc) readHWP5(data []byte) error {
 		}
 	}
 	if len(sections) == 0 {
-		return errHWPDamaged
+		return errDamaged
 	}
 	slices.SortFunc(sections, func(a, b section) int { return a.n - b.n })
 	budget := &limitedInflate{left: hwpMaxInflated}
 	for _, s := range sections {
-		raw, err := c.stream(s.entry, len(data))
+		raw, err := c.stream(s.entry, size)
 		if err != nil {
 			return err
 		}
@@ -139,7 +136,7 @@ type limitedInflate struct {
 
 func (l *limitedInflate) Read(p []byte) (int, error) {
 	if l.left <= 0 {
-		return 0, errHWPDamaged
+		return 0, errDamaged
 	}
 	if int64(len(p)) > l.left {
 		p = p[:l.left]
@@ -190,7 +187,7 @@ func (d *hwpDoc) hwp5Section(r *bufio.Reader) error {
 			break
 		}
 		if err != nil {
-			return errHWPDamaged
+			return errDamaged
 		}
 		closeTo(level)
 		var want uint32
@@ -206,7 +203,7 @@ func (d *hwpDoc) hwp5Section(r *bufio.Reader) error {
 		}
 		data, err := recordBody(r, size, want)
 		if err != nil {
-			return errHWPDamaged
+			return errDamaged
 		}
 		switch tag {
 		case tagParaHeader:
@@ -310,7 +307,7 @@ func recordHeader(r *bufio.Reader) (tag, level int, size uint32, err error) {
 	var b [4]byte
 	if _, err = io.ReadFull(r, b[:]); err != nil {
 		if err == io.ErrUnexpectedEOF {
-			err = errHWPDamaged
+			err = errDamaged
 		}
 		return
 	}
@@ -318,7 +315,7 @@ func recordHeader(r *bufio.Reader) (tag, level int, size uint32, err error) {
 	tag, level, size = int(h&0x3FF), int(h>>10&0x3FF), h>>20
 	if size == 0xFFF {
 		if _, err = io.ReadFull(r, b[:]); err != nil {
-			return 0, 0, 0, errHWPDamaged
+			return 0, 0, 0, errDamaged
 		}
 		size = binary.LittleEndian.Uint32(b[:])
 	}
@@ -329,7 +326,7 @@ func recordHeader(r *bufio.Reader) (tag, level int, size uint32, err error) {
 // the rest. A record kept whole may not be larger than want.
 func recordBody(r *bufio.Reader, size, want uint32) ([]byte, error) {
 	if want == hwpMaxRecord && size > want {
-		return nil, errHWPDamaged
+		return nil, errDamaged
 	}
 	keep := min(size, want)
 	data := make([]byte, keep)

@@ -27,7 +27,9 @@ describe('refusal', () => {
   it('turns away recordings, office files and files over the limits before sending', () => {
     expect(refusal(file('수업 녹음.m4a'), limits)).toBe('audio_not_supported');
     expect(refusal(file('recording', 10, 'audio/mpeg'), limits)).toBe('audio_not_supported');
-    expect(refusal(file('slides.PPTX'), limits)).toBe('office_file');
+    expect(refusal(file('slides.PPTX'), limits)).toBe('');
+    expect(refusal(file('slides.ppt'), limits)).toBe('ppt_old');
+    expect(refusal(file('report.docx'), limits)).toBe('office_file');
     expect(refusal(file('3주차 강의.hwp'), limits)).toBe('');
     expect(refusal(file('강의계획서.HWPX'), limits)).toBe('');
     expect(refusal(file('big.pdf', 31 * 1024 * 1024), limits)).toBe('too_large');

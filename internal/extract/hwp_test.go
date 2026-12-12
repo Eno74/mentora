@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ import (
 // The documents in testdata are made by testdata/make-hwp.py; lecture.hwp is
 // lecture.hwpx saved as HWP 5 by another program (rhwp).
 
-func readHWPFile(t *testing.T, data []byte, limits Limits) (Document, error) {
+func readOfficeFile(t *testing.T, data []byte, limits Limits) (Document, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "upload")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
@@ -27,7 +29,7 @@ func readHWPFile(t *testing.T, data []byte, limits Limits) (Document, error) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	return HWP(t.Context(), f, limits)
+	return Office(t.Context(), f, limits)
 }
 
 func testdata(t *testing.T, name string) []byte {
@@ -59,21 +61,21 @@ const lectureText = "--- page 1 ---\n" +
 
 func TestHWPAndHWPXReadTheSame(t *testing.T) {
 	for _, name := range []string{"lecture.hwpx", "lecture.hwp"} {
-		doc, err := readHWPFile(t, testdata(t, name), testLimits)
+		doc, err := readOfficeFile(t, testdata(t, name), testLimits)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if doc.Text != lectureText {
 			t.Errorf("%s: text:\n%s\nwant:\n%s", name, doc.Text, lectureText)
 		}
-		if doc.Pages != 4 || doc.TextPages != 4 || doc.Chars != len([]rune(lectureText)) {
-			t.Errorf("%s: pages=%d with text=%d chars=%d", name, doc.Pages, doc.TextPages, doc.Chars)
+		if doc.Format != "hwp" || doc.Pages != 4 || doc.TextPages != 4 || doc.Chars != len([]rune(lectureText)) {
+			t.Errorf("%s: format=%q pages=%d with text=%d chars=%d", name, doc.Format, doc.Pages, doc.TextPages, doc.Chars)
 		}
 	}
 }
 
 func TestHWPXWithoutTextSaysSo(t *testing.T) {
-	if _, err := readHWPFile(t, testdata(t, "blank.hwpx"), testLimits); !errors.Is(err, ErrNoText) {
+	if _, err := readOfficeFile(t, testdata(t, "blank.hwpx"), testLimits); !errors.Is(err, ErrNoText) {
 		t.Fatalf("err=%v, want ErrNoText", err)
 	}
 }
@@ -103,7 +105,7 @@ func TestLockedHWPIsRefusedWithItsReason(t *testing.T) {
 		"certificate encryption":  {hwpCompressed | hwpCertCrypt, ErrPassword},
 		"plain, as saved (check)": {hwpCompressed, nil},
 	} {
-		if _, err := readHWPFile(t, setHWPProperties(t, hwp, c.props), testLimits); !errors.Is(err, c.want) {
+		if _, err := readOfficeFile(t, setHWPProperties(t, hwp, c.props), testLimits); !errors.Is(err, c.want) {
 			t.Errorf("%s: err=%v, want %v", name, err, c.want)
 		}
 	}
@@ -111,7 +113,7 @@ func TestLockedHWPIsRefusedWithItsReason(t *testing.T) {
 		"Contents/section0.xml": section(para("보이지 않는 글")),
 		"META-INF/manifest.xml": `<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><odf:file-entry odf:full-path="Contents/section0.xml"><odf:encryption-data/></odf:file-entry></odf:manifest>`,
 	})
-	if _, err := readHWPFile(t, encrypted, testLimits); !errors.Is(err, ErrPassword) {
+	if _, err := readOfficeFile(t, encrypted, testLimits); !errors.Is(err, ErrPassword) {
 		t.Errorf("encrypted HWPX: err=%v", err)
 	}
 }
@@ -129,16 +131,16 @@ func TestOtherOfficeFilesAreNotHWP(t *testing.T) {
 	docx := zipFile(t, map[string]string{"[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document/>"})
 	odt := zipFile(t, map[string]string{"mimetype": "application/vnd.oasis.opendocument.text", "content.xml": "<office:document-content/>"})
 	for name, data := range map[string][]byte{"OLE without FileHeader": ole, "docx": docx, "odt": odt, "text": []byte("운영체제 강의 노트입니다. 프로세스와 스레드.")} {
-		if _, err := readHWPFile(t, data, testLimits); !errors.Is(err, ErrNotHWP) {
-			t.Errorf("%s: err=%v, want ErrNotHWP", name, err)
+		if _, err := readOfficeFile(t, data, testLimits); !errors.Is(err, ErrOtherOffice) {
+			t.Errorf("%s: err=%v, want ErrOtherOffice", name, err)
 		}
 	}
 	// Hangul 3.0 and older wrote a format of their own.
 	hwp3 := append([]byte("HWP Document File V3.00 \x1a\x01\x02\x03\x04\x05"), make([]byte, 200)...)
-	if !MaybeHWP(hwp3) {
+	if !MaybeOffice(hwp3) {
 		t.Error("an HWP 3 file is not taken for an HWP file")
 	}
-	if _, err := readHWPFile(t, hwp3, testLimits); !errors.Is(err, ErrOldHWP) {
+	if _, err := readOfficeFile(t, hwp3, testLimits); !errors.Is(err, ErrOldHWP) {
 		t.Errorf("HWP 3: err=%v, want ErrOldHWP", err)
 	}
 }
@@ -156,7 +158,7 @@ func TestDamagedHWPIsUnreadable(t *testing.T) {
 			return b
 		}(),
 	} {
-		if _, err := readHWPFile(t, data, testLimits); !errors.Is(err, ErrUnreadable) {
+		if _, err := readOfficeFile(t, data, testLimits); !errors.Is(err, ErrUnreadable) {
 			t.Errorf("%s: err=%v, want ErrUnreadable", name, err)
 		}
 	}
@@ -172,7 +174,7 @@ func TestHWPXWithoutLayoutGetsPagesOfParagraphs(t *testing.T) {
 	}
 	limits := testLimits
 	limits.MaxChars = 20000
-	doc, err := readHWPFile(t, hwpxFile(t, map[string]string{"Contents/section0.xml": section(body.String())}), limits)
+	doc, err := readOfficeFile(t, hwpxFile(t, map[string]string{"Contents/section0.xml": section(body.String())}), limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +191,12 @@ func TestHWPXWithoutLayoutGetsPagesOfParagraphs(t *testing.T) {
 func TestHWPLimits(t *testing.T) {
 	limits := testLimits
 	limits.MaxPages = 3
-	if _, err := readHWPFile(t, testdata(t, "lecture.hwp"), limits); !errors.Is(err, ErrTooManyPages) {
+	if _, err := readOfficeFile(t, testdata(t, "lecture.hwp"), limits); !errors.Is(err, ErrTooManyPages) {
 		t.Errorf("4 pages with a limit of 3: err=%v", err)
 	}
 	limits = testLimits
 	limits.MaxChars = 100
-	if _, err := readHWPFile(t, testdata(t, "lecture.hwpx"), limits); !errors.Is(err, ErrTooMuchText) {
+	if _, err := readOfficeFile(t, testdata(t, "lecture.hwpx"), limits); !errors.Is(err, ErrTooMuchText) {
 		t.Errorf("a limit of 100 characters: err=%v", err)
 	}
 }
@@ -204,12 +206,12 @@ func TestHWPInflationIsBounded(t *testing.T) {
 	defer func(was int64) { hwpMaxInflated = was }(hwpMaxInflated)
 	hwpMaxInflated = 1 << 20
 	body := strings.Repeat(para(strings.Repeat("가", 99)), 3000) // about 1.3 MB of XML
-	out := read(hwpxFile(t, map[string]string{"Contents/section0.xml": section(body)}), 100, 1<<20, readHWP)
+	out := read(hwpxFile(t, map[string]string{"Contents/section0.xml": section(body)}), 100, 1<<20, readOffice)
 	if out.Error != "unreadable" {
 		t.Fatalf("past the budget: %+v", out.Error)
 	}
 	hwpMaxInflated = 4 << 20
-	if out := read(hwpxFile(t, map[string]string{"Contents/section0.xml": section(body)}), 1000, 1<<20, readHWP); out.Error != "" || out.Pages == 0 {
+	if out := read(hwpxFile(t, map[string]string{"Contents/section0.xml": section(body)}), 1000, 1<<20, readOffice); out.Error != "" || out.Pages == 0 {
 		t.Fatalf("within the budget: %q, %d pages", out.Error, out.Pages)
 	}
 }
@@ -234,7 +236,7 @@ func TestHWPWithACyclicDirectoryIsContained(t *testing.T) {
 	}
 	limits := testLimits
 	limits.Timeout = 10 * time.Second
-	if _, err := readHWPFile(t, cycle, limits); err != nil && !errors.Is(err, ErrUnreadable) {
+	if _, err := readOfficeFile(t, cycle, limits); err != nil && !errors.Is(err, ErrUnreadable) {
 		t.Errorf("err=%v, want a refusal or the text", err)
 	}
 }
@@ -275,8 +277,9 @@ func zipFile(t *testing.T, parts map[string]string) []byte {
 	t.Helper()
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
-	for name, text := range parts {
-		addZip(t, z, name, []byte(text), zip.Deflate)
+	// In the order of the names, so that the same parts make the same file.
+	for _, name := range slices.Sorted(maps.Keys(parts)) {
+		addZip(t, z, name, []byte(parts[name]), zip.Deflate)
 	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)

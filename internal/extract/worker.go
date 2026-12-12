@@ -42,8 +42,8 @@ func workerMain(args []string) int {
 		return lectureMain(args[1:])
 	}
 	parse := readPDF
-	if len(args) > 0 && args[0] == hwpMode {
-		parse, args = readHWP, args[1:]
+	if len(args) > 0 && args[0] == officeMode {
+		parse, args = readOffice, args[1:]
 	}
 	if len(args) != 2 {
 		return 2
@@ -90,14 +90,18 @@ func failure(err error) workerOutput {
 		return workerOutput{Error: "too_many_pages"}
 	case errors.Is(err, errTooMuchText):
 		return workerOutput{Error: "too_much_text"}
-	case errors.Is(err, errNotHWP):
-		return workerOutput{Error: "not_hwp"}
+	case errors.Is(err, errOtherOffice):
+		return workerOutput{Error: "other_office"}
 	case errors.Is(err, errPassword):
 		return workerOutput{Error: "password"}
 	case errors.Is(err, errDistribution):
 		return workerOutput{Error: "distribution"}
 	case errors.Is(err, errOldHWP):
 		return workerOutput{Error: "old_hwp"}
+	case errors.Is(err, errOfficePassword):
+		return workerOutput{Error: "office_password"}
+	case errors.Is(err, errOldPPT):
+		return workerOutput{Error: "old_ppt"}
 	}
 	return workerOutput{Error: "unreadable"}
 }

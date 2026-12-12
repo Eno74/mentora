@@ -96,11 +96,19 @@ export interface Material {
 export type MaterialCategory = 'lecture' | 'transcript' | 'syllabus' | 'other';
 
 /**
- * Whether a material has pages: a PDF, or an HWP document, which is kept as its text in pages (kind "text"). Lecture
- * notes, transcripts and the lecture screen go by pages; a plain text file has none.
+ * Whether a material has pages: a PDF, or an HWP document or a presentation, which is kept as its text in pages
+ * (kind "text"; a slide is a page). Lecture notes, transcripts and the lecture screen go by pages; a plain text file
+ * has none.
  */
 export function paged(material: Pick<Material, 'pages'>): boolean {
   return material.pages > 0;
+}
+
+/** What kind of document a material is, in a word: PDF, 한글, PPTX or 텍스트. */
+export function documentType(material: Pick<Material, 'kind' | 'pages' | 'name'>): string {
+  if (material.kind === 'pdf') return 'PDF';
+  if (material.pages === 0) return '텍스트';
+  return material.name.toLowerCase().endsWith('.pptx') ? 'PPTX' : '한글';
 }
 
 /** What deleting a material deletes with it. */
@@ -937,7 +945,7 @@ export interface InboxUpload {
 export interface InboxItem {
   id: number;
   name: string;
-  format: 'pdf' | 'hwp' | 'text' | 'srt' | 'vtt' | 'image';
+  format: 'pdf' | 'hwp' | 'pptx' | 'text' | 'srt' | 'vtt' | 'image';
   size: number;
   pages: number;
   /** The kinds the file may be, for the student to choose from. */

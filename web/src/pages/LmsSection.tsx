@@ -680,7 +680,7 @@ function Connected({
       {status.links.length > 0 && (
         <details className="lms-more">
           <summary>가져오지 않은 파일 {status.links.length}개</summary>
-          <p className="muted">PDF·한글·텍스트가 아니거나 열람만 되는 파일은 LMS 링크로만 남깁니다.</p>
+          <p className="muted">PDF·한글·PPTX·텍스트가 아니거나 열람만 되는 파일은 LMS 링크로만 남깁니다.</p>
           <ul className="list">
             {status.links.map((f) => (
               <li key={f.id} className="row">

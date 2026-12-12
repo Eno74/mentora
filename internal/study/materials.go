@@ -49,8 +49,8 @@ func (s *Service) DeleteCourse(ctx context.Context, us *store.UserStore, id int6
 
 // AddMaterial stores an uploaded file in the user's course and extracts its
 // text. The type is decided by the content; filename is kept only as a label.
-// The file must be a PDF or an HWP document with extractable text, or UTF-8
-// text.
+// The file must be a PDF, an HWP document or a PowerPoint presentation with
+// extractable text, or UTF-8 text.
 func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID int64, filename string, upload io.Reader) (store.Material, error) {
 	// Checked before a byte of the upload is stored.
 	if _, err := us.Course(ctx, courseID); err != nil {
@@ -82,7 +82,7 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 	n, _ := file.ReadAt(head, 0)
 	kind, ok := sniffDocument(head[:n])
 	if !ok {
-		return store.Material{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP and plain text or Markdown files can be uploaded.")
+		return store.Material{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, PPTX and plain text or Markdown files can be uploaded.")
 	}
 	doc, err := readDocument(ctx, file, kind, size)
 	if err != nil {
@@ -95,7 +95,7 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 	kept = true
 	m, err := us.AddMaterial(ctx, courseID, store.NewMaterial{
 		Name:      displayName(filename),
-		Kind:      materialKind(kind),
+		Kind:      materialKind(doc.Format),
 		File:      stored,
 		Size:      size,
 		Pages:     doc.Pages,
@@ -113,21 +113,27 @@ func (s *Service) AddMaterial(ctx context.Context, us *store.UserStore, courseID
 }
 
 // sniffDocument says what an upload is by its first bytes: a PDF, a text
-// file or, by its container, maybe an HWP document, which only reading it
-// tells (extract.ErrNotHWP).
+// file or, by its container, maybe an HWP document or a presentation, which
+// only reading it tells (extract.ErrOtherOffice).
 func sniffDocument(head []byte) (extract.Kind, bool) {
-	if extract.MaybeHWP(head) {
-		return extract.KindHWP, true
+	if extract.MaybeOffice(head) {
+		return extract.KindOffice, true
 	}
 	return extract.Sniff(head)
 }
 
-// materialKind is how a material of an upload of kind is kept: a PDF as a
-// PDF, the rest as text. The text of an HWP document has pages, like a
-// PDF's, so lecture notes and transcripts go by its pages; a material has
-// pages when Pages is not 0.
-func materialKind(kind extract.Kind) string {
-	if kind == extract.KindPDF {
+// pagedFormat reports whether a file of the format ("pdf", "hwp", "pptx",
+// "text", ...) is read in pages: a PDF, an HWP document, a presentation.
+func pagedFormat(format string) bool {
+	return format == "pdf" || format == "hwp" || format == "pptx"
+}
+
+// materialKind is how a material of a file of the format is kept: a PDF as
+// a PDF, the rest as text. The text of an HWP document or a presentation has
+// pages, like a PDF's, so lecture notes and transcripts go by its pages; a
+// material has pages when Pages is not 0.
+func materialKind(format string) string {
+	if format == "pdf" {
 		return "pdf"
 	}
 	return "text"
@@ -141,8 +147,8 @@ func readDocument(ctx context.Context, file *os.File, kind extract.Kind, size in
 	switch kind {
 	case extract.KindPDF:
 		doc, err = extract.PDF(ctx, file, extract.Limits{MaxPages: MaxPDFPages, MaxChars: MaxChars, Timeout: ExtractTimeout})
-	case extract.KindHWP:
-		doc, err = extract.HWP(ctx, file, extract.Limits{MaxPages: MaxPDFPages, MaxChars: MaxChars, Timeout: ExtractTimeout})
+	case extract.KindOffice:
+		doc, err = extract.Office(ctx, file, extract.Limits{MaxPages: MaxPDFPages, MaxChars: MaxChars, Timeout: ExtractTimeout})
 	case extract.KindText:
 		if size > MaxTextBytes {
 			return doc, problem(http.StatusRequestEntityTooLarge, "too_large", "A text file may be at most %d MB.", MaxTextBytes>>20)
@@ -168,7 +174,7 @@ func extractError(err error) error {
 		return problem(status, "no_text", "No text could be taken from this file. A PDF of scanned pages or a document of only pictures has none.")
 	case errors.Is(err, extract.ErrUnreadable):
 		return problem(status, "unreadable", "The file could not be read. It may be damaged or password-protected.")
-	case errors.Is(err, extract.ErrNotHWP):
+	case errors.Is(err, extract.ErrOtherOffice):
 		return errOffice
 	case errors.Is(err, extract.ErrPassword):
 		return problem(status, "hwp_password", "The HWP document is locked with a password. Remove the password in Hangul, save it and upload it again.")
@@ -176,6 +182,10 @@ func extractError(err error) error {
 		return problem(status, "hwp_distribution", "This HWP document is a read-only distribution document; its text cannot be taken. Ask for the original document.")
 	case errors.Is(err, extract.ErrOldHWP):
 		return problem(http.StatusUnsupportedMediaType, "hwp_old", "This document is in the format of Hangul 97 (HWP 3). Save it in Hangul as .hwp or .hwpx and upload it again.")
+	case errors.Is(err, extract.ErrOfficePassword):
+		return problem(status, "office_password", "The file is locked with a password. Remove the password, save it and upload it again.")
+	case errors.Is(err, extract.ErrOldPPT):
+		return errOldPPT
 	case errors.Is(err, extract.ErrTooManyPages):
 		return problem(status, "too_many_pages", "The document has more than %d pages.", MaxPDFPages)
 	case errors.Is(err, extract.ErrTooMuchText):

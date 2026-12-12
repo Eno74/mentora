@@ -55,7 +55,7 @@ const (
 
 var (
 	audioExts  = []string{".mp3", ".m4a", ".wav", ".aac", ".ogg", ".oga", ".opus", ".flac", ".wma", ".amr", ".3gp", ".webm", ".mp4", ".mov"}
-	officeExts = []string{".ppt", ".pptx", ".doc", ".docx", ".key", ".xls", ".xlsx", ".odp", ".odt"}
+	officeExts = []string{".doc", ".docx", ".key", ".xls", ".xlsx", ".odp", ".odt"}
 )
 
 // sniffAudio reports whether the first bytes are of a sound or video file.
@@ -76,6 +76,7 @@ func sniffAudio(head []byte) bool {
 var (
 	errAudio  = problem(http.StatusUnsupportedMediaType, "audio_not_supported", "Recordings are not transcribed here. Upload the transcript as txt, srt or vtt.")
 	errOffice = problem(http.StatusUnsupportedMediaType, "office_file", "Save the document as PDF and upload that.")
+	errOldPPT = problem(http.StatusUnsupportedMediaType, "ppt_old", "This presentation is in the format of PowerPoint 97-2003 (.ppt). Save it in PowerPoint as .pptx or PDF and upload it again.")
 )
 
 // InboxUpload is an upload as it was received.
@@ -123,6 +124,9 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 	}
 	if slices.Contains(officeExts, ext) {
 		return InboxUpload{}, errOffice
+	}
+	if ext == ".ppt" {
+		return InboxUpload{}, errOldPPT
 	}
 	in := store.NewInboxItem{Name: name}
 	if courseID != 0 {
@@ -174,13 +178,14 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 	case sniffAudio(head):
 		return InboxUpload{}, errAudio
 	default:
-		// A zip or an OLE file that is not an HWP document (pptx, docx, ppt,
-		// doc) is refused with errOffice when it is read.
+		// A zip or an OLE file that is neither an HWP document nor a
+		// presentation (docx, doc, xlsx) is refused with errOffice when it is
+		// read.
 		kind, ok := sniffDocument(head)
 		if !ok {
-			return InboxUpload{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, text, transcripts and timetable pictures can be uploaded.")
+			return InboxUpload{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, PPTX, text, transcripts and timetable pictures can be uploaded.")
 		}
-		if kind == extract.KindPDF || kind == extract.KindHWP {
+		if kind == extract.KindPDF || kind == extract.KindOffice {
 			if size > MaxUploadBytes {
 				return InboxUpload{}, problem(http.StatusRequestEntityTooLarge, "too_large", "The file is larger than %d MB.", MaxUploadBytes>>20)
 			}
@@ -188,7 +193,7 @@ func (s *Service) AddInboxFile(ctx context.Context, us *store.UserStore, filenam
 			if err != nil {
 				return InboxUpload{}, err
 			}
-			in.Format, in.Text = string(kind), doc.Text
+			in.Format, in.Text = doc.Format, doc.Text
 			in.Pages, in.TextPages, in.Chars, in.Tokens = doc.Pages, doc.TextPages, doc.Chars, llm.EstimateTokens(doc.Text)
 			pages := transcript.SplitPages(doc.Text, doc.Pages)
 			in.Excerpt = excerpt(strings.Join(pages[:min(len(pages), inboxPages)], "\n"))
@@ -570,7 +575,7 @@ func sortItems(items []store.InboxItem, courses []*inboxCourse) []InboxItemView 
 		} else if v.Week > 0 {
 			v.MaterialIDs = append(v.MaterialIDs, c.weekPDFs[v.Week]...)
 			for j, other := range views {
-				if other.Kind == string(sorting.Material) && (other.Format == "pdf" || other.Format == "hwp") && other.CourseID == v.CourseID && other.Week == v.Week &&
+				if other.Kind == string(sorting.Material) && pagedFormat(other.Format) && other.CourseID == v.CourseID && other.Week == v.Week &&
 					len(v.MaterialIDs)+len(v.PairItemIDs) < MaxTranscriptMaterials {
 					v.PairItemIDs = append(v.PairItemIDs, items[j].ID)
 				}
@@ -809,12 +814,12 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 		if v.WeekBy == "user" {
 			m.WeekBy = "user"
 		}
-		if it.Format == "pdf" || it.Format == "hwp" {
+		if pagedFormat(it.Format) {
 			text, err := us.InboxText(ctx, it.ID)
 			if err != nil {
 				return storeError(err)
 			}
-			m.Kind, m.Text, m.Pages, m.TextPages, m.Chars, m.Tokens = materialKind(extract.Kind(it.Format)), text, it.Pages, it.TextPages, it.Chars, it.Tokens
+			m.Kind, m.Text, m.Pages, m.TextPages, m.Chars, m.Tokens = materialKind(it.Format), text, it.Pages, it.TextPages, it.Chars, it.Tokens
 		} else {
 			doc, err := s.inboxText(it)
 			if err != nil {
@@ -860,12 +865,12 @@ func (s *Service) applyOne(ctx context.Context, us *store.UserStore, v InboxItem
 			return err
 		}
 		im.Kind, im.MediaType, im.Data, im.Tokens = "image", it.MediaType, data, imageTokens
-	case "pdf", "hwp":
+	case "pdf", "hwp", "pptx":
 		text, err := us.InboxText(ctx, it.ID)
 		if err != nil {
 			return storeError(err)
 		}
-		im.Kind, im.Text = materialKind(extract.Kind(it.Format)), text
+		im.Kind, im.Text = materialKind(it.Format), text
 	default:
 		doc, err := s.inboxText(it)
 		if err != nil {

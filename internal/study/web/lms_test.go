@@ -75,7 +75,7 @@ func longText(s string) []byte { return []byte(strings.Repeat(s+"\n", 6)) }
 func ilosCourses(extraPost bool, due string) ([]lmstest.ILOSCourse, []lmstest.ILOSTodo) {
 	posts := []lmstest.ILOSPost{{ID: "8723729", Title: "1주차 강의자료", Files: []lmstest.ILOSFile{
 		{Seq: "11", Name: "1주차 정리.txt", Data: longText("스택과 큐: 먼저 들어간 것이 나중에 나온다.")},
-		{Seq: "12", Name: "1주차 슬라이드.pptx", Data: []byte("pk")},
+		{Seq: "12", Name: "1주차 슬라이드.ppt", Data: []byte("pk")},
 		{Seq: "13", Name: "교재 미리보기", PreviewOnly: true},
 	}}}
 	if extraPost {
@@ -171,11 +171,11 @@ func TestLMSConnectSyncAndDisconnect(t *testing.T) {
 		reasons = append(reasons, link.Title+":"+link.Reason)
 	}
 	slices.Sort(reasons)
-	if !slices.Equal(reasons, []string{"1주차 슬라이드.pptx:unsupported", "교재 미리보기:view_only"}) {
+	if !slices.Equal(reasons, []string{"1주차 슬라이드.ppt:ppt_old", "교재 미리보기:view_only"}) {
 		t.Errorf("links = %q", reasons)
 	}
 	if n := site.Count(http.MethodGet, "/ilos/co/efile_download.acl"); n != 2 {
-		t.Errorf("%d downloads, want 2 (the pptx is not downloaded)", n)
+		t.Errorf("%d downloads, want 2 (the ppt is not downloaded)", n)
 	}
 	var titles []string
 	for _, dl := range st.Deadlines {
@@ -691,7 +691,7 @@ func TestLMSSyncLogAndSyllabus(t *testing.T) {
 	st = alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
 	run, lines = alice.runLines()
 	for _, want := range []string{"courses 1", "자료구조 course 0", "자료구조 classroom 1", "자료구조 board_posts 1",
-		"자료구조 files_taken 1", "자료구조 files_link 1 unsupported", "자료구조 files_link 1 view_only", "자료구조 syllabus 0 queued"} {
+		"자료구조 files_taken 1", "자료구조 files_link 1 ppt_old", "자료구조 files_link 1 view_only", "자료구조 syllabus 0 queued"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("the sync's log lacks %q: %q", want, lines)
 		}

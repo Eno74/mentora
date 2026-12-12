@@ -23,6 +23,7 @@ import {
   type CourseEvent,
   type CourseHomeDetail,
   type DateChange,
+  documentType,
   type Job,
   type Meeting,
   type PlanItem,
@@ -190,11 +191,9 @@ function ItemRow({
     const meta = [
       pages
         ? `${pagesText(pages)} / ${m.pages}쪽`
-        : m.kind === 'pdf'
-          ? `PDF ${m.pages}쪽`
-          : paged(m)
-            ? `한글 ${m.pages}쪽`
-            : '텍스트',
+        : paged(m)
+          ? `${documentType(m)} ${m.pages}쪽`
+          : '텍스트',
       pages && pages.basis !== 'user' ? basisText(pages) : '',
       paged(m) ? noteText(item.note) : '',
       item.transcripts.length > 0 ? `녹취 ${item.transcripts.length}개` : '',

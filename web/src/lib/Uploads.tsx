@@ -23,11 +23,11 @@ export function useUploads(): readonly UploadEntry[] {
 
 /** What one drop of the inbox takes, in one line. */
 export function uploadRules(config: Config): string {
-  return `PDF·한글(최대 ${config.upload_mb}MB, ${config.pdf_pages}쪽)·텍스트·녹취(txt·srt·vtt, 최대 ${config.transcript_mb}MB)·시간표 캡처, 한 번에 ${config.inbox_files}개까지. 녹음 파일은 글로 바꾼 파일로 올려 주세요.`;
+  return `PDF·한글·PPTX(최대 ${config.upload_mb}MB, ${config.pdf_pages}쪽)·텍스트·녹취(txt·srt·vtt, 최대 ${config.transcript_mb}MB)·시간표 캡처, 한 번에 ${config.inbox_files}개까지. 녹음 파일은 글로 바꾼 파일로 올려 주세요.`;
 }
 
 const accept =
-  '.pdf,.hwp,.hwpx,.txt,.md,.srt,.vtt,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,text/vtt,image/png,image/jpeg,image/webp';
+  '.pdf,.hwp,.hwpx,.pptx,.txt,.md,.srt,.vtt,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,text/vtt,image/png,image/jpeg,image/webp';
 
 /**
  * A box files and folders are dropped on, with buttons to pick several files or a folder. courseId: the course the

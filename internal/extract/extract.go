@@ -17,9 +17,10 @@ type Kind string
 const (
 	KindPDF  Kind = "pdf"
 	KindText Kind = "text" // plain text or Markdown, UTF-8
-	// KindHWP is a Hangul word processor file, HWP 5 or HWPX. Sniff never
-	// says it: MaybeHWP says when a file may be one, and HWP tells.
-	KindHWP Kind = "hwp"
+	// KindOffice is an office document: a Hangul word processor file (HWP 5,
+	// HWPX) or a PowerPoint presentation (PPTX). Sniff never says it:
+	// MaybeOffice says when a file may be one, and Office tells which.
+	KindOffice Kind = "office"
 )
 
 var (
@@ -39,6 +40,8 @@ var (
 
 // Document is the text of one file.
 type Document struct {
+	// Format is what the file was: "pdf", "text", "hwp" or "pptx".
+	Format    string
 	Text      string
 	Pages     int // 0 for a text file
 	TextPages int // pages that had any text
@@ -90,7 +93,7 @@ func Text(data []byte, maxChars int) (Document, error) {
 	if !usable(text) {
 		return Document{}, ErrNoText
 	}
-	return Document{Text: text, Chars: chars}, nil
+	return Document{Format: "text", Text: text, Chars: chars}, nil
 }
 
 // minLetters is the least amount of real text worth calling a document: fewer
