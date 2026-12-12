@@ -230,10 +230,6 @@ kbd {
   font-size: 1.625rem;
 }
 
-.signin .card {
-  margin-top: 1.5rem;
-}
-
 /* A phone: the sidebar is a bar over the page, the brand and the account on one line and the menu under them. */
 @media (max-width: 959px) {
   .sidebar {
@@ -1167,6 +1163,19 @@ a.row-title:hover {
     min-height: 0;
     gap: 0.5rem;
   }
+
+  .memory-row {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .memory-row .switch {
+    flex: 1 1 100%;
+  }
+
+  .memory-row .actions {
+    margin-left: auto;
+  }
 }
 
 .cal-day:hover {
@@ -1855,4 +1864,13 @@ a.row-title:hover {
   .lecture-hint {
     display: none;
   }
+}
+
+/* The sign-in page: the test login form below the brand. */
+.signin > form {
+  margin-top: 1.5rem;
+}
+
+.signin > form > button {
+  margin-top: 0.75rem;
 }
