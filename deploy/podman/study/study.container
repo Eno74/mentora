@@ -9,6 +9,7 @@
 #   %h/study/server.env    secrets (podman --env-file: KEY=VALUE, no quotes)
 #   %h/study/master.key    master key, mounted read-only
 #   %h/study/data/         study.db and materials/, the only writable path
+#   %h/study/convert/      the converter's socket (study-convert.container)
 
 [Unit]
 Description=study: lecture notes service (harness, rootless container)
@@ -35,10 +36,13 @@ PublishPort=127.0.0.1:8091:8091
 UserNS=keep-id:uid=65532,gid=65532
 Volume=%h/study/data:/data
 Volume=%h/study/master.key:/run/study/master.key:ro
+# The socket of the document converter (deploy/podman/study-convert), the one
+# directory the two containers share.
+Volume=%h/study/convert:/run/convert
 
 EnvironmentFile=%h/study/server.env
 # Set after server.env and taking precedence over it: the container's own paths.
-Environment=STUDY_ADDR=0.0.0.0:8091 STUDY_DATA_DIR=/data STUDY_WEB_DIR=/app/web/dist STUDY_MASTER_KEY_FILE=/run/study/master.key
+Environment=STUDY_ADDR=0.0.0.0:8091 STUDY_DATA_DIR=/data STUDY_WEB_DIR=/app/web/dist STUDY_MASTER_KEY_FILE=/run/study/master.key STUDY_CONVERT_SOCKET=/run/convert/convert.sock
 
 ReadOnly=true
 DropCapability=ALL

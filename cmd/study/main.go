@@ -96,6 +96,11 @@ func run() error {
 	}
 	list, build := providerSet()
 	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build, NewCustom: newCustom, Everytime: everytimeClient(), LMS: lmsConfig()}
+	// HWP documents and presentations are converted to PDF by the converter
+	// service (deploy/podman/study-convert); without it they stay text.
+	if socket := os.Getenv("STUDY_CONVERT_SOCKET"); socket != "" {
+		svc.Converter = study.NewConverter(socket)
+	}
 	server, err := web.New(web.Config{
 		PublicURL: os.Getenv("STUDY_PUBLIC_URL"),
 		Google:    google,
@@ -111,6 +116,7 @@ func run() error {
 	queueDone := make(chan error, 1)
 	go func() { queueDone <- jobs.Run(ctx, svc.Handlers()) }()
 	go svc.RunLMSSchedule(ctx)
+	go svc.RunConversions(ctx)
 
 	// An upload may take minutes on a slow link, and its answer waits for the
 	// text extraction; the header timeout still stops idle connections.

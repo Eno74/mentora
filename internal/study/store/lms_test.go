@@ -55,7 +55,8 @@ func TestScheduledLMS(t *testing.T) {
 
 // 017_hwp and 020_pptx let an HWP or PPTX upload wait (format 'hwp',
 // 'pptx') and give back to the next sync the LMS files that stayed links only
-// because their type was not read.
+// because their type was not read; 024_office_pdf has the HWP and PPTX
+// materials converted to PDF.
 func TestMigrationsTakeHWPAndPPTXLinksAgain(t *testing.T) {
 	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "study.db"))
 	if err != nil {
@@ -106,6 +107,15 @@ func TestMigrationsTakeHWPAndPPTXLinksAgain(t *testing.T) {
 		VALUES (1, 'week1.pdf', 'pdf', 'aaa', 10, 'x', 'page text', 0)`); err != nil {
 		t.Fatal(err)
 	}
+	// Materials as they were kept: an HWP document as text with pages, a
+	// PDF, a text file.
+	if _, err := db.Exec(`INSERT INTO courses (id, user_id, name, created_at) VALUES (1, 1, 'OS', 0);
+		INSERT INTO materials (user_id, course_id, name, kind, file, size, pages, text_pages, chars, tokens, text, created_at) VALUES
+			(1, 1, '3주차.hwp', 'text', 'm1', 10, 4, 4, 100, 30, 'x', 0),
+			(1, 1, '1주차.pdf', 'pdf', 'm2', 10, 9, 9, 100, 30, 'x', 0),
+			(1, 1, 'notes.txt', 'text', 'm3', 10, 0, 0, 100, 30, 'x', 0)`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := Open(db); err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +146,23 @@ func TestMigrationsTakeHWPAndPPTXLinksAgain(t *testing.T) {
 	}
 	if _, err := db.Exec(`INSERT INTO inbox_items (user_id, name, format, file, size, sha256, created_at) VALUES (1, 'a.pptx', 'pptx', 'ccc', 10, 'z', 0)`); err != nil {
 		t.Errorf("a PPTX upload after 020: %v", err)
+	}
+	// 024_office_pdf: the HWP document waits to be converted to PDF.
+	var states []string
+	rows, err = db.Query(`SELECT name || ' ' || pdf_state FROM materials ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		states = append(states, s)
+	}
+	rows.Close()
+	if want := []string{"3주차.hwp pending", "1주차.pdf ", "notes.txt "}; !slices.Equal(states, want) {
+		t.Errorf("materials = %q, want %q", states, want)
 	}
 }
 

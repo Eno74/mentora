@@ -79,6 +79,7 @@ PDF 하나를 쪽마다 빠짐없이 옮긴 정리 노트(작업 종류 `lecture
 학교 자료·강의계획서·공지 첨부의 한글 문서를 PDF처럼 읽는다: 자료 올리기, 끌어놓기, 강의계획서 읽기, 학교 LMS 첨부(`internal/extract/hwp.go`, `hwp5.go`, `hwpx.go`).
 
 - 순수 Go로 읽는다. 외부 프로그램(한컴, rhwp, LibreOffice, 파이썬)을 부르지 않아 컨테이너에 더하는 것이 없다. HWP 5는 OLE 복합 파일의 `BodyText/Section*` 레코드(raw deflate)를, HWPX는 zip의 `Contents/section*.xml`을 읽는다. PDF와 같이 격리된 자식 프로세스에서 메모리·CPU·시간 상한 안에서 읽고, 압축을 푼 크기는 256MB까지다.
+- 아래 [원래 모양으로 보기](#원래-모양으로-보기-한글pptx--pdf)의 변환기가 있으면 자료는 PDF가 되고, 여기 글은 변환하지 못했을 때와 강의계획서 읽기에 쓴다.
 - 쪽: 한글 문서에는 쪽이 저장되지 않는다. 한글이 마지막에 저장한 줄 배치(줄마다 "쪽의 첫 줄" 표시와 세로 위치), 쪽·구역 나누기를 따라 쪽을 나누고, 그런 정보가 없거나 한 쪽이 너무 길면 3000자쯤에서 문단(표는 행) 사이로 나눈다. 텍스트는 PDF처럼 `--- page N ---`로 나뉘어 자료(`kind` `text`, `pages` > 0)로 저장되고, 강의 노트·녹취 짝짓기·AI 대화가 이 쪽을 쓴다. 강의 화면의 원문 칸은 그 쪽의 글을 보여 준다.
 - 표는 행마다 한 줄, 칸은 ` | `로 잇는다(칸 안의 표는 ` / `). 수식은 한글 수식 스크립트(`{1} over {2}`)로 그 자리에 넣는다. 머리말·꼬리말은 뺀다. 그림 속 글자는 읽지 않는다: 그림만 있는 문서는 "텍스트 없음"(`no_text`)으로 거부한다.
 - 암호 걸린 문서(`hwp_password`), 배포용·DRM 문서(`hwp_distribution`), 한글 97 형식(HWP 3, `hwp_old`)은 이유를 말하고 거부한다. 같은 zip·OLE 컨테이너의 워드·엑셀 파일은 `office_file`.
@@ -93,6 +94,17 @@ PDF 하나를 쪽마다 빠짐없이 옮긴 정리 노트(작업 종류 `lecture
 - 그림·차트 속 글자는 읽지 않는다. 그림만 있는 슬라이드는 글 없는 쪽이 되고(강의 화면에 "그림만 있는 슬라이드"), 모든 슬라이드가 그렇다면 `no_text`로 거부한다.
 - PowerPoint 97-2003(.ppt)은 `ppt_old`(이름이 .ppt이거나 내용이 옛 PowerPoint 파일), 암호 걸린 pptx(OLE 안의 암호화된 패키지)는 `office_password`로 이유를 말하고 거부한다.
 - 학교 LMS: `.pptx` 첨부도 내려받는다. `.ppt`는 내려받지 않고 `ppt_old` 링크로 남긴다. 이전 동기화에서 링크로만 남은 `.pptx`(와 내용으로 거부된 파일)는 `020_pptx.sql`이 다음 동기화에 다시 가져오게 한다.
+
+### 원래 모양으로 보기 (한글·PPTX → PDF)
+
+한글 문서와 PPTX는 올릴 때(자료 올리기, 끌어놓기, 학교 LMS 첨부) 서버가 PDF로 바꿔 원본과 함께 저장하고, 자료는 그 PDF다(`kind` `pdf`). 강의 화면의 원문 칸은 PDF 뷰어로 원래 모양을 보여 주고, 쪽 번호·영역 선택·노트의 쪽 연결·녹취 짝짓기가 PDF와 똑같이 동작한다(`internal/study/convert.go`). 강의계획서 읽기는 글만 쓰므로 바꾸지 않는다.
+
+- 변환기: 따로 도는 컨테이너 `study-convert`(`cmd/study-convert`, `deploy/podman/study-convert/`). 한글(HWP·HWPX)은 [rhwp](https://github.com/edwardkim/rhwp) 0.9.1(MIT, 릴리스 바이너리를 SHA-256으로 고정), PPTX는 LibreOffice Impress(화면 없이, 숨긴 슬라이드도 내보냄). 글꼴은 Noto Sans·Serif CJK KR과 나눔, 한컴·윈도우 글꼴 이름은 `fonts-korean.conf`가 같은 계열의 Noto로 바꾼다. 둘 다 공모전 하네스(Eno74/contest-harness)가 견줘 고른 것과 같다: 한글은 rhwp가 LibreOffice+H2Orestart보다 한글이 그린 쪽수·줄 간격에 가깝고 빠르며(Java가 필요 없다), PPTX는 rhwp가 읽지 않는다.
+- 격리: 변환기 컨테이너는 네트워크가 없고(`Network=none`), 읽기 전용에 `/tmp`(tmpfs)만 쓰며, 모든 권한을 버리고, 메모리 1.5GB·프로세스 128개 안에서 돈다. 데이터베이스·저장 파일·키를 보지 못하고 study와 나누는 것은 소켓 디렉터리(`/home/apps/study/convert`) 하나다. 문서마다 따로 만든 임시 디렉터리에서 한 번에 하나씩 바꾸고, 단계마다 `CONVERT_SECONDS`(300초)가 지나면 프로세스 묶음째 끝낸다. 이미지는 666MB(LibreOffice Impress와 CJK 글꼴이 대부분)로 크지만 화면 품질이 먼저라 받아들였다.
+- 글: 한글 문서는 rhwp가 PDF와 같은 조판으로 쪽마다 내보낸 Markdown(표는 Markdown 표)이고, PPTX는 슬라이드 글(위 [PowerPoint 파일](#powerpoint-파일pptx))이다. 그래서 노트·녹취·AI 대화가 쓰는 쪽 번호가 화면의 쪽과 같다. 변환한 PDF의 쪽수와 글의 쪽수가 다르면 PDF를 쓰지 않는다.
+- 올릴 때는 60초까지 기다린다. 변환기가 응답하지 않거나 더 오래 걸리면 글로 먼저 저장하고(`pdf_state` `pending`) 서버가 뒤에서 바꾼다(10분까지). 바꾸지 못하면 지금처럼 글로 보여 주고 이유를 말하며(`pdf_state` `failed`, `pdf_reason`), 강의 화면의 "다시 바꿔 보기"로 다시 시도한다.
+- 이미 올라간 한글·PPTX 자료(글과 쪽)는 `024_office_pdf.sql`이 바꿀 차례로 표시하고 서버가 시작한 뒤 바꾼다. 쪽수가 달라지는데 그 쪽으로 만든 노트·녹취가 있으면 바꾸지 않는다(`pages_used`).
+- 크기: 자료의 `size`는 PDF, `source_size`는 원본이다. 계정 용량에는 둘 다 센다.
 
 ### 여러 파일 끌어놓기와 정리
 
@@ -204,7 +216,10 @@ ser8에서 eno74로, 저장소 루트에서:
 deploy/podman/deploy.sh study --dry-run    # 할 일만 보여 준다
 deploy/podman/deploy.sh study              # 빌드 → apps 계정으로 옮김 → 재시작 → 상태 확인
 deploy/podman/deploy.sh study --rollback   # 직전 이미지로 되돌림
+deploy/podman/deploy.sh study-convert      # 한글·PPTX를 PDF로 바꾸는 변환기(네트워크 없음)
 ```
+
+변환기와 study는 `/home/apps/study/convert`(apps 소유, 700)를 함께 쓴다. 처음 한 번 `mkdir -m 700 ~apps/study/convert`(apps로)가 필요하고, 변환기를 먼저 배포한다.
 
 커밋하지 않은 변경이 있으면 멈춘다. 서버 쪽 파일(`/home/apps/study/`의 `server.env`, `master.key`, `data/`)은 스크립트가 읽거나 복사하지 않는다. 방식은 [docs/containers.md](docs/containers.md), 처음 준비(Google OAuth 클라이언트, 마스터 키, 터널)와 운영 메모는 [docs/deploy.md](docs/deploy.md).
 
@@ -225,6 +240,7 @@ deploy/podman/deploy.sh study --rollback   # 직전 이미지로 되돌림
 | `STUDY_ALLOWED_EMAILS` | 서버 `server.env` | 로그인 허용 계정(쉼표 구분). `*`는 모두, 비우면 아무도 |
 | `STUDY_MASTER_KEY` 또는 `STUDY_MASTER_KEY_FILE` | 서버 | 사용자 API 키를 암호화하는 키. 둘 중 하나. 컨테이너는 `_FILE`을 쓴다 |
 | `STUDY_ADDR`, `STUDY_DATA_DIR`, `STUDY_WEB_DIR` | 서버 | 대기 주소, 데이터 디렉터리, 화면 경로. 컨테이너에서는 유닛이 정한다 |
+| `STUDY_CONVERT_SOCKET` | 서버 | 변환기(`study-convert`)의 소켓. 비우면 한글·PPTX를 PDF로 바꾸지 않고 글로만 둔다. 컨테이너에서는 유닛이 정한다 |
 | `MENTORA_GOOGLE_CLIENT_ID`, `MENTORA_GOOGLE_CLIENT_SECRET` | 앱 빌드 환경, GitHub Actions 비밀값 | 드라이브 동기화용 데스크톱 앱 OAuth 클라이언트. 없으면 드라이브만 꺼진다 |
 | `STUDY_API_PROXY` | `web/` 개발 서버(`npm run dev`) | `/api`를 넘길 서버 주소. 기본 `http://localhost:8091` |
 | `HARNESS_TEST_MEMORY`, `HARNESS_TEST_TASKS`, `HARNESS_TEST_SECONDS` | `scripts/test.sh` | 테스트 한도 바꾸기 |

@@ -1,0 +1,45 @@
+# ~apps/.config/containers/systemd/study-convert.container (Quadlet; podman 4.9+)
+#
+# The document converter of the study server: HWP and HWPX to PDF with rhwp,
+# PPTX to PDF with LibreOffice (cmd/study-convert). A rootless container of the
+# apps account without a network: what it converts comes in on a Unix socket
+# in %h/study/convert, shared with study.container, and the PDF goes back the
+# same way. It sees nothing else of the host: not the database, not the stored
+# files, not the keys. deploy/podman/deploy.sh installs it. README.md,
+# "원래 모양으로 보기".
+
+[Unit]
+Description=study-convert: HWP and PPTX to PDF for the study server (no network)
+
+[Container]
+ContainerName=study-convert
+# Moved to the apps account by deploy.sh; never pulled from a registry.
+Image=localhost/harness-study-convert:current
+Pull=never
+
+# No network at all: a document cannot make a converter fetch anything.
+Network=none
+
+# apps (uid 1008 on the host) is 65532 inside, as in study.container, so the
+# socket belongs to the same user in both containers.
+UserNS=keep-id:uid=65532,gid=65532
+Volume=%h/study/convert:/run/convert
+
+# Read-only but /tmp, a tmpfs: each document is converted in a directory of its
+# own there and removed, and LibreOffice's profile goes with it.
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+PidsLimit=128
+# One document at a time; LibreOffice or rhwp on a large document stays well
+# under this. Each step of a conversion is killed after CONVERT_SECONDS.
+PodmanArgs=--memory=1536m --memory-swap=1536m --stop-timeout=30 --umask=0077
+Environment=CONVERT_SECONDS=300
+
+[Service]
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

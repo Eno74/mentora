@@ -15,6 +15,7 @@ const material = (id: number): Material => ({
   week_by: '',
   event_id: 0,
   event_by: '',
+  pdf_state: '',
   created_at: 0,
 });
 

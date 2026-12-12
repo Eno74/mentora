@@ -201,10 +201,14 @@ type materialView struct {
 	// none); EventBy is "user" when the student said so.
 	EventID int64  `json:"event_id"`
 	EventBy string `json:"event_by"`
+	// PDFState is how an HWP document or a presentation is with its PDF:
+	// pending, done (kind "pdf") or failed with PDFReason; "" for the others.
+	PDFState  string `json:"pdf_state"`
+	PDFReason string `json:"pdf_reason,omitempty"`
 }
 
 func viewMaterial(m store.Material) materialView {
-	return materialView{m.ID, m.Name, m.Kind, m.Size, m.Pages, m.TextPages, m.Chars, m.CreatedAt, m.Category, m.CourseBy, m.WeekBy, m.EventID, m.EventBy}
+	return materialView{m.ID, m.Name, m.Kind, m.Size, m.Pages, m.TextPages, m.Chars, m.CreatedAt, m.Category, m.CourseBy, m.WeekBy, m.EventID, m.EventBy, m.PDFState, m.PDFReason}
 }
 
 type jobError struct {
@@ -433,6 +437,21 @@ func (s *Server) uploadMaterial(w http.ResponseWriter, r *http.Request, a accoun
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewMaterial(m))
+}
+
+// convertMaterial converts an HWP or PPTX material that was not converted
+// to PDF again, and answers with the material as it is then.
+func (s *Server) convertMaterial(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	m, err := s.svc.ConvertMaterial(r.Context(), a.us, id)
+	if err != nil {
+		fail(w, "convert material", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewMaterial(m))
 }
 
 func (s *Server) deleteMaterial(w http.ResponseWriter, r *http.Request, a account) {

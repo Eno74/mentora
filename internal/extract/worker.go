@@ -42,8 +42,11 @@ func workerMain(args []string) int {
 		return lectureMain(args[1:])
 	}
 	parse := readPDF
-	if len(args) > 0 && args[0] == officeMode {
+	switch {
+	case len(args) > 0 && args[0] == officeMode:
 		parse, args = readOffice, args[1:]
+	case len(args) > 0 && args[0] == pagesMode:
+		parse, args = readPDFPages, args[1:]
 	}
 	if len(args) != 2 {
 		return 2
@@ -129,6 +132,17 @@ func readPDF(data []byte, maxPages int, text *textWriter) workerOutput {
 		}
 	}
 	return workerOutput{Pages: len(w.pages), TextPages: textPages, Text: strings.TrimSpace(text.b.String())}
+}
+
+// readPDFPages is the worker's side of PDFPages.
+func readPDFPages(data []byte, maxPages int, _ *textWriter) workerOutput {
+	doc, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return workerOutput{Error: "unreadable"}
+	}
+	w := &pageWalk{maxPages: maxPages}
+	w.visit(doc.Trailer().Key("Root").Key("Pages"), pdf.Value{}, 0)
+	return workerOutput{Pages: len(w.pages)}
 }
 
 // page is a leaf of the page tree with the resources it inherits.
