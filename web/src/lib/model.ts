@@ -119,6 +119,80 @@ export interface DriveStatus {
   problem?: string;
 }
 
+/** The connection to the student's school LMS (internal/study/lms.go). */
+export interface LmsStatus {
+  /** The server can keep LMS sessions (it has a master key). */
+  available: boolean;
+  connected: boolean;
+  name?: string;
+  url?: string;
+  kind?: 'ilos' | 'canvas' | 'recipe';
+  signed_in: boolean;
+  /** The account is kept (sealed) so the server signs in again by itself. */
+  auto_login: boolean;
+  /** A recipe learned by an AI reads this LMS. */
+  recipe: boolean;
+  busy: '' | 'scan' | 'sync' | 'learn';
+  /** Progress of the busy work: courses, or learning rounds. */
+  done: number;
+  total: number;
+  /** Code of the last failure; gone after the next success. */
+  problem?: string;
+  interval_hours: number;
+  synced_at: number;
+  /** A learning run that stopped part way; the next one goes on from it. */
+  learning?: { rounds: number; pages: number; input_tokens: number; output_tokens: number };
+  /** What a recipe just learned found when it was tried. */
+  learned?: { courses: number; files: number; course: string };
+  courses: LmsCourse[];
+  deadlines: LmsItem[];
+  notices: LmsItem[];
+  links: LmsItem[];
+  captions: LmsItem[];
+}
+
+/** A school account for one sign-in. */
+export interface LmsAccount {
+  username: string;
+  password: string;
+  remember: boolean;
+}
+
+export interface LmsConnect extends LmsAccount {
+  name: string;
+  url: string;
+  kind: string;
+  /** A Canvas access token, instead of an account. */
+  token: string;
+}
+
+export interface LmsCourse {
+  id: string;
+  name: string;
+  code?: string;
+  professor?: string;
+  selected: boolean;
+  /** The Mentora course: -1 a new one, 0 matched at the next sync (suggested: the match, 0 a new course). */
+  course_id: number;
+  suggested: number;
+  files: number;
+  imported: number;
+}
+
+export interface LmsItem {
+  id: number;
+  /** The LMS course's name. */
+  course: string;
+  title: string;
+  kind?: string;
+  /** 'YYYY-MM-DD HH:MM' */
+  at?: string;
+  /** Why a file stayed a link to the LMS. */
+  reason?: string;
+  url?: string;
+  course_id?: number;
+}
+
 export interface WidgetToken {
   id: number;
   name: string;

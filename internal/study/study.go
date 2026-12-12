@@ -57,8 +57,11 @@ type Service struct {
 	// (one whose Info is Local), asking for model. The desktop app sets it;
 	// without it a local provider cannot run.
 	Delegate func(provider, model string) agent.Delegate
+	// LMS is how school LMSs are reached (lms.go).
+	LMS LMSConfig
 
-	chat chatRuns
+	chat      chatRuns
+	lmsLogins lmsLogins
 }
 
 // Problem is a refusal the user can act on. Message is fixed English text for

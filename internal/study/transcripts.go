@@ -248,7 +248,7 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 		return nil, err
 	}
 	out := JobOutput{Title: t.Name, Provider: in.Provider}
-	m, err := s.jobModel(ctx, us, job, in.Provider)
+	m, err := s.jobModel(ctx, us, fmt.Sprintf("job %d", job.ID), in.Provider)
 	if err != nil {
 		return nil, err
 	}

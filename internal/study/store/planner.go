@@ -295,6 +295,43 @@ func (u *UserStore) AllEvents(ctx context.Context) ([]Event, error) {
 	return scanEvents(u.db.Query(ctx, `SELECT `+eventColumns+` FROM course_events WHERE user_id = ?1 ORDER BY date = '', date, time, id`))
 }
 
+// AddEvent adds an event to the user's course and returns it with its ID.
+// ErrNotFound when the course is not the user's.
+func (u *UserStore) AddEvent(ctx context.Context, courseID int64, e Event) (Event, error) {
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		if err := courseExists(ctx, tx, courseID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO course_events (user_id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) RETURNING id`,
+			courseID, e.Kind, e.Title, e.Date, e.Time, e.ScopeFrom, e.ScopeTo, e.ScopeText, e.Minutes, now()).Scan(&e.ID)
+	})
+	e.CourseID = courseID
+	return e, err
+}
+
+// ProposeEventDate records a new date for the user's event for the student
+// to accept or reject, as a syllabus uploaded again does; the event keeps its
+// date until then. It returns whether a change waits: not when the event has
+// that date already. ErrNotFound when there is no such event.
+func (u *UserStore) ProposeEventDate(ctx context.Context, eventID int64, date, clock, source string) (bool, error) {
+	waits := false
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		var e Event
+		err := tx.QueryRow(ctx, `SELECT course_id, title, date, time FROM course_events WHERE user_id = ?1 AND id = ?2`, eventID).
+			Scan(&e.CourseID, &e.Title, &e.Date, &e.Time)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		waits = date != e.Date || clock != e.Time
+		return propose(ctx, tx, e.CourseID, Change{Source: source, EventID: eventID, Title: e.Title, OldDate: e.Date, OldTime: e.Time, NewDate: date, NewTime: clock})
+	})
+	return waits, err
+}
+
 func insertEvent(ctx context.Context, tx tenant.DB, courseID int64, e Event) error {
 	_, err := tx.Exec(ctx, `INSERT INTO course_events (user_id, course_id, kind, title, date, time, scope_from, scope_to, scope_text, minutes, created_at)
 		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)`,

@@ -4,6 +4,7 @@ import { MemorySection } from '../lib/Memory.tsx';
 import { dateTime, problemText } from '../lib/messages.ts';
 import type { Config, Provider, StoredKey, WidgetToken } from '../lib/model.ts';
 import { DriveSection } from './DriveSection.tsx';
+import { LmsSection } from './LmsSection.tsx';
 import { LocalCliSection } from './LocalCliSection.tsx';
 
 export function SettingsPage({ config }: { config: Config }) {
@@ -58,6 +59,7 @@ export function SettingsPage({ config }: { config: Config }) {
       {config.desktop && localProviders.length > 0 && keys !== null && (
         <LocalCliSection providers={localProviders} keys={keys} onChanged={refresh} />
       )}
+      {!config.desktop && keys !== null && <LmsSection config={config} keys={keys} />}
       {config.desktop && <DriveSection />}
       {!config.desktop && (
         <section className="card">

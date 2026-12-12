@@ -258,7 +258,7 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 		return nil, &queue.Failure{Code: "unreadable", Message: "The PDF could not be read again."}
 	}
 
-	jm, err := s.jobModel(ctx, us, job, in.Provider)
+	jm, err := s.jobModel(ctx, us, fmt.Sprintf("job %d", job.ID), in.Provider)
 	if err != nil {
 		return nil, err
 	}

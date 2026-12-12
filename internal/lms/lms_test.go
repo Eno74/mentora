@@ -1,0 +1,253 @@
+package lms_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"harness/internal/lms"
+	"harness/internal/lms/lmstest"
+)
+
+func TestParseTime(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string // RFC 3339 in Seoul, "" for none
+	}{
+		{"2026-04-20 23:59", "2026-04-20T23:59:00+09:00"},
+		{"2026.04.08 오후 11:59", "2026-04-08T23:59:00+09:00"},
+		{"2026.04.08 오전 12:05", "2026-04-08T00:05:00+09:00"},
+		{"2024년 9월 24일 (화) 오후 1:36", "2024-09-24T13:36:00+09:00"},
+		{"마감 2026/05/01", "2026-05-01T00:00:00+09:00"},
+		{"2026-04-20T14:59:00Z", "2026-04-20T23:59:00+09:00"},
+		{"D-3", ""},
+		{"2026-13-01", ""},
+	} {
+		got, ok := lms.ParseTime(tc.in)
+		if tc.want == "" {
+			if ok {
+				t.Errorf("ParseTime(%q) = %v, want none", tc.in, got)
+			}
+			continue
+		}
+		if !ok || got.Format(time.RFC3339) != tc.want {
+			t.Errorf("ParseTime(%q) = %v %v, want %s", tc.in, got.Format(time.RFC3339), ok, tc.want)
+		}
+	}
+}
+
+// newClient is a client of a stand-in on loopback, which the default
+// transport refuses.
+func newClient(t *testing.T, base string, s lms.Session, transport http.RoundTripper) *lms.Client {
+	t.Helper()
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	c, err := lms.NewClient(base, s, lms.Options{Interval: -1, Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestClientSendsOnlyReadingGETsToTheSchool(t *testing.T) {
+	var got []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, "other "+r.URL.Path)
+	}))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/away":
+			http.Redirect(w, r, other.URL+"/x", http.StatusFound)
+		case "/bye":
+			http.Redirect(w, r, "/user/logout.php", http.StatusFound)
+		default:
+			w.Write([]byte("<p>ok</p>"))
+		}
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL+"/start", lms.Session{}, nil)
+	ctx := context.Background()
+
+	if _, err := c.Get(ctx, "/course/view.php?id=1"); err != nil {
+		t.Fatalf("a page of the school: %v", err)
+	}
+	for _, ref := range []string{
+		other.URL + "/steal",                 // another host
+		"/user/logout.php",                   // signs out
+		"/board/deleteArticle.do?id=3",       // camelCase action
+		"/mod/assign/view.php?action=submit", // action in the query
+		"/report/save_form.acl",
+		"/course/enrol%5Fme",
+		"/ilos/cls/st/online/online_view_form.acl?n=1", // counts study time
+		"javascript:alert(1)",
+		"ftp://" + strings.TrimPrefix(srv.URL, "http://") + "/x",
+		"/away", // redirects to another host
+		"/bye",  // redirects to a sign-out
+	} {
+		if _, err := c.Get(ctx, ref); !errors.Is(err, lms.ErrBlocked) {
+			t.Errorf("Get(%q) = %v, want ErrBlocked", ref, err)
+		}
+		if _, err := c.Download(ctx, ref, 1<<20); !errors.Is(err, lms.ErrBlocked) {
+			t.Errorf("Download(%q) = %v, want ErrBlocked", ref, err)
+		}
+	}
+	want := []string{"GET /course/view.php", "GET /away", "GET /away", "GET /bye", "GET /bye"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the servers got %q, want %q", got, want)
+	}
+}
+
+func TestClientWaitsBetweenRequests(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	c, err := lms.NewClient(srv.URL, lms.Session{}, lms.Options{Interval: 60 * time.Millisecond, Transport: http.DefaultTransport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for range 3 {
+		if _, err := c.Get(context.Background(), "/"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d := time.Since(start); d < 120*time.Millisecond {
+		t.Errorf("three requests took %v, want at least two intervals", d)
+	}
+}
+
+func TestClientKeepsOnlyCookiesOfTheSchool(t *testing.T) {
+	var cookies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, c := range r.Cookies() {
+			cookies = append(cookies, c.Name)
+		}
+	}))
+	defer srv.Close()
+	c := newClient(t, srv.URL, lms.Session{Cookies: []lms.Cookie{
+		{Name: "LMS_SESSIONID", Value: "a", Domain: "127.0.0.1"},
+		{Name: "tracker", Value: "b", Domain: ".ads.example"},
+		{Name: "sso", Value: "c", Domain: ""},
+	}}, nil)
+	if _, err := c.Get(context.Background(), "/"); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(cookies)
+	if !slices.Equal(cookies, []string{"LMS_SESSIONID", "sso"}) {
+		t.Errorf("sent cookies %q", cookies)
+	}
+}
+
+func ilosSite() *lmstest.ILOS {
+	return lmstest.NewILOS([]lmstest.ILOSCourse{
+		{KJ: "A20263109829011001", Name: "자료구조", Code: "109829-01", Professor: "김교수",
+			Posts: []lmstest.ILOSPost{
+				{ID: "8723729", Title: "1주차 강의자료", Date: "2026년 3월 3일 (화) 오후 1:36", Files: []lmstest.ILOSFile{
+					{Seq: "11", Name: "1주차.pdf", Data: []byte("%PDF-1.4 week1")},
+					{Seq: "12", Name: "1주차 슬라이드.pptx", Data: []byte("pk")},
+					{Seq: "13", Name: "교재 미리보기", PreviewOnly: true},
+				}},
+				{ID: "8723730", Title: "공지용 글", Files: nil},
+			},
+			Notices: []lmstest.ILOSPost{{ID: "9618277", Title: "중간고사 안내", Date: "2026-04-15"}},
+		},
+		{KJ: "A20263100001022002", Name: "운영체제", Code: "100001-02", OldList: true},
+	}, []lmstest.ILOSTodo{
+		{KJ: "A20263109829011001", Seq: "501", Category: "report", Title: "과제 1", Due: "2026.04.20 오후 11:59", Course: "자료구조"},
+		{KJ: "A20263109829011001", Seq: "502", Category: "test", Title: "중간고사", Due: "2026-04-25 10:00", Course: "자료구조"},
+		{KJ: "A20263109829011001", Seq: "503", Category: "lecture_weeks", Title: "[온라인강의] 3주차", Due: "2026-04-21 23:59", Course: "자료구조"},
+		{KJ: "A20263100001022002", Seq: "601", Category: "report", Title: "OS 과제", Due: "2026-05-01 23:59", Course: "운영체제"},
+	})
+}
+
+func TestILOS(t *testing.T) {
+	site := ilosSite()
+	defer site.Close()
+	ctx := context.Background()
+	name, value := site.Cookie()
+	c := newClient(t, site.URL+"/ilos/main/main_form.acl", lms.Session{Cookies: []lms.Cookie{{Name: name, Value: value}}}, nil)
+	a := lms.NewILOS(c)
+
+	if err := a.Check(ctx); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	courses, err := a.Courses(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []lms.Course{
+		{ID: "A20263109829011001", Name: "자료구조", Code: "109829-01", Professor: "김교수"},
+		{ID: "A20263100001022002", Name: "운영체제", Code: "100001-02"},
+	}
+	if !slices.Equal(courses, want) {
+		t.Fatalf("courses = %+v, want %+v", courses, want)
+	}
+
+	content, err := a.Content(ctx, courses[0], func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range content.Files {
+		names = append(names, f.Name)
+		if f.ID == "" || f.ViewURL == "" {
+			t.Errorf("file %+v lacks an id or a view address", f)
+		}
+	}
+	if !slices.Equal(names, []string{"1주차.pdf", "1주차 슬라이드.pptx", "교재 미리보기"}) {
+		t.Errorf("files = %q", names)
+	}
+	if content.Files[2].URL != "" {
+		t.Errorf("a preview-only file has a download address")
+	}
+	if !slices.Equal(content.Read, []string{"post:8723729", "post:8723730"}) {
+		t.Errorf("read = %q", content.Read)
+	}
+	if len(content.Notices) != 1 || content.Notices[0].Title != "중간고사 안내" || content.Notices[0].Posted.Format("2006-01-02") != "2026-04-15" {
+		t.Errorf("notices = %+v", content.Notices)
+	}
+	if len(content.Deadlines) != 2 || content.Deadlines[0].Kind != lms.KindAssignment || content.Deadlines[1].Kind != lms.KindExam ||
+		content.Deadlines[0].Due.Format("2006-01-02 15:04") != "2026-04-20 23:59" {
+		t.Errorf("deadlines = %+v", content.Deadlines)
+	}
+
+	d, err := c.Download(ctx, content.Files[0].URL, 1<<20)
+	if err != nil || d.Name != "1주차.pdf" || string(d.Data) != "%PDF-1.4 week1" {
+		t.Errorf("Download = %+v, %v", d, err)
+	}
+	if _, err := c.Download(ctx, content.Files[0].URL, 4); !errors.Is(err, lms.ErrTooLarge) {
+		t.Errorf("Download over the limit = %v", err)
+	}
+
+	// Posts read before are not opened again.
+	site.Reset()
+	again, err := a.Content(ctx, courses[0], func(key string) bool { return slices.Contains(content.Read, key) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Files) != 0 || site.Count("POST", "/ilos/cls/st/board/open_material_view_pop.acl") != 0 {
+		t.Errorf("posts read before were read again: %d files", len(again.Files))
+	}
+
+	for _, r := range site.Requests() {
+		if strings.Contains(r, "online_view") || strings.Contains(r, "logout") {
+			t.Errorf("request %q was sent", r)
+		}
+	}
+
+	// A session the site ended.
+	site.Session = "other"
+	if err := a.Check(ctx); !errors.Is(err, lms.ErrSession) {
+		t.Errorf("Check after the session ended = %v", err)
+	}
+	if _, err := a.Content(ctx, courses[0], func(string) bool { return false }); !errors.Is(err, lms.ErrSession) {
+		t.Errorf("Content after the session ended = %v", err)
+	}
+}

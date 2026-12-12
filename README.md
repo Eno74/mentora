@@ -21,6 +21,7 @@
 | 플래너: 내 시간·목표, 오늘 할 일, 다시 짜기, 주·월 캘린더, .ics 내보내기 | ○ | ○ |
 | 위젯용 최근 노트 API(`docs/widget-api.md`) | ○ | |
 | Google 드라이브 동기화(`drive.file`) | | 선택 |
+| 학교 LMS 연결(서버가 학교 로그인 세션을 암호화해 보관, 6시간마다 새 것만): 과목별 자료 가져오기, 마감·시험은 승인해서 플래너로, 공지, 강의 자막 → 녹취 | ○ | |
 
 - 제공자: DeepSeek, Deploy, Anthropic, OpenAI, OpenRouter. 사용자가 제공자와 모델 ID를 고르고 자기 키를 쓴다. 자동 재시도는 없고, 실패한 작업은 사유를 보여 주고 사용자가 다시 실행한다.
 - 자료가 모델 컨텍스트보다 길면 자르지 않고 나눠 요약한 뒤 합친다.
@@ -198,6 +199,7 @@ deploy/podman/deploy.sh study --rollback   # 직전 이미지로 되돌림
 | `internal/study` | 학습 기능: 키, 과목·자료, 작업 종류, 자료 나누기, 작업 실행, 과목 정보(강의계획서 읽기·변경 제안·에타 시간표), 플래너, .ics. `store`는 스키마와 저장소(스키마 변경은 `store/migrations/NNN_*.sql`에 새 번호로 더한다), `planner`는 계획의 날짜 계산 |
 | `internal/study/web` | HTTP: Google 로그인, 세션, CSRF, JSON API, 위젯, 화면 파일. 앱 백엔드용 데스크톱 모드 |
 | `internal/desktop` | 앱 전용: 자격 증명 관리자, Google 드라이브 연결과 동기화(`gdrive`) |
+| `internal/lms` | 학교 LMS 읽기: 읽기 전용 HTTP 클라이언트(학교 호스트에만 GET, 행동 주소 차단, 공개 주소만, 요청 간격), 학교 계정 로그인, ILOS·Canvas 어댑터, 레시피와 레시피를 배우는 에이전트. `lmstest`는 테스트용 가짜 LMS. 연결·동기화·암호화 보관은 `internal/study/lms*.go` |
 | `web/` | 화면 |
 | `desktop/` | Tauri 2 앱 껍데기, 설치 파일 빌드 |
 | `deploy/podman/` | 컨테이너 이미지, Quadlet 유닛, 배포 스크립트, apps 계정 egress 규칙 |

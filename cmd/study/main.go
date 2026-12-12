@@ -84,7 +84,7 @@ func run() error {
 		return fmt.Errorf("open materials directory: %w", err)
 	}
 	list, build := providerSet()
-	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build, Everytime: everytimeClient()}
+	svc := &study.Service{Store: st, Queue: jobs, Box: box, Files: files, Providers: list, NewProvider: build, Everytime: everytimeClient(), LMS: lmsConfig()}
 	server, err := web.New(web.Config{
 		PublicURL: os.Getenv("STUDY_PUBLIC_URL"),
 		Google:    google,
@@ -99,6 +99,7 @@ func run() error {
 	defer stop()
 	queueDone := make(chan error, 1)
 	go func() { queueDone <- jobs.Run(ctx, svc.Handlers()) }()
+	go svc.RunLMSSchedule(ctx)
 
 	// An upload may take minutes on a slow link, and its answer waits for the
 	// text extraction; the header timeout still stops idle connections.
