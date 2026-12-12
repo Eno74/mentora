@@ -2,7 +2,7 @@
 // above them and the semester the course is in. Pure, so the page only draws it.
 import { addDays, daysBetween } from './dates.ts';
 import { isActive } from './messages.ts';
-import type { CourseEvent, CourseHomeDetail, Job, LmsVideo, Material, Transcript } from './model.ts';
+import type { CourseEvent, CourseHomeDetail, Job, LmsVideo, Material, Transcript, WeekPages } from './model.ts';
 
 /** What the filter chips pick: an item's types. A material with a lecture note is also a note, with a transcript also a transcript. */
 export type ItemType = 'material' | 'note' | 'transcript' | 'assignment' | 'exam' | 'video';
@@ -30,6 +30,8 @@ export type BoardItem =
       studied: boolean;
       types: ItemType[];
       active: boolean;
+      /** The pages of the material the week went through, when it runs over several weeks. */
+      pages?: WeekPages;
     }
   | { kind: 'summary'; key: string; job: Job; types: ItemType[]; active: boolean }
   | { kind: 'event'; key: string; event: CourseEvent; done: boolean; types: ItemType[]; active: boolean }
@@ -56,14 +58,16 @@ function eventType(e: CourseEvent): ItemType[] {
 /**
  * The course's weeks in order, each with its materials, the summary notes made from them, the events dated in it and
  * the school LMS's online lectures of that week, and a last section (week 0) with what no week holds. Weeks with
- * nothing in them are kept: the syllabus names them. A week the table lacks but an online lecture names is added.
+ * nothing in them are kept: the syllabus names them. A week the table lacks but an online lecture names is added. A
+ * lecture PDF that runs over several weeks is in each week it has pages in, with those pages, and only there.
  */
 export function boardSections(course: CourseHomeDetail): BoardSection[] {
   const studied = new Set(course.marks.materials);
   const done = new Set(course.marks.events);
   const byId = new Map(course.material_list.map((m) => [m.id, m]));
 
-  const materialItem = (m: Material, week: number): BoardItem => {
+  const split = new Set(course.week_pages.map((p) => p.material_id));
+  const materialItem = (m: Material, week: number, pages?: WeekPages): BoardItem => {
     const note = course.jobs.find((j) => j.kind === 'lecture_note' && j.material_ids[0] === m.id);
     const ts = course.transcripts.filter((t) => t.materials.some((tm) => tm.id === m.id));
     const types: ItemType[] = ['material'];
@@ -72,7 +76,17 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
     const active =
       (note !== undefined && isActive(note)) ||
       course.jobs.some((j) => j.kind === 'transcript_map' && isActive(j) && ts.some((t) => t.job_id === j.id));
-    return { kind: 'material', key: `${week}:m${m.id}`, material: m, note, transcripts: ts, studied: studied.has(m.id), types, active };
+    return {
+      kind: 'material',
+      key: `${week}:m${m.id}`,
+      material: m,
+      note,
+      transcripts: ts,
+      studied: studied.has(m.id),
+      types,
+      active,
+      ...(pages ? { pages } : {}),
+    };
   };
   const summaryItem = (j: Job, week: number): BoardItem => ({
     kind: 'summary',
@@ -110,11 +124,14 @@ export function boardSections(course: CourseHomeDetail): BoardSection[] {
   const sections: BoardSection[] = weeks.map((w) => {
     const to = w.date ? addDays(w.date, 6) : '';
     const items: BoardItem[] = [];
-    for (const id of w.material_ids) {
+    const ranges = course.week_pages.filter((p) => p.week === w.week);
+    const ids = [...w.material_ids, ...ranges.map((p) => p.material_id).filter((id) => !w.material_ids.includes(id))];
+    for (const id of ids) {
       const m = byId.get(id);
-      if (!m) continue;
+      const pages = ranges.find((p) => p.material_id === id);
+      if (!m || (split.has(id) && !pages)) continue;
       placedMaterials.add(id);
-      items.push(materialItem(m, w.week));
+      items.push(materialItem(m, w.week, pages));
     }
     for (const j of summaries) {
       if (j.material_ids.some((id) => w.material_ids.includes(id))) {
@@ -186,7 +203,11 @@ export function nextExam(course: CourseHomeDetail, day: string): CourseEvent | u
  * August to January the second; January belongs to the year before.
  */
 export function semesterText(course: CourseHomeDetail, day: string): string {
-  const first = course.weeks.map((w) => w.date).filter(Boolean).sort()[0] ?? day;
+  const first =
+    course.weeks
+      .map((w) => w.date)
+      .filter(Boolean)
+      .sort()[0] ?? day;
   const year = Number(first.slice(0, 4));
   const month = Number(first.slice(5, 7));
   if (month === 1) return `${year - 1}년 2학기`;

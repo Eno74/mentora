@@ -165,6 +165,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/courses/{id}/remarks", s.authed(s.getRemarks))
 	s.inboxRoutes(mux)
 	s.organizeRoutes(mux)
+	s.progressRoutes(mux)
 
 	mux.HandleFunc("GET /api/memories", s.authed(s.listMemories))
 	mux.HandleFunc("POST /api/memories", s.authed(s.addMemory))

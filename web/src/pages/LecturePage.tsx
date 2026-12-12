@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -59,6 +60,7 @@ import {
 import { Splitter } from '../lib/Splitter.tsx';
 import { PanelIcon, SidebarFold, SidebarSlot } from '../lib/shell.tsx';
 import { isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
+import { blocksInPages, rangeLine } from '../lib/weekPages.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
@@ -113,7 +115,7 @@ function pageRemarks(transcripts: readonly Transcript[], materialId: number, fro
  * them (Shift+Tab still moves the focus); a page label in the note opens that page of the PDF. Under them, what the
  * professor said at the page on screen, from the class transcripts. `at` opens a page of the PDF (#/materials/7/12).
  */
-export function LecturePage({ id, config, at }: { id: number; config: Config; at?: number }) {
+export function LecturePage({ id, config, at, week }: { id: number; config: Config; at?: number; week?: number }) {
   const [material, setMaterial] = useState<MaterialDetail | null>(null);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const [note, setNote] = useState<LectureNote | null>(null);
@@ -153,7 +155,14 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const sidebar = useContext(SidebarSlot);
   const fold = useContext(SidebarFold);
 
-  const blocks = note?.blocks ?? noBlocks;
+  // The note of a week (#/materials/7/week/3): only the pages the week went through, and the paragraphs of the note
+  // written from them; a PDF not split over weeks (any more) is shown whole.
+  const range = week === undefined ? undefined : material?.week_pages.find((p) => p.week === week);
+  const { blocks, offset } = useMemo(
+    () => blocksInPages(note?.blocks ?? noBlocks, range?.from ?? 1, range?.to ?? Number.POSITIVE_INFINITY),
+    [note, range?.from, range?.to],
+  );
+  const openAt = at ?? range?.from;
   const split = wide && splitWanted;
   const [state, dispatch] = useReducer(
     (s: LectureState, a: LectureAction) => lectureReducer(blocks, split, s, a),
@@ -237,10 +246,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // The lecture area decides between tabs and side by side by its own width. It exists once the material is loaded.
   const loaded = material !== null;
 
-  // An address with a page (from the course's collection of remarks) opens that page of the PDF.
+  // An address with a page (from the course's collection of remarks) or a week opens that page of the PDF.
   useEffect(() => {
-    if (loaded && at !== undefined) dispatch({ type: 'open-page', page: at });
-  }, [loaded, at]);
+    if (loaded && openAt !== undefined) dispatch({ type: 'open-page', page: openAt });
+  }, [loaded, openAt]);
 
   // Without one, the lecture opens where it was left (kept on the server, so on any device): once the material and
   // its note are read, the PDF goes back to its page and how far down it, the note to its paragraph.
@@ -253,7 +262,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     if (!material || !noteReady || restored.current) return;
     restored.current = true;
     const kept = material.place;
-    if (at !== undefined || !kept) return;
+    if (openAt !== undefined || !kept) return;
     pdfTop.current = { page: kept.page, within: kept.within };
     restoredWithin.current = kept.within;
     if (kept.view === 'split') setSplitWanted(true);
@@ -263,14 +272,15 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       place: kept.block >= 0 ? { block: kept.block, paragraph: kept.paragraph } : null,
       view: kept.view === 'note' ? 'note' : 'pdf',
     });
-  }, [material, noteReady, at]);
+  }, [material, noteReady, openAt]);
 
   // The place is kept a few seconds after the reader stops, and at once as the page is hidden or left.
   const reading = useRef({ page: 1, within: 0, block: -1, paragraph: 0, view: 'pdf' as PlaceView });
   reading.current = {
     page: material?.kind === 'pdf' ? pdfTop.current.page : state.page,
     within: material?.kind === 'pdf' ? pdfTop.current.within : 0,
-    block: state.place?.block ?? -1,
+    // A week's note shows part of the blocks: the place is kept by the note's own count.
+    block: state.place ? state.place.block + offset : -1,
     paragraph: state.place?.paragraph ?? 0,
     view: split ? 'split' : state.view,
   };
@@ -647,6 +657,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           <PageIndex
             material={material}
             blocks={blocks}
+            from={range?.from ?? 1}
+            to={range?.to ?? material.pages}
             page={state.page}
             onOpen={(page) => dispatch({ type: 'open-page', page })}
           />,
@@ -681,6 +693,12 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           </div>
         </div>
         {error && <p className="error">{error}</p>}
+        {range && (
+          <p className="notice">
+            {week}주차 노트: {rangeLine(range)}만 보여 줍니다. <a href={`#/materials/${material.id}`}>전체 보기</a> ·{' '}
+            <a href={`#/courses/${material.course_id}/progress`}>쪽 범위 고치기</a>
+          </p>
+        )}
 
         <div className="lecture-tools">
           <div className="lecture-tabs" role="tablist" aria-label="보기">
@@ -750,6 +768,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               <PdfView
                 materialId={material.id}
                 pages={material.pages}
+                {...(range ? { from: range.from, to: range.to } : {})}
                 page={state.page}
                 within={state.scroll?.pane === 'both' ? restoredWithin.current : 0}
                 scroll={scrollsPane(state, 'pdf') ? (state.scroll?.seq ?? 0) : 0}
@@ -772,7 +791,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                   <button
                     type="button"
                     className="button button-quiet"
-                    disabled={state.page <= 1}
+                    disabled={state.page <= (range?.from ?? 1)}
                     onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
                   >
                     이전 쪽
@@ -780,7 +799,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                   <button
                     type="button"
                     className="button button-quiet"
-                    disabled={state.page >= material.pages}
+                    disabled={state.page >= (range?.to ?? material.pages)}
                     onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
                   >
                     다음 쪽
@@ -937,11 +956,16 @@ function blockLabel(block: NoteBlock): string {
 function PageIndex({
   material,
   blocks,
+  from,
+  to,
   page,
   onOpen,
 }: {
   material: MaterialDetail;
   blocks: readonly NoteBlock[];
+  /** The pages listed: all of them, or those of a week. */
+  from: number;
+  to: number;
   page: number;
   onOpen: (page: number) => void;
 }) {
@@ -964,7 +988,7 @@ function PageIndex({
       <strong className="page-index-name">{material.name}</strong>
       {material.pages > 0 && (
         <ol ref={list}>
-          {Array.from({ length: material.pages }, (_, i) => i + 1).map((p) => (
+          {Array.from({ length: to - from + 1 }, (_, i) => from + i).map((p) => (
             <li key={p}>
               <button type="button" aria-current={p === page ? 'page' : undefined} onClick={() => onOpen(p)}>
                 <span className="page-index-number">{p}</span>

@@ -34,6 +34,7 @@ import type {
   PlannerSettings,
   ReadingPlace,
   PlanProposal,
+  Progress,
   MaterialDetail,
   Memory,
   MemoryInput,
@@ -307,6 +308,28 @@ export const api = {
   placeTranscript: (id: number, provider: string) =>
     json<Transcript>('POST', `/api/transcripts/${id}/place`, { provider }),
   deleteTranscript: (id: number) => send<void>('DELETE', `/api/transcripts/${id}`),
+  /** Has every transcript of the course with paragraphs left placed by the provider's model, one after another. */
+  placeTranscripts: (courseId: number, provider: string) =>
+    json<{ waiting: number }>('POST', `/api/courses/${courseId}/transcripts/place`, { provider }),
+  /** Takes the course's transcripts out of the wait to be placed; the one being placed goes on. */
+  stopPlacing: (courseId: number) => send<void>('DELETE', `/api/courses/${courseId}/transcripts/place`),
+
+  /** The pages each week went through of the course's lecture PDFs, as last worked out. */
+  progress: (courseId: number) => send<Progress>('GET', `/api/courses/${courseId}/progress`),
+  /** Works the pages out again from every transcript, the LMS and the week table; what was set by hand stays. */
+  redoProgress: (courseId: number) => send<Progress>('POST', `/api/courses/${courseId}/progress/redo`),
+  /** Sets the pages of a week by hand; the other weeks are worked out around them. */
+  setWeekPages: (materialId: number, week: number, from: number, to: number) =>
+    json<Progress>('PUT', `/api/materials/${materialId}/weeks/${week}`, { from, to }),
+  /** Hands the pages of a week back to the automatic working out. */
+  clearWeekPages: (materialId: number, week: number) =>
+    send<Progress>('DELETE', `/api/materials/${materialId}/weeks/${week}`),
+  /** until: over the material's weeks up to that week, -1 whole in its week, 0 as the clues say. */
+  splitMaterial: (materialId: number, until: number) =>
+    json<Progress>('PUT', `/api/materials/${materialId}/split`, { until }),
+  /** Has the provider's model compare the topics of the weeks with the pages; its answer is kept as a clue. */
+  askWeekPages: (materialId: number, provider: string) =>
+    json<Progress>('POST', `/api/materials/${materialId}/weeks/ask`, { provider }),
   remarks: (courseId: number) => send<Remarks>('GET', `/api/courses/${courseId}/remarks`),
 
   uploadInbox,

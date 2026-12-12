@@ -153,6 +153,9 @@ func (s *Service) GuessTranscript(ctx context.Context, us *store.UserStore, cour
 	if out.Week > 0 {
 		pdfs := c.weekPDFs[out.Week]
 		out.MaterialIDs = append(out.MaterialIDs, pdfs[:min(len(pdfs), MaxTranscriptMaterials)]...)
+		if c.carried[out.Week] && len(pdfs) > 0 {
+			out.Reason += " · 이 주차 자료가 없어 앞 주차 강의자료에 이어 붙임"
+		}
 	}
 	return out, nil
 }

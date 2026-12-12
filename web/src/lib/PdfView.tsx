@@ -51,6 +51,8 @@ export interface RegionMark {
 export function PdfView({
   materialId,
   pages,
+  from = 1,
+  to = pages,
   page,
   within = 0,
   scroll,
@@ -63,6 +65,9 @@ export function PdfView({
   materialId: number;
   /** Pages of the material, known before the file has loaded, so the column has its length at once. */
   pages: number;
+  /** The pages shown: all of them, or those one week went through. */
+  from?: number;
+  to?: number;
   /** The page to show when `scroll` changes, and how far down it (0 to 1) the top of the pane goes. */
   page: number;
   within?: number;
@@ -164,7 +169,7 @@ export function PdfView({
     const box = pane.current;
     if (!box) return;
     const line = box.scrollTop + box.clientHeight * READ_LINE;
-    let current = 1;
+    let current = from;
     let top: HTMLElement | null = null;
     for (const el of box.querySelectorAll<HTMLElement>('[data-page]')) {
       if (el.offsetTop <= line) current = Number(el.dataset.page);
@@ -181,17 +186,15 @@ export function PdfView({
   return (
     <div className="pdf-pane" ref={pane} onScroll={onScroll}>
       {error && <p className="error">{error}</p>}
-      {Array.from({ length: pages }, (_, i) => (
+      {Array.from({ length: Math.max(0, Math.min(to, pages) - from + 1) }, (_, i) => from + i).map((number) => (
         <PdfPage
-          // A page's number is its identity; the list never reorders.
-          // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          key={i}
+          key={number}
           doc={doc}
-          number={i + 1}
+          number={number}
           ratio={ratio}
           regionMode={regionMode}
           onRegion={onRegion}
-          mark={mark?.page === i + 1 ? mark.box : null}
+          mark={mark?.page === number ? mark.box : null}
           hold={hold}
         />
       ))}

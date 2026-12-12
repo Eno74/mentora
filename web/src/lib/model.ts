@@ -429,6 +429,55 @@ export interface CourseHomeDetail extends CourseDetail {
   last_place: ReadingPlace | null;
   /** Online lectures of the course's weeks in the school LMS: only their titles are read, never their pages. */
   lms_videos: LmsVideo[];
+  /** The pages each week went through of the lecture PDFs that run over several weeks. */
+  week_pages: WeekPages[];
+}
+
+/** What a week's pages were worked out from: the student, the week's class transcript, the LMS, a model, or an estimate. */
+export type PagesBasis = 'user' | 'transcript' | 'lms' | 'model' | 'topic' | 'even';
+
+/**
+ * The pages a week went through of a lecture PDF that runs over several weeks. by: 'user' when the student set them,
+ * which working the pages out again leaves alone. Two weeks may share pages.
+ */
+export interface WeekPages {
+  material_id: number;
+  week: number;
+  from: number;
+  to: number;
+  by: '' | 'user';
+  basis: PagesBasis;
+  reason: string;
+}
+
+/** A lecture PDF of the course and its pages by week; no ranges: whole in its week. */
+export interface ProgressMaterial {
+  id: number;
+  name: string;
+  pages: number;
+  /** The first week of the table that lists it; 0 for none. */
+  week: number;
+  /** The student's word: 0 automatic, -1 whole in its week, N over its weeks up to week N. */
+  split_weeks: number;
+  ranges: WeekPages[];
+}
+
+/** A class transcript as the pages were worked out: its week and whether its pages counted. */
+export interface ProgressTranscript {
+  id: number;
+  name: string;
+  week: number;
+  estimated: boolean;
+  status: 'used' | 'waiting' | 'placing' | 'no_week' | 'no_pages';
+  paragraphs: number;
+  pending: number;
+}
+
+/** The screen checking the pages each week went through. */
+export interface Progress {
+  weeks: InboxWeek[];
+  materials: ProgressMaterial[];
+  transcripts: ProgressTranscript[];
 }
 
 export interface LmsVideo {
@@ -625,6 +674,8 @@ export interface MaterialDetail extends Material {
   place: ReadingPlace | null;
   /** The text of each page of an HWP document, which has no PDF to show; absent for the others. */
   page_texts?: string[];
+  /** The pages of it each week went through, when it runs over several weeks. */
+  week_pages: WeekPages[];
 }
 
 /** What a paragraph of a class transcript is to the material: it explains the page, says what is not in the material, or is about the exam. */
@@ -663,8 +714,8 @@ export interface Transcript {
   /** Of those, the ones the model could not place (its answer was too long even for one); a new run tries them again. */
   failed: number;
   job_id: number;
-  /** 'ready': nothing started yet. */
-  status: JobStatus | 'ready';
+  /** 'ready': nothing started yet; 'waiting': its turn to be placed (transcripts placed one after another) has not come. */
+  status: JobStatus | 'ready' | 'waiting';
   error?: { code: string; message: string };
   provider: string;
   model: string;
