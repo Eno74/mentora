@@ -1,31 +1,15 @@
 name: Desktop
 
-# Builds the Windows installers of the Mentora desktop app (desktop/). A pull
-# request only builds and tests them: code from a branch never becomes a
-# download. A push to main or a manual run also keeps them as an artifact and
-# as a draft GitHub Release, with SHA-256 checksums. Nothing is signed yet:
-# Windows SmartScreen warns on the first start (desktop/README.md).
+# Builds and tests the Windows installers of the Mentora desktop app
+# (desktop/) and keeps them as an artifact with SHA-256 checksums; a run on
+# main also makes them a draft GitHub Release. Nothing is signed yet: Windows
+# SmartScreen warns on the first start (desktop/README.md).
+#
+# The Windows app is on hold (owner decision, 2026-12-12: web only). The
+# workflow runs only by hand (Run workflow), so pushes and pull requests spend
+# no Windows runner minutes.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - desktop/**
-      - web/**
-      - cmd/mentora/**
-      - internal/**
-      - go.mod
-      - go.sum
-      - .github/workflows/desktop.yml
-  pull_request:
-    paths:
-      - desktop/**
-      - web/**
-      - cmd/mentora/**
-      - internal/**
-      - go.mod
-      - go.sum
-      - .github/workflows/desktop.yml
   workflow_dispatch:
 
 permissions:
