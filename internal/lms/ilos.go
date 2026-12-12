@@ -32,7 +32,10 @@ import (
 //	/ilos/cls/st/activity/activity_list.acl       the classroom's weeks ("N주") and what each holds (POST)
 //	/ilos/cls/st/material/lecture_material_view_form.acl  a lecture material of a week, naming its attachments
 //	/ilos/cls/st/report/report_view_form.acl      an assignment: its due date, naming its attachments
-//	/ilos/co/efile_list.acl                       the attachments of a post (POST), with download links
+//	/ilos/cls/st/co/efile_list.acl                the attachments of a post (POST), with download links
+//	                                              (/ilos/co/efile_list.acl on older sites)
+//	/ilos/main/rg/regular_view_plan.acl           the course's syllabus (POST), with the form the
+//	                                              classroom's script sends to its pop-up
 //	/ilos/cls/st/notice/notice_list.acl           the notices (POST)
 //	/ilos/cls/st/notice/notice_view_pop.acl       one notice (POST), naming its attachments
 //	/ilos/mp/todo_list.acl                        the student's open deadlines of all courses (POST)
@@ -43,11 +46,20 @@ import (
 // anything of it is read.
 //
 // The lists are only served to a POST, as the page's own script sends it;
-// those seven paths are the client's readPosts and nothing else is posted.
+// those paths are the client's readPosts and nothing else is posted. A
+// page's script names the request of its attachments (and the classroom's
+// that of the syllabus) with its form; that request is sent as the script
+// writes it.
+//
+// What is written here was checked against eclass.seoultech.ac.kr in
+// December 2026 (study lms-probe): the attachment list's path, the deadline
+// list's goLecture('KJKEY', 'CATEGORY', 'SEQ') and dates without a year
+// ("12월 18일 (금) 23:59").
 // Online lecture pages are never opened: opening one counts as study time.
 // Of a week's videos only the title in the week's list is read.
 type ILOS struct {
-	c *Client
+	c   *Client
+	now func() time.Time // what a date without a year is read near
 
 	todoOnce sync.Once
 	todo     []ilosTodo
@@ -60,7 +72,10 @@ const (
 	ilosRoom         = "/ilos/cls/st/submain/submain_form.acl"
 	ilosMaterialList = "/ilos/cls/st/board/open_material_list.acl"
 	ilosMaterialView = "/ilos/cls/st/board/open_material_view_pop.acl"
-	ilosFileList     = "/ilos/co/efile_list.acl"
+	ilosFileList     = "/ilos/cls/st/co/efile_list.acl"
+	ilosFileListOld  = "/ilos/co/efile_list.acl"
+	ilosPlanPop      = "/ilos/main/rg/regular_view_pop.acl"
+	ilosPlan         = "/ilos/main/rg/regular_view_plan.acl"
 	ilosNoticeList   = "/ilos/cls/st/notice/notice_list.acl"
 	ilosNoticeView   = "/ilos/cls/st/notice/notice_view_pop.acl"
 	ilosTodoList     = "/ilos/mp/todo_list.acl"
@@ -76,10 +91,10 @@ const (
 // serves only that way.
 func NewILOS(c *Client) *ILOS {
 	c.readPosts = map[string]bool{
-		ilosMaterialList: true, ilosMaterialView: true, ilosFileList: true, ilosNoticeList: true, ilosTodoList: true,
-		ilosActivityList: true, ilosNoticeView: true,
+		ilosMaterialList: true, ilosMaterialView: true, ilosFileList: true, ilosFileListOld: true, ilosNoticeList: true,
+		ilosTodoList: true, ilosActivityList: true, ilosNoticeView: true, ilosPlan: true,
 	}
-	return &ILOS{c: c}
+	return &ILOS{c: c, now: time.Now}
 }
 
 // IsILOS says whether an address is of an ILOS site.
@@ -262,9 +277,51 @@ func (a *ILOS) enter(ctx context.Context, kj string) (*Page, error) {
 var (
 	ilosMaterialGroup = regexp.MustCompile(`open_material_list_form\.acl\?[^"'\s]*ARTL_GRP_ID=(\d+)`)
 	ilosViewPop       = regexp.MustCompile(`(?:material|notice)ViewPop\(\s*['"]?(\d+)`)
-	ilosFileParams    = regexp.MustCompile(`(?s)url\s*:\s*["']/ilos/co/efile_list\.acl["'].*?data\s*:\s*\{(.*?)\}`)
+	ilosAjax          = regexp.MustCompile(`\$\.ajax\(`)
+	ilosAjaxURL       = regexp.MustCompile(`url\s*:\s*["'](/ilos/[\w/]+\.acl)["']`)
+	ilosAjaxData      = regexp.MustCompile(`(?s)data\s*:\s*\{(.*?)\}`)
+	ilosAjaxTarget    = regexp.MustCompile(`\$\(\s*["']#([\w-]+)["']\s*\)\s*\.\s*(?:append|html)\s*\(`)
 	ilosJSPair        = regexp.MustCompile(`(\w+)\s*:\s*["']([^"']*)["']`)
 )
+
+// ilosCall is a request a page's script sends with $.ajax: its path, the
+// form of the values it writes out (a value the script names by a variable
+// is left out), and the element its answer goes into ("" when not seen).
+type ilosCall struct {
+	path   string
+	form   url.Values
+	target string
+}
+
+// ilosCalls are the $.ajax requests of a page's scripts.
+func ilosCalls(body []byte) []ilosCall {
+	var out []ilosCall
+	at := ilosAjax.FindAllIndex(body, -1)
+	for i, loc := range at {
+		end := len(body)
+		if i+1 < len(at) {
+			end = at[i+1][0]
+		}
+		block := body[loc[0]:end]
+		u := ilosAjaxURL.FindSubmatch(block)
+		if u == nil {
+			continue
+		}
+		call := ilosCall{path: string(u[1]), form: url.Values{}}
+		if d := ilosAjaxData.FindSubmatch(block); d != nil {
+			for _, pair := range ilosJSPair.FindAllSubmatch(d[1], -1) {
+				if string(pair[1]) != "encoding" {
+					call.form.Set(string(pair[1]), string(pair[2]))
+				}
+			}
+		}
+		if t := ilosAjaxTarget.FindSubmatch(block); t != nil {
+			call.target = string(t[1])
+		}
+		out = append(out, call)
+	}
+	return out
+}
 
 var (
 	ilosRoomKeyJS = regexp.MustCompile(`\b(?:_?KJKEY|ky)\s*[:=]\s*["']([A-Za-z0-9_-]+)["']`)
@@ -343,6 +400,7 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 	if err := ilosCheckRoom(room, course); err != nil {
 		return out, err
 	}
+	out.step("classroom", 1)
 	home := a.c.Base().ResolveReference(&url.URL{Path: ilosMain}).String()
 
 	if m := ilosMaterialGroup.FindStringSubmatch(string(room.Body)); m != nil {
@@ -357,7 +415,8 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 		if err != nil {
 			return out, err
 		}
-		failed := 0
+		out.step("board_posts", len(posts))
+		opened, failed := 0, 0
 		for _, post := range posts {
 			key := "post:" + post.id
 			if read(key) {
@@ -372,6 +431,7 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 				failed++
 				continue
 			}
+			opened++
 			week := weekOf(ilosTitleWeek, post.title)
 			for _, f := range files {
 				f.ViewURL, f.Week = home, week
@@ -379,9 +439,21 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 			}
 			out.Read = append(out.Read, key)
 		}
+		out.step("opened", opened)
+		if failed > 0 {
+			out.step("open_failed", failed)
+		}
 		if failed > 0 && failed == len(posts) {
 			return out, fmt.Errorf("%w: no post of the material board opened", ErrBroken)
 		}
+	}
+
+	// The syllabus is read every time: a changed one is the student's to
+	// look at again.
+	if plan, err := a.syllabus(ctx, room); fatal(ctx, err) {
+		return out, err
+	} else if err == nil {
+		out.Syllabus = plan
 	}
 
 	// The weeks, notices and deadlines are extras: a course without them,
@@ -396,6 +468,7 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 	}
 	if err == nil {
 		posts, _ := ilosPostsOf(notices.Body)
+		out.step("notices", len(posts))
 		for _, p := range posts {
 			out.Notices = append(out.Notices, Notice{ID: p.id, Title: p.title, Posted: p.date, URL: home})
 			// A notice is opened once, for its attachments.
@@ -436,6 +509,44 @@ func (a *ILOS) Content(ctx context.Context, course Course, read func(string) boo
 		out.Deadlines = append(out.Deadlines, Deadline{ID: t.id, Kind: t.kind, Title: t.title, Due: t.due, URL: home})
 	}
 	return out, nil
+}
+
+// syllabus reads the course's syllabus as lines of text: the classroom's
+// script names the pop-up's form, and the pop-up asks the plan with the same
+// form. "" when the classroom names none.
+func (a *ILOS) syllabus(ctx context.Context, room *Page) (string, error) {
+	for _, call := range ilosCalls(room.Body) {
+		if call.path != ilosPlanPop || call.form.Get("KJKEY") == "" {
+			continue
+		}
+		p, err := a.post(ctx, ilosPlan, call.form)
+		if err != nil {
+			return "", err
+		}
+		return ilosPlanText(p.Body)
+	}
+	return "", nil
+}
+
+// ilosPlanText is the text of a syllabus page, a line per row and cell,
+// without the page's buttons and scripts; "" when it holds next to nothing.
+func ilosPlanText(body []byte) (string, error) {
+	doc, err := parseHTML(body)
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	for _, l := range linesOf(doc) {
+		if l == "강의계획서 상세보기" {
+			continue
+		}
+		lines = append(lines, l)
+	}
+	text := strings.Join(lines, "\n")
+	if len([]rune(text)) < 40 {
+		return "", nil
+	}
+	return clip(text, MaxSyllabus), nil
 }
 
 // withView sets the address where a person opens each file: the LMS's
@@ -542,6 +653,8 @@ func (a *ILOS) weeks(ctx context.Context, out *Content, read func(string) bool, 
 	if err != nil {
 		return nil
 	}
+	out.step("week_items", len(items))
+	now := a.now()
 	for _, it := range items {
 		key := it.menu + ":" + it.id
 		var view *Page
@@ -555,7 +668,7 @@ func (a *ILOS) weeks(ctx context.Context, out *Content, read func(string) bool, 
 			}
 			view, err = a.view(ctx, ilosLectureItem, url.Values{"ARTL_NUM": {it.id}})
 		case KindAssignment, KindExam, KindQuiz, KindOther:
-			due, dated := lastTime(it.info)
+			due, dated := dueOf(it.info, now)
 			if dated {
 				out.Deadlines = append(out.Deadlines, Deadline{ID: key, Kind: it.kind, Title: it.title, Due: due, URL: home})
 			}
@@ -564,7 +677,7 @@ func (a *ILOS) weeks(ctx context.Context, out *Content, read func(string) bool, 
 			}
 			view, err = a.view(ctx, ilosReportView, url.Values{"RT_SEQ": {it.id}})
 			if err == nil && !dated {
-				if due, ok := ilosViewDue(view.Body); ok {
+				if due, ok := ilosViewDue(view.Body, now); ok {
 					out.Deadlines = append(out.Deadlines, Deadline{ID: key, Kind: it.kind, Title: it.title, Due: due, URL: home})
 				}
 			}
@@ -589,7 +702,7 @@ func (a *ILOS) weeks(ctx context.Context, out *Content, read func(string) bool, 
 
 // ilosViewDue reads the due date of an assignment's page: the row whose
 // heading says 마감 (마감일, 제출 마감).
-func ilosViewDue(body []byte) (time.Time, bool) {
+func ilosViewDue(body []byte, now time.Time) (time.Time, bool) {
 	doc, err := parseHTML(body)
 	if err != nil {
 		return time.Time{}, false
@@ -597,7 +710,7 @@ func ilosViewDue(body []byte) (time.Time, bool) {
 	for _, th := range findAll(doc, func(n *html.Node) bool { return n.Data == "th" && strings.Contains(textOf(n), "마감") }) {
 		for td := th.NextSibling; td != nil; td = td.NextSibling {
 			if td.Type == html.ElementNode && td.Data == "td" {
-				return lastTime(textOf(td))
+				return dueOf(textOf(td), now)
 			}
 		}
 	}
@@ -666,22 +779,14 @@ func (a *ILOS) postFiles(ctx context.Context, group, post string) ([]File, error
 }
 
 // attachmentsOf reads the attachments a post's page names: its script asks
-// efile_list.acl for them by the post's CONTENT_SEQ. A script naming
-// CONTENT_SEQ by a variable (an assignment's own submission) is left out.
+// efile_list.acl for them by the post's CONTENT_SEQ and puts the answer in
+// #tbody_file. The lists of the student's own (an assignment's submission,
+// named by a variable; the feedback on it, put elsewhere) are left out.
 // Each file's ID starts with prefix.
 func (a *ILOS) attachmentsOf(ctx context.Context, view *Page, prefix string, week int) ([]File, error) {
 	var files []File
-	for _, m := range ilosFileParams.FindAllStringSubmatch(string(view.Body), -1) {
-		form := url.Values{}
-		for _, pair := range ilosJSPair.FindAllStringSubmatch(m[1], -1) {
-			if pair[1] != "encoding" {
-				form.Set(pair[1], pair[2])
-			}
-		}
-		if form.Get("CONTENT_SEQ") == "" {
-			continue
-		}
-		list, err := a.post(ctx, ilosFileList, form)
+	for _, call := range ilosFileCalls(view.Body) {
+		list, err := a.post(ctx, call.path, call.form)
 		if err != nil {
 			return nil, err
 		}
@@ -695,6 +800,19 @@ func (a *ILOS) attachmentsOf(ctx context.Context, view *Page, prefix string, wee
 		files = append(files, found...)
 	}
 	return files, nil
+}
+
+// ilosFileCalls are the requests of a post's page for its own attachments.
+func ilosFileCalls(body []byte) []ilosCall {
+	var out []ilosCall
+	for _, call := range ilosCalls(body) {
+		if call.path != ilosFileList && call.path != ilosFileListOld || call.form.Get("CONTENT_SEQ") == "" ||
+			call.target != "" && call.target != "tbody_file" {
+			continue
+		}
+		out = append(out, call)
+	}
+	return out
 }
 
 // ilosAttachments reads an attachment list: <ul class="attach_list"><li>
@@ -765,7 +883,7 @@ func (a *ILOS) todos(ctx context.Context) ([]ilosTodo, error) {
 			a.todoErr = err
 			return
 		}
-		a.todo, a.todoErr = ilosTodos(p.Body)
+		a.todo, a.todoErr = ilosTodos(p.Body, a.now())
 	})
 	if errors.Is(a.todoErr, context.Canceled) {
 		return nil, a.todoErr
@@ -773,32 +891,57 @@ func (a *ILOS) todos(ctx context.Context) ([]ilosTodo, error) {
 	return a.todo, a.todoErr
 }
 
-// ilosTodos reads the deadline list: div.todo_wrap with .todo_title,
-// .todo_subjt (the course), .todo_date, and goLecture('KJKEY', 'SEQ',
-// 'CATEGORY') naming the course and what it is. Online lectures to watch are
-// left out: they are not dates to plan for.
-func ilosTodos(body []byte) ([]ilosTodo, error) {
+// ilosTodoLabel is the kind a deadline's title starts with ("[과제] ...").
+var ilosTodoLabel = regexp.MustCompile(`^\[[^\]]{1,10}\]\s*`)
+
+// ilosTodos reads the deadline list: a.todo_wrap (data-kj the course,
+// data-id what it is) with .todo_title, .todo_subjt (the course's name),
+// .todo_date, and goLecture('KJKEY', 'CATEGORY', 'SEQ') in its href or
+// onclick (an older list writes 'SEQ' before 'CATEGORY'). Online lectures to
+// watch are left out: they are not dates to plan for. A date without a year
+// is the one nearest now.
+func ilosTodos(body []byte, now time.Time) ([]ilosTodo, error) {
 	doc, err := parseHTML(body)
 	if err != nil {
 		return nil, err
 	}
 	var out []ilosTodo
 	for _, n := range findAll(doc, byClass("todo_wrap")) {
-		t := ilosTodo{title: childText(n, "todo_title"), course: childText(n, "todo_subjt")}
-		call := attr(n, "onclick")
+		t := ilosTodo{title: ilosTodoLabel.ReplaceAllString(childText(n, "todo_title"), ""), course: childText(n, "todo_subjt")}
+		calls := func(m *html.Node) string {
+			for _, k := range []string{"onclick", "href"} {
+				if v := attr(m, k); strings.Contains(v, "goLecture") {
+					return v
+				}
+			}
+			return ""
+		}
+		call := calls(n)
 		if call == "" {
-			if m := findFirst(n, func(m *html.Node) bool { return strings.Contains(attr(m, "onclick"), "goLecture") }); m != nil {
-				call = attr(m, "onclick")
+			if m := findFirst(n, func(m *html.Node) bool { return calls(m) != "" }); m != nil {
+				call = calls(m)
 			}
 		}
-		category := ""
+		category := attr(n, "data-id")
+		t.kj = attr(n, "data-kj")
 		if m := ilosGoLecture.FindStringSubmatch(call); m != nil {
-			t.kj, t.id, category = m[1], m[2], m[3]
+			if t.kj == "" {
+				t.kj = m[1]
+			}
+			for _, arg := range m[2:] {
+				switch {
+				case arg == "":
+				case strings.Trim(arg, "0123456789") == "":
+					t.id = arg
+				case category == "":
+					category = arg
+				}
+			}
 		}
-		if g := findFirst(n, func(m *html.Node) bool { return strings.HasPrefix(attr(m, "id"), "gubun_") }); g != nil && category == "" {
+		if g := findFirst(n, func(m *html.Node) bool { return strings.Contains(attr(m, "id"), "gubun_") }); g != nil && category == "" {
 			category = attr(g, "value")
 		}
-		if k := findFirst(n, func(m *html.Node) bool { return strings.HasPrefix(attr(m, "id"), "kj_") }); k != nil && t.kj == "" {
+		if k := findFirst(n, func(m *html.Node) bool { return strings.Contains(attr(m, "id"), "kj_") }); k != nil && t.kj == "" {
 			t.kj = attr(k, "value")
 		}
 		category = strings.ToLower(category)
@@ -810,12 +953,14 @@ func ilosTodos(body []byte) ([]ilosTodo, error) {
 			if strings.Contains(category, "quiz") || strings.Contains(t.title, "퀴즈") {
 				t.kind = KindQuiz
 			}
+		case strings.Contains(category, "survey"), strings.Contains(category, "research"), strings.Contains(category, "poll"):
+			t.kind = KindOther
 		default:
 			continue
 		}
 		dates := findAll(n, byClass("todo_date"))
 		for i := len(dates) - 1; i >= 0; i-- {
-			if due, ok := ParseTime(textOf(dates[i])); ok {
+			if due, ok := dueOf(textOf(dates[i]), now); ok {
 				t.due = due
 				break
 			}

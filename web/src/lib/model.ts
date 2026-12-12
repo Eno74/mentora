@@ -220,6 +220,27 @@ export interface LmsStatus {
   captions: LmsItem[];
 }
 
+/** A run of the LMS's read (internal/study/store/lms_log.go): a scan, a sync or a learning run, and its steps. */
+export interface LmsRun {
+  id: number;
+  kind: 'scan' | 'sync' | 'learn';
+  started_at: number;
+  /** 0 while it runs. */
+  ended_at: number;
+  /** Code of the failure that ended it. */
+  problem?: string;
+  lines: LmsRunLine[];
+}
+
+/** A step of a run: a code, a count and a code of detail (a reason), of a course (its LMS name) or of the run. */
+export interface LmsRunLine {
+  at: number;
+  course?: string;
+  step: string;
+  n?: number;
+  detail?: string;
+}
+
 /** A school account for one sign-in. */
 export interface LmsAccount {
   username: string;

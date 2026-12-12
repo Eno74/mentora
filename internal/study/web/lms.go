@@ -17,6 +17,7 @@ import (
 
 func (s *Server) lmsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/lms", s.authed(s.lmsStatus))
+	mux.HandleFunc("GET /api/lms/runs", s.authed(s.lmsRuns))
 	mux.HandleFunc("POST /api/lms/connect", s.authed(s.lmsConnect))
 	mux.HandleFunc("POST /api/lms/login", s.authed(s.lmsLogin))
 	mux.HandleFunc("POST /api/lms/cancel", s.authed(s.lmsDo(s.svc.CancelLMS)))
@@ -49,6 +50,17 @@ func (s *Server) lmsStatus(w http.ResponseWriter, r *http.Request, a account) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+// lmsRuns answers the log of the last runs of the LMS's read, the newest
+// first: {"runs": [...]}.
+func (s *Server) lmsRuns(w http.ResponseWriter, r *http.Request, a account) {
+	runs, err := s.svc.LMSRuns(r.Context(), a.us)
+	if err != nil {
+		lmsFail(w, "runs", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
 // lmsDo runs an action that takes nothing, then answers the status.

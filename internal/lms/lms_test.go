@@ -173,6 +173,7 @@ func ilosSite() *lmstest.ILOS {
 func classroomSite() *lmstest.ILOS {
 	return lmstest.NewILOS([]lmstest.ILOSCourse{
 		{KJ: "A20263109829011001", Name: "자료구조", Code: "109829-01",
+			Syllabus: [][2]string{{"교과목명", "자료구조"}, {"과목개요", "스택, 큐, 트리와 그래프를 배운다."}, {"8주", "중간고사"}},
 			Weeks: []lmstest.ILOSWeek{
 				{Week: 1, Activities: []lmstest.ILOSActivity{
 					{Menu: "lecture_material", ID: "701", Title: "1주 강의노트", Info: "2026.03.02 ~ 2026.03.08",
@@ -245,6 +246,9 @@ func TestILOSClassroom(t *testing.T) {
 	}
 	if !slices.Equal(content.Read, []string{"lecture_material:701", "report:501", "report:502", "notice:9001"}) {
 		t.Errorf("read = %q", content.Read)
+	}
+	if want := "교과목명\n자료구조\n과목개요\n스택, 큐, 트리와 그래프를 배운다.\n8주\n중간고사"; content.Syllabus != want {
+		t.Errorf("syllabus = %q, want %q", content.Syllabus, want)
 	}
 
 	// The next course: the session's current course is now that one, and

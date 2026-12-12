@@ -9,13 +9,16 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
+	"harness/internal/llm"
 	"harness/internal/lms"
 	"harness/internal/study/store"
 )
@@ -94,6 +97,12 @@ func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStat
 	def := defaultLMSSchedule()
 	st := LMSStatus{Available: s.Box != nil, SyncWeekday: def.Weekday, SyncTime: dayClock(def.Minute), TimeZone: def.Zone,
 		Courses: []LMSCourseView{}, Deadlines: []LMSItemView{}, Notices: []LMSItemView{}, Links: []LMSItemView{}, Captions: []LMSItemView{}}
+	// The job first: a job that ends after the connection was read would
+	// leave the outcome of the run before it on a status that is not busy.
+	job, busy, err := s.lmsRunning(ctx, us)
+	if err != nil {
+		return st, err
+	}
 	c, err := us.LMSConnection(ctx)
 	if errors.Is(err, store.ErrNotFound) {
 		return st, nil
@@ -117,9 +126,7 @@ func (s *Service) LMSStatusOf(ctx context.Context, us *store.UserStore) (LMSStat
 	if st.Problem == "canceled" {
 		st.Problem = ""
 	}
-	if job, busy, err := s.lmsRunning(ctx, us); err != nil {
-		return st, err
-	} else if busy {
+	if busy {
 		st.Busy, st.Done, st.Total = strings.TrimPrefix(job.Kind, "lms_"), c.Done, c.Total
 		st.Problem = ""
 	}
@@ -204,6 +211,8 @@ func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) er
 	if err := us.ListLMSCourses(ctx, rows); err != nil {
 		return err
 	}
+	runLog := lmsLogOf(ctx)
+	runLog.line(ctx, "", "courses", len(list), "")
 	var first error
 	for i, c := range list {
 		progress(ctx, us, i, len(list))
@@ -211,7 +220,12 @@ func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) er
 		if err != nil {
 			return err
 		}
+		runLog.line(ctx, c.Name, "course", 0, "")
 		content, err := r.adapter.Content(ctx, c, func(k string) bool { return read[k] })
+		logContent(ctx, runLog, c.Name, content)
+		if err != nil {
+			runLog.line(ctx, c.Name, "course_failed", 0, LMSCode(err))
+		}
 		if err := lmsCourseOutcome(ctx, us, c.ID, err); err != nil {
 			if lmsStops(ctx, err) {
 				return err
@@ -225,6 +239,20 @@ func (s *Service) lmsScan(ctx context.Context, us *store.UserStore, _ lmsJob) er
 	}
 	progress(ctx, us, len(list), len(list))
 	return first
+}
+
+// logContent writes what a read of a course found to the run's log.
+func logContent(ctx context.Context, l *lmsLog, course string, content lms.Content) {
+	for _, st := range content.Steps {
+		l.line(ctx, course, st.What, st.N, "")
+	}
+	l.line(ctx, course, "files_found", len(content.Files), "")
+	if len(content.Deadlines) > 0 {
+		l.line(ctx, course, "deadlines_found", len(content.Deadlines), "")
+	}
+	if len(content.Videos) > 0 {
+		l.line(ctx, course, "videos", len(content.Videos), "")
+	}
 }
 
 // lmsCourseOutcome keeps how the read of one course went, beside the
@@ -282,12 +310,19 @@ func (s *Service) lmsSync(ctx context.Context, us *store.UserStore, _ lmsJob) er
 		return err
 	}
 	budget := lmsFilesPerSync
+	runLog := lmsLogOf(ctx)
+	runLog.line(ctx, "", "courses", len(courses), "")
 	var first error
 	// One course after another: an LMS session has one current course
 	// (ILOS), and a course's files are downloaded before the next is entered.
 	for i, c := range courses {
 		progress(ctx, us, i, len(courses))
-		if err := lmsCourseOutcome(ctx, us, c.ID, s.syncLMSCourse(ctx, us, r, c, &budget)); err != nil {
+		runLog.line(ctx, c.Name, "course", 0, "")
+		err := s.syncLMSCourse(ctx, us, r, c, &budget)
+		if err != nil {
+			runLog.line(ctx, c.Name, "course_failed", 0, LMSCode(err))
+		}
+		if err := lmsCourseOutcome(ctx, us, c.ID, err); err != nil {
 			if lmsStops(ctx, err) {
 				return err
 			}
@@ -308,18 +343,34 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 	if err != nil {
 		return err
 	}
+	runLog := lmsLogOf(ctx)
 	content, err := r.adapter.Content(ctx, lms.Course{ID: c.ID, Name: c.Name, Code: c.Code, Professor: c.Professor}, func(k string) bool { return read[k] })
+	logContent(ctx, runLog, c.Name, content)
 	if err != nil {
 		return err
 	}
 	if err := recordLMSFiles(ctx, us, c.ID, content); err != nil {
 		return err
 	}
-	if err := s.importLMSFiles(ctx, us, r.client, c.ID, courseID, budget); err != nil {
+	var tally lmsTally
+	err = s.importLMSFiles(ctx, us, r.client, c.ID, courseID, budget, &tally)
+	tally.log(ctx, runLog, c.Name)
+	if err != nil {
 		return err
 	}
-	if err := recordLMSDeadlines(ctx, us, c.ID, content.Deadlines); err != nil {
+	added, err := recordLMSDeadlines(ctx, us, c.ID, content.Deadlines)
+	if err != nil {
 		return err
+	}
+	if len(content.Deadlines) > 0 {
+		runLog.line(ctx, c.Name, "deadlines_new", added, "")
+	}
+	if content.Syllabus != "" {
+		outcome, err := s.takeLMSSyllabus(ctx, us, r, c.ID, courseID, content.Syllabus, read)
+		if err != nil {
+			return err
+		}
+		runLog.line(ctx, c.Name, "syllabus", 0, outcome)
 	}
 	for _, n := range content.Notices {
 		at := ""
@@ -453,6 +504,83 @@ func (s *Service) linkLMSCourse(ctx context.Context, us *store.UserStore, c stor
 	return id, us.LinkLMSCourse(ctx, c.ID, id)
 }
 
+// lmsTally counts what became of a course's files in a sync, for its log.
+type lmsTally struct {
+	taken, duplicate, waiting int
+	links                     map[string]int // by reason
+}
+
+func (t *lmsTally) link(reason string) {
+	if t.links == nil {
+		t.links = map[string]int{}
+	}
+	t.links[reason]++
+}
+
+func (t *lmsTally) log(ctx context.Context, l *lmsLog, course string) {
+	if t.taken > 0 {
+		l.line(ctx, course, "files_taken", t.taken, "")
+	}
+	if t.duplicate > 0 {
+		l.line(ctx, course, "files_duplicate", t.duplicate, "")
+	}
+	for _, reason := range slices.Sorted(maps.Keys(t.links)) {
+		l.line(ctx, course, "files_link", t.links[reason], reason)
+	}
+	if t.waiting > 0 {
+		l.line(ctx, course, "files_waiting", t.waiting, "")
+	}
+}
+
+// takeLMSSyllabus hands a course's syllabus, read from the LMS, to the
+// syllabus import: it is kept as an upload of the course and read with the
+// student's model into a proposal the student checks (an existing syllabus
+// is not overwritten; its changed dates wait as changes). A syllabus is
+// taken once per content; it returns what happened as a code for the log:
+// "same" (taken before), "queued", "no_key" (no model to read it; tried
+// again next time), "busy" (too many jobs; next time).
+func (s *Service) takeLMSSyllabus(ctx context.Context, us *store.UserStore, r *lmsReader, course string, courseID int64, text string, read map[string]bool) (string, error) {
+	sum := sha256.Sum256([]byte(text))
+	key := "syllabus:" + hex.EncodeToString(sum[:8])
+	if read[key] {
+		return "same", nil
+	}
+	keys, err := us.Keys(ctx)
+	if err != nil {
+		return "", err
+	}
+	provider := ""
+	for _, k := range keys {
+		if _, ok := s.provider(k.Provider); ok {
+			provider = k.Provider
+			break
+		}
+	}
+	if provider == "" {
+		return "no_key", nil
+	}
+	im, err := us.AddImport(ctx, courseID, store.Import{Name: "학교 LMS 강의계획서.txt", Kind: "text", Text: text, Tokens: llm.EstimateTokens(text)})
+	if err != nil {
+		return "", storeError(err)
+	}
+	zone, err := time.LoadLocation(r.conn.Schedule.Zone)
+	if err != nil {
+		zone = lms.Seoul
+	}
+	if _, err := s.StartExtract(ctx, us, courseID, im.ID, provider, time.Now().In(zone).Format("2006-01-02")); err != nil {
+		// The syllabus waits for the next sync; the course's files do not.
+		var p *Problem
+		if errors.As(err, &p) {
+			if p.Code == "too_many_jobs" {
+				return "busy", nil
+			}
+			return p.Code, nil
+		}
+		return "", err
+	}
+	return "queued", us.AddLMSRead(ctx, course, key)
+}
+
 // unsupportedLMSFile are kinds of file a material cannot be; they stay links
 // and are not downloaded.
 var unsupportedLMSFile = map[string]bool{
@@ -462,14 +590,22 @@ var unsupportedLMSFile = map[string]bool{
 }
 
 // importLMSFiles takes the course's files not taken yet, while the budget
-// lasts.
-func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, client *lms.Client, course string, courseID int64, budget *int) error {
+// lasts, counting what became of them in tally.
+func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, client *lms.Client, course string, courseID int64, budget *int, tally *lmsTally) error {
 	todo, err := us.PendingLMSFiles(ctx, course)
 	if err != nil {
 		return err
 	}
-	for _, p := range todo {
+	for i, p := range todo {
 		set := func(status, reason, sum string, material int64) error {
+			switch status {
+			case "imported":
+				tally.taken++
+			case "duplicate":
+				tally.duplicate++
+			case "link":
+				tally.link(reason)
+			}
 			return us.SetLMSFile(ctx, p.ID, status, reason, sum, material)
 		}
 		if p.URL == "" {
@@ -485,6 +621,7 @@ func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, clien
 			continue
 		}
 		if *budget <= 0 {
+			tally.waiting = len(todo) - i
 			return nil
 		}
 		*budget--
@@ -564,9 +701,11 @@ func splitDue(at string) (date, clock string) {
 }
 
 // recordLMSDeadlines keeps the course's deadlines for the student to decide
-// on. A new date for one already in the planner waits there as a date change.
-func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string, deadlines []lms.Deadline) error {
+// on, and returns how many are new. A new date for one already in the
+// planner waits there as a date change.
+func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string, deadlines []lms.Deadline) (int, error) {
 	now := time.Now()
+	added := 0
 	for _, d := range deadlines {
 		at := dueText(d.Due)
 		it, err := us.LMSDeadline(ctx, course, d.ID)
@@ -576,11 +715,12 @@ func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string,
 				continue // over already
 			}
 			if err := us.AddLMSDeadline(ctx, course, store.LMSItem{LMSID: d.ID, Title: d.Title, ViewURL: d.URL, At: at, DeadlineKind: d.Kind}); err != nil {
-				return err
+				return added, err
 			}
+			added++
 			continue
 		case err != nil:
-			return err
+			return added, err
 		}
 		if at == it.At {
 			continue
@@ -603,10 +743,10 @@ func recordLMSDeadlines(ctx context.Context, us *store.UserStore, course string,
 			}
 		}
 		if err != nil {
-			return err
+			return added, err
 		}
 	}
-	return nil
+	return added, nil
 }
 
 // takeLMSCaptions downloads new caption tracks and makes each a transcript

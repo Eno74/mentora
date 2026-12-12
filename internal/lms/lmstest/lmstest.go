@@ -97,9 +97,13 @@ type ILOSCourse struct {
 	// OldList shows the course in the older main page's way (an em with a
 	// kj attribute holding the name and number as lines) instead of a card.
 	OldList bool
+	// Syllabus is the rows of the course's syllabus (강의계획서): heading and
+	// value; none, and the classroom has no syllabus button.
+	Syllabus [][2]string
 }
 
-// ILOSTodo is an open deadline of the student.
+// ILOSTodo is an open deadline of the student. Due is as the list writes
+// it: "12월 18일 (금) 23:59", a period "시작됨 ~ 12월 18일 (금) 23:59".
 type ILOSTodo struct {
 	KJ, Seq, Category, Title, Due, Course string
 }
@@ -246,20 +250,35 @@ func (s *ILOS) file(seq string) (ILOSFile, bool) {
 	return ILOSFile{}, false
 }
 
-// fileScript is the script of a post's page that asks for its attachments.
+// fileListPath is where a post's attachments are listed.
+const fileListPath = "/ilos/cls/st/co/efile_list.acl"
+
+// fileScript is the script of a post's page that asks for its attachments
+// and puts them in #tbody_file, as eclass.seoultech.ac.kr writes it.
 func fileScript(kj, contentSeq string) string {
 	return fmt.Sprintf(`<script>
-$.ajax({
-  url: "/ilos/co/efile_list.acl",
-  data: {
-    ud : "20261234",
-    ky : "%s",
-    pf_st_flag : "2",
-    CONTENT_SEQ : "%s",
-    encoding : "utf-8"
-  }
+$(function() {
+  $.ajax({
+    url: "%s",
+    type: "POST",
+    data: { 
+      ud : "20261234",
+      ky : "%s",
+      pf_st_flag : "2",
+      CONTENT_SEQ : "%s",
+      encoding : "utf-8"
+          },
+    async: false,
+    success: function(html){
+            $("#tbody_file").append(html);
+            if($("#tbody_file").find("a").length > 0){
+              $("#tbody_file").show();
+            }
+      },
+    error : ajaxErrorMsg
+  });
 });
-</script>`, kj, contentSeq)
+</script><div id="tbody_file" class="attach_container"></div>`, fileListPath, kj, contentSeq)
 }
 
 func (s *ILOS) serve(w http.ResponseWriter, r *http.Request) {
@@ -328,10 +347,49 @@ func (s *ILOS) serve(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"isError":false,"returnURL":%q}`, r.Form.Get("returnURI"))
 	case r.Method == http.MethodGet && r.URL.Path == "/ilos/cls/st/submain/submain_form.acl":
 		c, kj := s.currentCourse()
-		fmt.Fprintf(w, `<html><body><a href="/ilos/lo/logout.acl">로그아웃</a><div class="lecture_title">%s</div>
+		plan := ""
+		if len(c.Syllabus) > 0 {
+			plan = fmt.Sprintf(`<script>
+function lecPlanViewPop(){
+  $("#plan_view_pop").dialog("open");
+  if($("#plan_view_pop").html() == ""){
+    $.ajax({
+      url: "/ilos/main/rg/regular_view_pop.acl",
+      type: "POST",
+      data: {
+        KJKEY : "%s",
+        ORG_SECT : "A",
+        YEAR : "2026",
+        TERM : "3",
+        encoding : "utf-8"
+      },
+      async: true,
+      success: function(data){
+        $("#plan_view_pop").html(data);
+      },
+      error : ajaxErrorMsg
+    });
+  }
+}
+</script><button class="notice_list" type="button" onclick="lecPlanViewPop();"><span>강의계획서</span></button>`, kj)
+		}
+		fmt.Fprintf(w, `<html><head>%s</head><body><a href="/ilos/lo/logout.acl">로그아웃</a><div class="lecture_title">%s</div>
 <form name="roomForm"><input type="hidden" name="KJKEY" value="%s"></form>
 <a href="/ilos/cls/st/board/open_material_list_form.acl?ARTL_GRP_ID=%s">강의자료</a>
-<a href="/ilos/cls/st/online/online_view_form.acl?m=lecture_weeks&n=1">1주차 온라인 학습</a></body></html>`, html.EscapeString(c.Name), kj, s.group(kj))
+<a href="/ilos/cls/st/online/online_view_form.acl?m=lecture_weeks&n=1">1주차 온라인 학습</a></body></html>`, plan, html.EscapeString(c.Name), kj, s.group(kj))
+	case r.Method == http.MethodPost && r.URL.Path == "/ilos/main/rg/regular_view_plan.acl":
+		c, kj := s.currentCourse()
+		if r.Form.Get("KJKEY") != kj || r.Form.Get("YEAR") != "2026" || len(c.Syllabus) == 0 {
+			fmt.Fprint(w, `<p>잘못된 요청</p>`)
+			return
+		}
+		var b strings.Builder
+		b.WriteString(`<div class="plan_container"><table class="bbsview"><caption>강의계획서 상세보기</caption><tbody>`)
+		for _, row := range c.Syllabus {
+			fmt.Fprintf(&b, `<tr><th>%s</th><td>%s&nbsp;</td></tr>`, html.EscapeString(row[0]), html.EscapeString(row[1]))
+		}
+		b.WriteString(`</tbody></table></div>`)
+		fmt.Fprint(w, b.String())
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/board/open_material_list.acl":
 		c, kj := s.currentCourse()
 		if r.Form.Get("ARTL_GRP_ID") != s.group(kj) {
@@ -386,21 +444,41 @@ func (s *ILOS) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The assignment's files, then the student's own submission, which
-		// the page's script names by a variable.
+		// the page's script names by a variable, and the feedback on it,
+		// which goes into an element of its own.
 		fmt.Fprintf(w, `<div class="view_title">%s</div><table class="bbsview"><tr><th>공개일</th><td>2026.03.02</td></tr><tr><th>마감일</th><td>%s</td></tr></table>%s
 <form id="submit_form"><div class="submit_info_box"></div></form><script>
 var content_seq = "S%s";
 $.ajax({
-  url: "/ilos/co/efile_list.acl",
+  url: "%s",
+  type: "POST",
   data: {
     ud : "20261234",
     ky : "%s",
     pf_st_flag : "1",
     CONTENT_SEQ : content_seq,
-    TURNITIN_SEQ : ""
+    TURNITIN_SEQ : "",
+    encoding : "utf-8"
+  },
+  success: function(html){
+    $("#tbody_submit_file").append(html);
   }
 });
-</script>`, html.EscapeString(a.Title), html.EscapeString(a.Due), fileScript(kj, "R"+a.ID), a.ID, kj)
+$.ajax({
+  url: "%s",
+  type: "POST",
+  data: {
+    ud : "20261234",
+    ky : "%s",
+    pf_st_flag : "2",
+    CONTENT_SEQ : "S%s",
+    encoding : "utf-8"
+  },
+  success: function(html){
+    $("#feedback_file_list_1").append(html);
+  }
+});
+</script>`, html.EscapeString(a.Title), html.EscapeString(a.Due), fileScript(kj, "R"+a.ID), a.ID, fileListPath, kj, fileListPath, kj, a.ID)
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/cls/st/notice/notice_view_pop.acl":
 		c, kj := s.currentCourse()
 		for _, n := range c.Notices {
@@ -410,7 +488,7 @@ $.ajax({
 			}
 		}
 		fmt.Fprint(w, `<p>없는 글</p>`)
-	case r.Method == http.MethodPost && r.URL.Path == "/ilos/co/efile_list.acl":
+	case r.Method == http.MethodPost && r.URL.Path == fileListPath:
 		_, kj := s.currentCourse()
 		seq := r.Form.Get("CONTENT_SEQ")
 		files, ok := s.attachments(seq)
@@ -444,16 +522,37 @@ $.ajax({
 		writePosts(w, c.Notices, "noticeViewPop")
 	case r.Method == http.MethodPost && r.URL.Path == "/ilos/mp/todo_list.acl":
 		var b strings.Builder
+		b.WriteString(`<style>.todo_list .todo_wrap{display: none;}</style>`)
 		s.mu.Lock()
-		for _, t := range s.todos {
-			fmt.Fprintf(&b, `<div class="todo_wrap" onclick="goLecture('%s','%s','%s')"><div class="todo_title">%s</div><div class="todo_subjt">%s</div><div class="todo_date"><span class="todo_d_day">D-3</span><span class="todo_date">%s</span></div></div>`,
-				t.KJ, t.Seq, t.Category, html.EscapeString(t.Title), html.EscapeString(t.Course), html.EscapeString(t.Due))
+		for i, t := range s.todos {
+			fmt.Fprintf(&b, `<a class="todo_wrap on" href="javascript:goLecture('%s','%s','%s')" data-id="%s" data-kj="%s">
+<input type="hidden" id="todo_list_kj_%d" value="%s"/><input type="hidden" id="todo_list_gubun_%d" value="%s"/>
+<div class="todo_title font_subtitle3"><span>[%s]</span> %s </div>
+<div class="todo_sub_wrap"><div class="todo_subjt font_body2">%s</div>
+<div class="todo_date font_caption3"><span class="todo_d_day font_subtitle5">D-3</span><span class="todo_date">%s</span></div></div></a>`,
+				t.KJ, t.Category, t.Seq, t.Category, t.KJ, i, t.KJ, i, t.Category, todoLabel(t.Category), html.EscapeString(t.Title),
+				html.EscapeString(t.Course), html.EscapeString(t.Due))
 		}
 		s.mu.Unlock()
 		fmt.Fprint(w, b.String())
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// todoLabel is the kind the deadline list writes before a title.
+func todoLabel(category string) string {
+	switch category {
+	case "report":
+		return "과제"
+	case "test":
+		return "시험"
+	case "survey":
+		return "설문"
+	case "lecture_weeks":
+		return "영상"
+	}
+	return "할 일"
 }
 
 func writePosts(w http.ResponseWriter, posts []ILOSPost, pop string) {

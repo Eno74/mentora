@@ -102,7 +102,26 @@ type Content struct {
 	// Read lists the containers (posts, modules) whose files were all
 	// read. Their files are listed once; a later read skips them.
 	Read []string
+	// Syllabus is the course's syllabus as text, where the LMS has a page
+	// of it ("" when not); at most MaxSyllabus runes.
+	Syllabus string
+	// Steps are what the read did that its result does not show (the
+	// classroom entered, posts seen and opened), in order, for the sync's
+	// log. Each is a code and a count.
+	Steps []Step
 }
+
+// Step is a thing a read of a course did: What is a code ("classroom",
+// "board_posts", "opened", "open_failed", "week_items", "notices"), N a count.
+type Step struct {
+	What string `json:"what"`
+	N    int    `json:"n"`
+}
+
+func (c *Content) step(what string, n int) { c.Steps = append(c.Steps, Step{What: what, N: n}) }
+
+// MaxSyllabus bounds the text of a syllabus read from an LMS.
+const MaxSyllabus = 30_000
 
 // Adapter reads one kind of LMS through a session.
 type Adapter interface {
@@ -201,6 +220,52 @@ func lastTime(s string) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// monthDayRE is a date without a year, as ILOS's lists write a deadline:
+// "12월 18일 (금) 23:59", "12월 18일 오후 11:59".
+var monthDayRE = regexp.MustCompile(`(\d{1,2})\s*월\s*(\d{1,2})\s*일(?:\s*\([^)]*\))?(?:\s*(오전|오후)?\s*(\d{1,2})\s*[:시]\s*(\d{2})?)?`)
+
+// dueOf reads the last date of s as lastTime does, else the last date
+// without a year, in the year that puts it nearest to now (in December, a
+// "1월 5일" is next year's).
+func dueOf(s string, now time.Time) (time.Time, bool) {
+	if t, ok := lastTime(s); ok {
+		return t, true
+	}
+	all := monthDayRE.FindAllStringSubmatch(s, -1)
+	if len(all) == 0 {
+		return time.Time{}, false
+	}
+	m := all[len(all)-1]
+	month, _ := strconv.Atoi(m[1])
+	day, _ := strconv.Atoi(m[2])
+	if month < 1 || month > 12 || day < 1 || day > 31 {
+		return time.Time{}, false
+	}
+	hour, minute := 0, 0
+	if m[4] != "" {
+		hour, _ = strconv.Atoi(m[4])
+		minute, _ = strconv.Atoi(m[5])
+		switch {
+		case m[3] == "오후" && hour < 12:
+			hour += 12
+		case m[3] == "오전" && hour == 12:
+			hour = 0
+		}
+		if hour > 24 || minute > 59 {
+			return time.Time{}, false
+		}
+	}
+	now = now.In(Seoul)
+	best := time.Time{}
+	for _, y := range []int{now.Year() - 1, now.Year(), now.Year() + 1} {
+		t := time.Date(y, time.Month(month), day, hour, minute, 0, 0, Seoul)
+		if best.IsZero() || t.Sub(now).Abs() < best.Sub(now).Abs() {
+			best = t
+		}
+	}
+	return best, true
 }
 
 // cleanText collapses runs of white space and trims.

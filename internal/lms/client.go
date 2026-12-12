@@ -81,6 +81,8 @@ type Client struct {
 	// Canvas file is served from a storage host). Cookies never go there:
 	// the jar holds the LMS's only, and the token is not forwarded.
 	anyDownloadHost bool
+	// probe lets a Probe POST to an address naming only a read.
+	probe bool
 
 	mu   sync.Mutex
 	last time.Time
@@ -321,7 +323,7 @@ func (c *Client) redirect(req *http.Request, via []*http.Request) error {
 // mayPost says whether path is one the client POSTs to: an adapter's list,
 // or the sign-in form of a Login.
 func (c *Client) mayPost(path string) bool {
-	return c.readPosts[path] || c.loginPath != "" && path == c.loginPath
+	return c.readPosts[path] || c.loginPath != "" && path == c.loginPath || c.probe && probePostable(path)
 }
 
 // wait keeps the requests at least the interval apart, and as far apart as
