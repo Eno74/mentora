@@ -12,12 +12,14 @@ import {
   SidebarFold,
   SidebarSlot,
 } from './lib/shell.tsx';
+import { UndoDeletes } from './lib/MaterialMenu.tsx';
 import { DropOverlay, UploadPanel } from './lib/Uploads.tsx';
 import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
 import { CourseExamPage, CourseMemoryPage, CourseSettingsPage } from './pages/CourseSubPages.tsx';
 import { InboxPage } from './pages/InboxPage.tsx';
+import { OrganizePage } from './pages/OrganizePage.tsx';
 import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { LecturePage } from './pages/LecturePage.tsx';
@@ -38,10 +40,11 @@ const COURSE_PAGES: Route['page'][] = [
   'course-exam',
   'course-memory',
   'course-settings',
+  'organize',
 ];
 const PLANNER_PAGES: Route['page'][] = ['planner', 'replan', 'calendar', 'time'];
 /** Pages laid out in two columns on a wide screen get more room than a form. */
-const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan', 'inbox'];
+const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan', 'inbox', 'organize'];
 /** A course's own pages: files dropped on them are taken as that course's. */
 const COURSE_ID_PAGES: Route['page'][] = ['course', 'course-exam', 'course-memory', 'course-settings', 'remarks'];
 
@@ -184,6 +187,7 @@ export default function App() {
           <main className={pageClass}>
             {route.page === 'courses' && <CoursesPage config={config} />}
             {route.page === 'inbox' && <InboxPage config={config} />}
+            {route.page === 'organize' && <OrganizePage key={route.id ?? 0} courseId={route.id} />}
             {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
             {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
             {route.page === 'course-import' && (
@@ -210,8 +214,12 @@ export default function App() {
         </SidebarFold.Provider>
       </SidebarSlot.Provider>
       {/* Files dropped on a course's page are taken as that course's. */}
-      <DropOverlay config={config} courseId={COURSE_ID_PAGES.includes(route.page) && 'id' in route ? route.id : 0} />
+      <DropOverlay
+        config={config}
+        courseId={COURSE_ID_PAGES.includes(route.page) && 'id' in route ? (route.id ?? 0) : 0}
+      />
       <UploadPanel onInbox={route.page === 'inbox'} />
+      <UndoDeletes />
     </div>
   );
 }

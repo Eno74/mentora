@@ -686,3 +686,16 @@ func topicWeek(weeks []Week, f File) Guess {
 	}
 	return Guess{Week: weeks[at].Week, Score: round(min(0.8, 0.35+0.45*best)), Reason: "주제 '" + head(weeks[at].Topic, 30) + "'와 비슷"}
 }
+
+// EstimateWeek guesses the week of a file of a course without a week table,
+// from a week number in its name or on its first page only. The guess is an
+// estimate the student checks: there is no table to hold it against.
+func EstimateWeek(f File) Guess {
+	if n, said := weekNumber(stem(f.Name)); n > 0 && n <= 30 {
+		return Guess{Week: n, Score: 0.4, Reason: "파일 이름의 '" + said + "' (강의계획서 없음, 추정)"}
+	}
+	if n, said := weekNumber(head(f.Text, 300)); n > 0 && n <= 30 {
+		return Guess{Week: n, Score: 0.3, Reason: "첫 쪽의 '" + said + "' (강의계획서 없음, 추정)"}
+	}
+	return Guess{Reason: "주차표 없음"}
+}

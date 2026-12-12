@@ -10,6 +10,9 @@ const material = (id: number): Material => ({
   pages: 10,
   text_pages: 10,
   chars: 100,
+  category: 'lecture',
+  course_by: '',
+  week_by: '',
   created_at: 0,
 });
 
