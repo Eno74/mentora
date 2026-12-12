@@ -70,7 +70,7 @@ export function SuggestionCard({
   };
 
   return (
-    <form className="notice" onSubmit={save}>
+    <form className="notice memory-suggestion" onSubmit={save}>
       <p>
         메모리에 저장할까요? <span className="muted">{foundIn(suggestion)}</span>
       </p>
@@ -175,8 +175,8 @@ function MemoryRow({ memory, onChanged }: { memory: Memory; onChanged: () => Pro
     );
   }
   return (
-    <li className="row">
-      <label className="check">
+    <li className="row memory-row">
+      <label className="check switch">
         <input
           type="checkbox"
           checked={memory.enabled}
@@ -245,7 +245,7 @@ export function MemorySection({ courseId }: { courseId?: number }) {
   };
 
   return (
-    <section className="card">
+    <section className="card memory-section">
       <h2>{courseId ? '이 과목 메모리' : '메모리'}</h2>
       <p className="muted">
         {courseId
@@ -271,7 +271,7 @@ export function MemorySection({ courseId }: { courseId?: number }) {
           )}
         </>
       )}
-      <form onSubmit={add}>
+      <form className="memory-add" onSubmit={add}>
         <label className="field">
           <span>새 메모리</span>
           <input

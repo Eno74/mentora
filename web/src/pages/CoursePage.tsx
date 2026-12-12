@@ -11,7 +11,7 @@ import {
   statusText,
 } from '../lib/messages.ts';
 import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
-import { CourseHome } from './CourseHome.tsx';
+import { CourseHome, CourseSummary } from './CourseHome.tsx';
 import { CourseTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
@@ -158,131 +158,144 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
         </button>
       </div>
       {loadError && <p className="error">{loadError}</p>}
-      <CourseHome course={course} keys={keys} providerLabel={providerLabel} refresh={refresh} />
+      <div className="columns">
+        <aside className="columns-aside">
+          <CourseSummary course={course} refresh={refresh} />
+        </aside>
+        <div className="columns-main">
+          <CourseHome course={course} keys={keys} providerLabel={providerLabel} refresh={refresh} />
 
-      <section className="card">
-        <h2>자료</h2>
-        <p className="muted">
-          PDF(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)와 텍스트·Markdown 파일을 올릴 수 있습니다. 스캔한
-          이미지로 된 PDF는 텍스트가 없어 받지 않습니다.
-        </p>
-        <form className="inline-form" onSubmit={upload}>
-          <label className="field">
-            <span>파일</span>
-            <input ref={fileInput} type="file" name="file" required accept=".pdf,.txt,.md,application/pdf,text/plain" />
-          </label>
-          <button type="submit" className="button" disabled={uploading}>
-            {uploading ? '올리는 중…' : '올리기'}
-          </button>
-        </form>
-        {uploadError && <p className="error">{uploadError}</p>}
-        {course.material_list.length === 0 ? (
-          <p className="muted">아직 올린 자료가 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {course.material_list.map((material) => (
-              <li key={material.id} className="row">
-                <label className="check">
-                  <input type="checkbox" checked={selected.has(material.id)} onChange={() => toggle(material.id)} />
-                  <span>
-                    <span className="row-title">{material.name}</span>
-                    <span className="muted">{materialSummary(material)}</span>
-                  </span>
-                </label>
-                <span className="actions">
-                  {material.kind === 'pdf' && (
-                    <a className="button button-quiet" href={`#/materials/${material.id}`}>
-                      강의 보기
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    className="button button-quiet"
-                    onClick={() => removeMaterial(material.id, material.name)}
-                  >
-                    지우기
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>요약 노트 만들기</h2>
-        {keys.length === 0 ? (
-          <p className="notice">
-            저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
-          </p>
-        ) : (
-          <form className="inline-form" onSubmit={start}>
-            <label className="field">
-              <span>제공자</span>
-              <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
-                {keys.map((key) => (
-                  <option key={key.provider} value={key.provider}>
-                    {providerLabel(key.provider)} · {modelText(key.model)}
-                  </option>
+          <section className="card">
+            <h2>자료</h2>
+            <p className="muted">
+              PDF(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)와 텍스트·Markdown 파일을 올릴 수 있습니다. 스캔한
+              이미지로 된 PDF는 텍스트가 없어 받지 않습니다.
+            </p>
+            <form className="inline-form" onSubmit={upload}>
+              <label className="field">
+                <span>파일</span>
+                <input
+                  ref={fileInput}
+                  type="file"
+                  name="file"
+                  required
+                  accept=".pdf,.txt,.md,application/pdf,text/plain"
+                />
+              </label>
+              <button type="submit" className="button" disabled={uploading}>
+                {uploading ? '올리는 중…' : '올리기'}
+              </button>
+            </form>
+            {uploadError && <p className="error">{uploadError}</p>}
+            {course.material_list.length === 0 ? (
+              <p className="muted">아직 올린 자료가 없습니다.</p>
+            ) : (
+              <ul className="list">
+                {course.material_list.map((material) => (
+                  <li key={material.id} className="row">
+                    <label className="check">
+                      <input type="checkbox" checked={selected.has(material.id)} onChange={() => toggle(material.id)} />
+                      <span>
+                        <span className="row-title">{material.name}</span>
+                        <span className="muted">{materialSummary(material)}</span>
+                      </span>
+                    </label>
+                    <span className="actions">
+                      {material.kind === 'pdf' && (
+                        <a className="button button-quiet" href={`#/materials/${material.id}`}>
+                          강의 보기
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="button button-quiet"
+                        onClick={() => removeMaterial(material.id, material.name)}
+                      >
+                        지우기
+                      </button>
+                    </span>
+                  </li>
                 ))}
-              </select>
-            </label>
-            <button type="submit" className="button button-primary" disabled={starting || chosen === 0}>
-              고른 자료 {chosen}개 요약하기
-            </button>
-          </form>
-        )}
-        {jobError && <p className="error">{jobError}</p>}
-      </section>
+              </ul>
+            )}
+          </section>
 
-      <CourseTranscripts
-        courseId={id}
-        materials={course.material_list}
-        transcripts={course.transcripts}
-        keys={keys}
-        providerLabel={providerLabel}
-        refresh={refresh}
-      />
+          <section className="card">
+            <h2>요약 노트 만들기</h2>
+            {keys.length === 0 ? (
+              <p className="notice">
+                저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
+              </p>
+            ) : (
+              <form className="inline-form" onSubmit={start}>
+                <label className="field">
+                  <span>제공자</span>
+                  <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
+                    {keys.map((key) => (
+                      <option key={key.provider} value={key.provider}>
+                        {providerLabel(key.provider)} · {modelText(key.model)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" className="button button-primary" disabled={starting || chosen === 0}>
+                  고른 자료 {chosen}개 요약하기
+                </button>
+              </form>
+            )}
+            {jobError && <p className="error">{jobError}</p>}
+          </section>
 
-      <MemorySection courseId={id} />
+          <CourseTranscripts
+            courseId={id}
+            materials={course.material_list}
+            transcripts={course.transcripts}
+            keys={keys}
+            providerLabel={providerLabel}
+            refresh={refresh}
+          />
 
-      <section className="card">
-        <h2>노트</h2>
-        {notes.length === 0 ? (
-          <p className="muted">아직 만든 노트가 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {notes.map((job) => (
-              <li key={job.id} className="row">
-                <span>
-                  <span className={`badge badge-${job.status}`}>{statusText(job.status)}</span>{' '}
-                  {job.kind === 'lecture_note' ? (
-                    <a className="row-title" href={`#/materials/${job.material_ids[0]}`}>
-                      강의 노트 ·{' '}
-                      {job.result?.title || course.material_list.find((m) => m.id === job.material_ids[0])?.name}
-                    </a>
-                  ) : job.status === 'done' ? (
-                    <a className="row-title" href={`#/jobs/${job.id}`}>
-                      {job.result?.title || '제목 없는 노트'}
-                    </a>
-                  ) : (
-                    <span className="row-title">요약 · 자료 {job.material_ids.length}개</span>
-                  )}
-                  <span className="muted">
-                    {providerLabel(job.provider)} · {dateTime(job.created_at)}
-                  </span>
-                  {job.status === 'failed' && <span className="error">{failureText(job)}</span>}
-                </span>
-                {isActive(job) && (
-                  <button type="button" className="button button-quiet" onClick={() => cancel(job)}>
-                    취소
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+          <MemorySection courseId={id} />
+
+          <section className="card">
+            <h2>노트</h2>
+            {notes.length === 0 ? (
+              <p className="muted">아직 만든 노트가 없습니다.</p>
+            ) : (
+              <ul className="list">
+                {notes.map((job) => (
+                  <li key={job.id} className="row">
+                    <span>
+                      <span className={`badge badge-${job.status}`}>{statusText(job.status)}</span>{' '}
+                      {job.kind === 'lecture_note' ? (
+                        <a className="row-title" href={`#/materials/${job.material_ids[0]}`}>
+                          강의 노트 ·{' '}
+                          {job.result?.title || course.material_list.find((m) => m.id === job.material_ids[0])?.name}
+                        </a>
+                      ) : job.status === 'done' ? (
+                        <a className="row-title" href={`#/jobs/${job.id}`}>
+                          {job.result?.title || '제목 없는 노트'}
+                        </a>
+                      ) : (
+                        <span className="row-title">요약 · 자료 {job.material_ids.length}개</span>
+                      )}
+                      <span className="muted">
+                        {providerLabel(job.provider)} · {dateTime(job.created_at)}
+                      </span>
+                      {job.status === 'failed' && <span className="error">{failureText(job)}</span>}
+                    </span>
+                    {isActive(job) && (
+                      <button type="button" className="button button-quiet" onClick={() => cancel(job)}>
+                        취소
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
     </>
   );
 }

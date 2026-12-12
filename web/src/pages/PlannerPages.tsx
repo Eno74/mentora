@@ -50,11 +50,11 @@ function PlannerNav({ current }: { current: 'today' | 'calendar' | 'time' }) {
     </a>
   );
   return (
-    <p className="crumb actions">
+    <nav className="segmented" aria-label="플래너">
       {link('today', '#/planner', '오늘')}
       {link('calendar', '#/calendar', '캘린더')}
       {link('time', '#/planner/time', '시간·목표 설정')}
-    </p>
+    </nav>
   );
 }
 
@@ -98,82 +98,86 @@ export function PlannerPage() {
         </p>
       )}
 
-      <section className="card">
-        <h2>오늘의 계획</h2>
-        {todays.length === 0 ? (
-          <p className="muted">오늘 할 일이 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {todays.map((item) => (
-              <li className="row" key={item.id}>
-                <label className="check">
-                  <input type="checkbox" checked={item.done} onChange={() => toggle(item)} />
-                  <span>
-                    <span className="row-title">
-                      {clock(item.start)} {item.title}
+      <div className="columns">
+        <section className="card columns-main">
+          <h2>오늘의 계획</h2>
+          {todays.length === 0 ? (
+            <p className="muted">오늘 할 일이 없습니다.</p>
+          ) : (
+            <ul className="list">
+              {todays.map((item) => (
+                <li className="row" key={item.id}>
+                  <label className="check">
+                    <input type="checkbox" checked={item.done} onChange={() => toggle(item)} />
+                    <span>
+                      <span className="row-title">
+                        {clock(item.start)} {item.title}
+                      </span>
+                      <span className="muted">{courseName(planner, item.course_id)}</span>
                     </span>
-                    <span className="muted">{courseName(planner, item.course_id)}</span>
-                  </span>
-                </label>
-                <span className="muted">{minutes(item)}분</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>밀린 활동</h2>
-        {planner.state.missed > 0 ? (
-          <p>지난 날 끝내지 못한 것이 {planner.state.missed}개 있습니다. 남은 날에 다시 나눠 넣으세요.</p>
-        ) : (
-          <p className="muted">밀린 것이 없습니다.</p>
-        )}
-        {planner.state.unplaced.length > 0 && (
-          <div className="notice">
-            <p>마감 전에 넣을 시간이 없어 계획에 들어가지 못한 것:</p>
-            <ul>
-              {planner.state.unplaced.map((u) => (
-                <li key={`${u.event_id}-${u.title}`}>
-                  {courseName(planner, u.course_id)} {u.title} ({u.minutes}분, {shortDay(u.due)}까지)
+                  </label>
+                  <span className="muted">{minutes(item)}분</span>
                 </li>
               ))}
             </ul>
-            <p>막힌 시간을 줄이거나 하루 공부 시간을 늘린 뒤 다시 짜 보세요.</p>
-          </div>
-        )}
-        <div className="actions">
-          <a className={`button${planner.state.missed > 0 ? ' button-primary' : ''}`} href="#/planner/replan">
-            {planner.state.missed > 0 ? '밀린 일 다시 짜기' : '계획 다시 짜기'}
-          </a>
-          <a className="button" href="#/planner/time">
-            시간·목표 설정
-          </a>
-        </div>
-      </section>
+          )}
+        </section>
 
-      <section className="card">
-        <h2>다가오는 시험·과제</h2>
-        {soon.length === 0 ? (
-          <p className="muted">일주일 안에 날짜가 있는 일정이 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {soon.map((e) => (
-              <li className="row" key={e.id}>
-                <span>
-                  <span className="badge">{EVENT_KINDS[e.kind]}</span>{' '}
-                  <a className="row-title" href={`#/courses/${e.course_id}`}>
-                    {courseName(planner, e.course_id)} {e.title}
-                  </a>
-                </span>
-                <span className="muted">
-                  {shortDay(e.date)} {e.time} · {dDay(day, e.date)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        <div className="columns-aside">
+          <section className="card">
+            <h2>밀린 활동</h2>
+            {planner.state.missed > 0 ? (
+              <p>지난 날 끝내지 못한 것이 {planner.state.missed}개 있습니다. 남은 날에 다시 나눠 넣으세요.</p>
+            ) : (
+              <p className="muted">밀린 것이 없습니다.</p>
+            )}
+            {planner.state.unplaced.length > 0 && (
+              <div className="notice">
+                <p>마감 전에 넣을 시간이 없어 계획에 들어가지 못한 것:</p>
+                <ul>
+                  {planner.state.unplaced.map((u) => (
+                    <li key={`${u.event_id}-${u.title}`}>
+                      {courseName(planner, u.course_id)} {u.title} ({u.minutes}분, {shortDay(u.due)}까지)
+                    </li>
+                  ))}
+                </ul>
+                <p>막힌 시간을 줄이거나 하루 공부 시간을 늘린 뒤 다시 짜 보세요.</p>
+              </div>
+            )}
+            <div className="actions">
+              <a className={`button${planner.state.missed > 0 ? ' button-primary' : ''}`} href="#/planner/replan">
+                {planner.state.missed > 0 ? '밀린 일 다시 짜기' : '계획 다시 짜기'}
+              </a>
+              <a className="button" href="#/planner/time">
+                시간·목표 설정
+              </a>
+            </div>
+          </section>
+
+          <section className="card">
+            <h2>다가오는 시험·과제</h2>
+            {soon.length === 0 ? (
+              <p className="muted">일주일 안에 날짜가 있는 일정이 없습니다.</p>
+            ) : (
+              <ul className="list">
+                {soon.map((e) => (
+                  <li className="row" key={e.id}>
+                    <span>
+                      <span className="badge">{EVENT_KINDS[e.kind]}</span>{' '}
+                      <a className="row-title" href={`#/courses/${e.course_id}`}>
+                        {courseName(planner, e.course_id)} {e.title}
+                      </a>
+                    </span>
+                    <span className="muted">
+                      {shortDay(e.date)} {e.time} · {dDay(day, e.date)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </div>
     </>
   );
 }
@@ -384,54 +388,56 @@ export function CalendarPage() {
         </div>
       </div>
       {error && <p className="error">{error}</p>}
-      <section className="card">
-        <div className="cal-grid">
-          {['월', '화', '수', '목', '금', '토', '일'].map((name) => (
-            <span className="cal-head" key={name}>
-              {name}
-            </span>
-          ))}
-          {days.map((day) => {
-            const list = entries(day);
-            const outside = mode === 'month' && day.slice(0, 7) !== anchor.slice(0, 7);
-            return (
-              <button
-                type="button"
-                key={day}
-                className={`cal-day${day === selected ? ' cal-selected' : ''}${outside ? ' muted' : ''}`}
-                aria-pressed={day === selected}
-                onClick={() => setSelected(day)}
-              >
-                <span className={day === today() ? 'cal-today' : ''}>{Number(day.slice(8))}</span>
-                {list.slice(0, mode === 'week' ? 6 : 3).map((e) => (
-                  <span key={e.key} className={`cal-entry${e.strong ? ' row-title' : ''}`}>
-                    {e.text}
-                  </span>
-                ))}
-                {list.length > (mode === 'week' ? 6 : 3) && (
-                  <span className="muted">+{list.length - (mode === 'week' ? 6 : 3)}</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </section>
-      <section className="card">
-        <h2>{dayLabel(selected)} 일정</h2>
-        {entries(selected).length === 0 ? (
-          <p className="muted">일정이 없습니다.</p>
-        ) : (
-          <ul className="list">
-            {entries(selected).map((e) => (
-              <li className="row" key={e.key}>
-                <span className="muted">{e.time || '하루 종일'}</span>
-                <span className="grow">{e.text}</span>
-                <span className="muted">{e.minutes ? `${e.minutes}분` : ''}</span>
-              </li>
+      <div className="columns">
+        <section className="card columns-main">
+          <div className={mode === 'week' ? 'cal-grid cal-week' : 'cal-grid'}>
+            {['월', '화', '수', '목', '금', '토', '일'].map((name) => (
+              <span className="cal-head" key={name}>
+                {name}
+              </span>
             ))}
-          </ul>
-        )}
-      </section>
+            {days.map((day) => {
+              const list = entries(day);
+              const outside = mode === 'month' && day.slice(0, 7) !== anchor.slice(0, 7);
+              return (
+                <button
+                  type="button"
+                  key={day}
+                  className={`cal-day${day === selected ? ' cal-selected' : ''}${outside ? ' muted' : ''}`}
+                  aria-pressed={day === selected}
+                  onClick={() => setSelected(day)}
+                >
+                  <span className={day === today() ? 'cal-today' : ''}>{Number(day.slice(8))}</span>
+                  {list.slice(0, mode === 'week' ? 6 : 3).map((e) => (
+                    <span key={e.key} className={`cal-entry${e.strong ? ' row-title' : ''}`}>
+                      {e.text}
+                    </span>
+                  ))}
+                  {list.length > (mode === 'week' ? 6 : 3) && (
+                    <span className="muted">+{list.length - (mode === 'week' ? 6 : 3)}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+        <section className="card columns-aside">
+          <h2>{dayLabel(selected)} 일정</h2>
+          {entries(selected).length === 0 ? (
+            <p className="muted">일정이 없습니다.</p>
+          ) : (
+            <ul className="list">
+              {entries(selected).map((e) => (
+                <li className="row" key={e.key}>
+                  <span className="muted">{e.time || '하루 종일'}</span>
+                  <span className="grow">{e.text}</span>
+                  <span className="muted">{e.minutes ? `${e.minutes}분` : ''}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
     </>
   );
 }
