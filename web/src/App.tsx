@@ -21,6 +21,7 @@ import { CoursesPage } from './pages/CoursesPage.tsx';
 import { CourseExamPage, CourseMemoryPage, CourseSettingsPage } from './pages/CourseSubPages.tsx';
 import { InboxPage } from './pages/InboxPage.tsx';
 import { OrganizePage } from './pages/OrganizePage.tsx';
+import { ProgressPage } from './pages/ProgressPage.tsx';
 import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { LecturePage } from './pages/LecturePage.tsx';
@@ -41,13 +42,30 @@ const COURSE_PAGES: Route['page'][] = [
   'course-exam',
   'course-memory',
   'course-settings',
+  'course-progress',
   'organize',
 ];
 const PLANNER_PAGES: Route['page'][] = ['planner', 'replan', 'calendar', 'time'];
 /** Pages laid out in two columns on a wide screen get more room than a form. */
-const BROAD_PAGES: Route['page'][] = ['courses', 'course', 'planner', 'calendar', 'replan', 'inbox', 'organize'];
+const BROAD_PAGES: Route['page'][] = [
+  'courses',
+  'course',
+  'planner',
+  'calendar',
+  'replan',
+  'inbox',
+  'organize',
+  'course-progress',
+];
 /** A course's own pages: files dropped on them are taken as that course's. */
-const COURSE_ID_PAGES: Route['page'][] = ['course', 'course-exam', 'course-memory', 'course-settings', 'remarks'];
+const COURSE_ID_PAGES: Route['page'][] = [
+  'course',
+  'course-exam',
+  'course-memory',
+  'course-settings',
+  'course-progress',
+  'remarks',
+];
 
 export default function App() {
   const [config, setConfig] = useState<Config | null>(null);
@@ -200,7 +218,16 @@ export default function App() {
             {route.page === 'replan' && <ReplanPage />}
             {route.page === 'calendar' && <CalendarPage />}
             {route.page === 'time' && <TimePage />}
-            {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
+            {route.page === 'material' && (
+              <LecturePage
+                key={`${route.id}-${route.week ?? 0}`}
+                id={route.id}
+                at={route.at}
+                week={route.week}
+                config={config}
+              />
+            )}
+            {route.page === 'course-progress' && <ProgressPage key={route.id} id={route.id} config={config} />}
             {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
             {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
             {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}

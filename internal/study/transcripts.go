@@ -301,7 +301,11 @@ func (s *Service) DeleteTranscript(ctx context.Context, us *store.UserStore, id 
 			return err
 		}
 	}
-	return storeError(us.DeleteTranscript(ctx, id))
+	if err := us.DeleteTranscript(ctx, id); err != nil {
+		return storeError(err)
+	}
+	s.RefreshWeekPages(ctx, us, t.CourseID)
+	return nil
 }
 
 // transcriptWork is what the runs placing the open paragraphs of a transcript

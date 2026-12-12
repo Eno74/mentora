@@ -31,7 +31,7 @@ type transcriptView struct {
 	Pending      int                      `json:"pending"`
 	Failed       int                      `json:"failed"` // of the pending, those a model could not place
 	JobID        int64                    `json:"job_id"`
-	Status       string                   `json:"status"` // ready (nothing started), queued, running, done or failed
+	Status       string                   `json:"status"` // ready (nothing started), waiting (for its turn), queued, running, done or failed
 	Error        *jobError                `json:"error,omitempty"`
 	Provider     string                   `json:"provider"`
 	Model        string                   `json:"model"`
@@ -86,6 +86,10 @@ func viewTranscript(ctx context.Context, jobs *queue.UserQueue, t store.Transcri
 	switch {
 	case t.FinishedAt != 0:
 		v.Status = string(queue.Done)
+		return v, nil
+	case t.PlaceWait != "":
+		// Its turn to be placed has not come (study.PlaceTranscripts).
+		v.Status = "waiting"
 		return v, nil
 	case t.JobID == 0:
 		v.Status = "ready"
@@ -193,6 +197,7 @@ func (s *Server) uploadTranscript(w http.ResponseWriter, r *http.Request, a acco
 		fail(w, "add transcript", err)
 		return
 	}
+	s.svc.RefreshWeekPages(r.Context(), a.us, t.CourseID)
 	// A new transcript has no job: no job is read.
 	v, err := viewTranscript(r.Context(), s.svc.Queue.ForUser(a.user.ID), t)
 	if err != nil {

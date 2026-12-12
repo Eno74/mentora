@@ -393,7 +393,7 @@ function useTranscriptActions(provider: string, config: Config, refresh: () => P
 }
 
 /** The provider choice, or where to store a key when there is none. */
-function ProviderField({
+export function ProviderField({
   keys,
   provider,
   providerLabel,

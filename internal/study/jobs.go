@@ -115,11 +115,11 @@ func (s *Service) Handlers() map[string]queue.Handler {
 		handlers[name] = s.run
 	}
 	handlers[LectureNote.Name] = s.runLectureNote
-	handlers[TranscriptMap.Name] = s.runTranscriptMap
+	handlers[TranscriptMap.Name] = s.afterTranscriptJob(s.runTranscriptMap)
 	s.lmsHandlers(handlers)
 	handlers[InboxSort.Name] = s.runInboxSort
 	for name, h := range handlers {
-		handlers[name] = s.watchKey(h)
+		handlers[name] = s.watchKey(s.startsWaiting(h))
 	}
 	return handlers
 }

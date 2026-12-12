@@ -339,6 +339,9 @@ func (s *Service) syncLMSCourse(ctx context.Context, us *store.UserStore, r *lms
 	if err != nil {
 		return err
 	}
+	// New files, titles and captions of its weeks: the pages of each week
+	// are worked out again.
+	defer s.RefreshWeekPages(ctx, us, courseID)
 	read, err := us.LMSReadKeys(ctx, c.ID)
 	if err != nil {
 		return err
@@ -809,10 +812,15 @@ func (s *Service) AttachLMSCaption(ctx context.Context, us *store.UserStore, ite
 	if path.Ext(name) == "" {
 		name += ".vtt"
 	}
-	if _, err := s.AddTranscript(ctx, us, []int64{material}, name, bytes.NewReader(it.Data), TranscriptMeta{MaterialsBy: "user"}); err != nil {
+	t, err := s.AddTranscript(ctx, us, []int64{material}, name, bytes.NewReader(it.Data), TranscriptMeta{MaterialsBy: "user"})
+	if err != nil {
 		return err
 	}
-	return us.TookLMSCaption(ctx, item, material)
+	if err := us.TookLMSCaption(ctx, item, material); err != nil {
+		return err
+	}
+	s.RefreshWeekPages(ctx, us, t.CourseID)
+	return nil
 }
 
 // DecideLMSDeadline adds a deadline to the planner (as an event of its

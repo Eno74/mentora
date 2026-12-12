@@ -3,6 +3,7 @@ package study
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -31,21 +32,49 @@ const (
 	examDefaultUnits  = 3 // units of an exam whose scope is not known
 )
 
+// unit is a part of an exam's scope. Name is what it is known by from one
+// plan to the next; Title adds the pages of the lecture PDFs its week went
+// through (store.WeekPages), and Pages counts them, 0 when not known.
+type unit struct {
+	Name, Title string
+	Pages       int
+}
+
 // unitsOf names the units of an exam's scope: the weeks of its range that
-// have a topic, else the parts of its scope text, else a few review units.
-func unitsOf(e store.Event, weeks []store.Week) []string {
-	var units []string
+// have a topic or pages of a lecture PDF that runs over weeks, else the
+// parts of its scope text, else a few review units.
+func unitsOf(e store.Event, weeks []store.Week, pages []store.WeekPages, names map[int64]string) []unit {
+	var units []unit
 	if e.ScopeFrom > 0 {
 		for _, w := range weeks {
-			if w.Week >= e.ScopeFrom && w.Week <= e.ScopeTo && w.Topic != "" {
-				units = append(units, fmt.Sprintf("%d주차 · %s", w.Week, w.Topic))
+			if w.Week < e.ScopeFrom || w.Week > e.ScopeTo {
+				continue
 			}
+			u := unit{Name: fmt.Sprintf("%d주차", w.Week)}
+			if w.Topic != "" {
+				u.Name += " · " + w.Topic
+			}
+			var parts []string
+			for _, p := range pages {
+				if p.Week == w.Week {
+					parts = append(parts, fmt.Sprintf("%s p.%d–%d", strings.TrimSuffix(names[p.MaterialID], ".pdf"), p.From, p.To))
+					u.Pages += p.To - p.From + 1
+				}
+			}
+			if w.Topic == "" && u.Pages == 0 {
+				continue
+			}
+			u.Title = u.Name
+			if len(parts) > 0 {
+				u.Title += " · " + strings.Join(parts, ", ")
+			}
+			units = append(units, u)
 		}
 	}
 	if len(units) == 0 && e.ScopeText != "" {
 		for _, part := range strings.FieldsFunc(e.ScopeText, func(r rune) bool { return r == '\n' || r == ',' || r == ';' || r == '·' }) {
 			if part = strings.TrimSpace(part); part != "" {
-				units = append(units, part)
+				units = append(units, unit{Name: part, Title: part})
 			}
 		}
 	}
@@ -55,10 +84,34 @@ func unitsOf(e store.Event, weeks []store.Week) []string {
 			n = 1
 		}
 		for i := 1; i <= n; i++ {
-			units = append(units, fmt.Sprintf("범위 복습 %d/%d", i, n))
+			name := fmt.Sprintf("범위 복습 %d/%d", i, n)
+			units = append(units, unit{Name: name, Title: name})
 		}
 	}
 	return units
+}
+
+// unitMinutes is the study time of each unit: base minutes for an average
+// unit, more for a week that went through more pages than the average of
+// the units whose pages are known, less for one with fewer (half to twice
+// base, in steps of 5 minutes).
+func unitMinutes(units []unit, base int) []int {
+	total, known := 0, 0
+	for _, u := range units {
+		if u.Pages > 0 {
+			total += u.Pages
+			known++
+		}
+	}
+	out := make([]int, len(units))
+	for i, u := range units {
+		out[i] = base
+		if u.Pages > 0 {
+			share := min(max(float64(u.Pages)*float64(known)/float64(total), 0.5), 2)
+			out[i] = max(5, int(math.Round(float64(base)*share/5))*5)
+		}
+	}
+	return out
 }
 
 // deadlines turns the events of the user's courses into the planner's
@@ -81,12 +134,14 @@ func deadlines(today planner.Day, courses []courseData, done map[string]bool) []
 				}
 				d.Kind, d.Window = "study", eff.window
 				seen := map[string]int{}
-				for _, unit := range unitsOf(e, c.weeks) {
-					key := prefix + unit
-					if seen[unit]++; seen[unit] > 1 {
-						key += fmt.Sprintf("#%d", seen[unit])
+				units := unitsOf(e, c.weeks, c.pages, c.names)
+				minutes := unitMinutes(units, eff.unit)
+				for i, u := range units {
+					key := prefix + u.Name
+					if seen[u.Name]++; seen[u.Name] > 1 {
+						key += fmt.Sprintf("#%d", seen[u.Name])
 					}
-					d.Parts = append(d.Parts, planner.Part{Key: key, Title: unit, Minutes: eff.unit, Least: eff.unit / leastShare})
+					d.Parts = append(d.Parts, planner.Part{Key: key, Title: u.Title, Minutes: minutes[i], Least: minutes[i] / leastShare})
 				}
 			case "assignment":
 				d.Kind, d.Window = "assignment", assignmentWindow
@@ -120,6 +175,10 @@ type courseData struct {
 	info   store.CourseInfo
 	weeks  []store.Week
 	events []store.Event
+	// pages are the pages of lecture PDFs each week went through, and names
+	// the names of the course's materials.
+	pages []store.WeekPages
+	names map[int64]string
 }
 
 // freeTime returns the planner's view of a day: the study window of the
@@ -211,6 +270,19 @@ func (s *Service) ProposePlan(ctx context.Context, us *store.UserStore, today st
 		}
 		if cd.weeks, err = us.Weeks(ctx, c.ID); err != nil {
 			return PlanProposal{}, err
+		}
+		if cd.pages, err = us.CourseWeekPages(ctx, c.ID); err != nil {
+			return PlanProposal{}, err
+		}
+		if len(cd.pages) > 0 {
+			materials, err := us.Materials(ctx, c.ID)
+			if err != nil {
+				return PlanProposal{}, err
+			}
+			cd.names = map[int64]string{}
+			for _, m := range materials {
+				cd.names[m.ID] = m.Name
+			}
 		}
 		for _, e := range all {
 			if e.CourseID == c.ID {

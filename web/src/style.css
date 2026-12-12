@@ -1317,6 +1317,10 @@ a.row-title:hover {
   font-size: 0.8125rem;
 }
 
+.item-meta a {
+  white-space: nowrap;
+}
+
 .alert-side {
   display: flex;
   justify-content: flex-end;
@@ -3697,4 +3701,74 @@ html.resizing * {
 
 .undo-toast .button {
   color: var(--surface);
+}
+
+/* 주차별 진도: the pages each week went through of a lecture PDF, as a bar over the whole file. */
+.pages-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pages-row {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16rem) minmax(8rem, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--border);
+}
+
+.pages-week .muted {
+  display: block;
+  font-size: 0.875rem;
+}
+
+.pages-track {
+  position: relative;
+  height: 1.4rem;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  touch-action: none;
+}
+
+.pages-span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-s);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+}
+
+.pages-handle {
+  position: absolute;
+  top: -0.2rem;
+  bottom: -0.2rem;
+  width: 0.6rem;
+  margin-left: -0.3rem;
+  border-radius: 3px;
+  background: var(--accent);
+  cursor: ew-resize;
+}
+
+.pages-handle:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.pages-edit {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.pages-edit input {
+  width: 4.5rem;
+}
+
+@media (max-width: 720px) {
+  .pages-row {
+    grid-template-columns: 1fr;
+  }
 }

@@ -37,10 +37,11 @@ export function useCourseDetail(id: number) {
   return { course, keys, error, setError, refresh };
 }
 
-export type CourseView = 'home' | 'remarks' | 'exam' | 'memory' | 'settings';
+export type CourseView = 'home' | 'progress' | 'remarks' | 'exam' | 'memory' | 'settings';
 
 const views: [CourseView, string, string][] = [
   ['home', '홈', ''],
+  ['progress', '주차별 진도', '/progress'],
   ['remarks', '녹취 모아보기', '/remarks'],
   ['exam', '시험 대비', '/exam'],
   ['memory', '메모리', '/memory'],

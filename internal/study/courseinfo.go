@@ -240,6 +240,9 @@ type CourseHome struct {
 	// LMSVideos are the online lectures of the course's weeks in the
 	// school's LMS (title and week only).
 	LMSVideos []store.LMSVideo `json:"lms_videos"`
+	// WeekPages are the pages each week went through of the lecture PDFs
+	// that run over several weeks.
+	WeekPages []store.WeekPages `json:"week_pages"`
 }
 
 // CourseHome reads the course's information. The caller checked the course.
@@ -262,6 +265,9 @@ func (s *Service) CourseHome(ctx context.Context, us *store.UserStore, courseID 
 		return h, err
 	}
 	if h.LMSVideos, err = us.LMSVideos(ctx, courseID); err != nil {
+		return h, err
+	}
+	if h.WeekPages, err = us.CourseWeekPages(ctx, courseID); err != nil {
 		return h, err
 	}
 	h.LastPlace, err = us.LastPlace(ctx, courseID)
@@ -298,7 +304,11 @@ func (s *Service) SaveCourse(ctx context.Context, us *store.UserStore, courseID 
 	if err != nil {
 		return err
 	}
-	return storeError(us.SaveCourse(ctx, courseID, clean))
+	if err := us.SaveCourse(ctx, courseID, clean); err != nil {
+		return storeError(err)
+	}
+	s.RefreshWeekPages(ctx, us, courseID)
+	return nil
 }
 
 // ApplySyllabus stores an extraction the student checked and corrected on
@@ -315,7 +325,11 @@ func (s *Service) ApplySyllabus(ctx context.Context, us *store.UserStore, course
 		return store.Applied{}, err
 	}
 	out, err := us.ApplySyllabus(ctx, courseID, clean, cleanName(source, 200))
-	return out, storeError(err)
+	if err != nil {
+		return out, storeError(err)
+	}
+	s.RefreshWeekPages(ctx, us, courseID)
+	return out, nil
 }
 
 // DecideChange accepts or rejects a date change.
