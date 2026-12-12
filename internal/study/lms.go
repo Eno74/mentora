@@ -36,7 +36,8 @@ import (
 // The LMS is read in queue jobs of the user (subject "lms"): a scan lists the
 // courses and their files, a sync takes what is new of the chosen courses,
 // a learning run lets the student's model write a recipe. RunLMSSchedule
-// queues a sync of every connection whose interval has passed. Every request
+// queues a sync of every connection whose scheduled time has come
+// (lms_schedule.go). Every request
 // goes through an lms.Client: GET only (an adapter's named list requests
 // aside), only to the LMS's host, only to a public address, spaced per
 // client and per school.
@@ -53,13 +54,10 @@ type LMSConfig struct {
 
 // Limits of the LMS sync.
 const (
-	lmsSubject      = "lms"
-	LMSScan         = "lms_scan"
-	LMSSync         = "lms_sync"
-	LMSLearn        = "lms_learn"
-	lmsMinInterval  = 1
-	lmsMaxInterval  = 24 * 7
-	lmsDefaultHours = 6
+	lmsSubject = "lms"
+	LMSScan    = "lms_scan"
+	LMSSync    = "lms_sync"
+	LMSLearn   = "lms_learn"
 	// lmsFilesPerSync bounds the downloads of one sync; the rest come next time.
 	lmsFilesPerSync = 100
 	// Sign-ins per lmsLoginWindow: of one Mentora user, of one school
@@ -69,7 +67,7 @@ const (
 	lmsLoginsPerAccount = 5
 	lmsLoginsPerSchool  = 60
 	lmsLoginWindow      = 15 * time.Minute
-	lmsTick             = 10 * time.Minute
+	lmsTick             = 5 * time.Minute
 )
 
 // lmsLogins counts recent sign-ins by key. It is in memory: a restart
@@ -329,7 +327,7 @@ func (s *Service) ConnectLMS(ctx context.Context, us *store.UserStore, in LMSCon
 	if err != nil {
 		return err
 	}
-	row := store.LMSConnection{Name: name, URL: base, Kind: kind, DataKey: dataKey, IntervalHours: lmsDefaultHours}
+	row := store.LMSConnection{Name: name, URL: base, Kind: kind, DataKey: dataKey, Schedule: defaultLMSSchedule()}
 	if row.Session, err = sealJSON(box, sess, lmsContext("session", us.UserID())); err != nil {
 		return err
 	}
@@ -666,40 +664,6 @@ func (s *Service) lmsHandler(work func(ctx context.Context, us *store.UserStore,
 	}
 }
 
-// RunLMSSchedule queues the sync of every connection whose interval has
-// passed, until ctx ends.
-func (s *Service) RunLMSSchedule(ctx context.Context) {
-	if s.Box == nil {
-		return
-	}
-	timer := time.NewTimer(time.Minute)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		s.queueDueLMS(ctx)
-		timer.Reset(lmsTick)
-	}
-}
-
-func (s *Service) queueDueLMS(ctx context.Context) {
-	users, err := s.Store.DueLMSUsers(ctx, time.Now().UnixMilli(), 200)
-	if err != nil {
-		log.Printf("study: lms schedule: %s", LMSCode(err))
-		return
-	}
-	for _, id := range users {
-		err := s.startLMS(ctx, s.Store.ForUser(id), LMSSync, lmsJob{})
-		var p *Problem
-		if err != nil && !errors.As(err, &p) {
-			log.Printf("study: lms schedule: %s", LMSCode(err))
-		}
-	}
-}
-
 // --- what the student asks for ---
 
 // ScanLMS queues a new read of the course list.
@@ -770,18 +734,6 @@ func (s *Service) CancelLMS(ctx context.Context, us *store.UserStore) error {
 		return err
 	}
 	return s.Queue.ForUser(us.UserID()).Cancel(ctx, job.ID)
-}
-
-// SetLMSInterval sets how often the LMS is read.
-func (s *Service) SetLMSInterval(ctx context.Context, us *store.UserStore, hours int) error {
-	if hours < lmsMinInterval || hours > lmsMaxInterval {
-		return problem(http.StatusBadRequest, "lms_invalid_interval", "The interval is 1 to 168 hours.")
-	}
-	if err := us.SetLMS(ctx, "interval_hours", hours); errors.Is(err, store.ErrNotFound) {
-		return errLMSNotConnected
-	} else {
-		return err
-	}
 }
 
 // ChooseLMSCourses saves which courses are synced, and into which Mentora

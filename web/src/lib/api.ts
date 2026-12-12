@@ -285,8 +285,9 @@ export const api = {
   lmsCourses: (courses: { id: string; selected: boolean; course_id: number }[]) =>
     json<LmsStatus>('PUT', '/api/lms/courses', { courses }),
   lmsLearn: (provider: string) => json<LmsStatus>('POST', '/api/lms/learn', { provider }),
-  lmsSettings: (intervalHours: number) =>
-    json<LmsStatus>('PUT', '/api/lms/settings', { interval_hours: intervalHours }),
+  /** weekday -1 is every day, else 0 (Sunday) to 6; time is "HH:MM" in timeZone. */
+  lmsSettings: (weekday: number, time: string, timeZone: string) =>
+    json<LmsStatus>('PUT', '/api/lms/settings', { sync_weekday: weekday, sync_time: time, time_zone: timeZone }),
   lmsDecideDeadline: (id: number, accept: boolean) =>
     json<LmsStatus>('POST', `/api/lms/deadlines/${id}/decide`, { accept }),
   lmsCaptionTranscript: (id: number, materialId: number) =>

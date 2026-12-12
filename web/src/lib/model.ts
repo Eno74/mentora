@@ -138,8 +138,14 @@ export interface LmsStatus {
   total: number;
   /** Code of the last failure; gone after the next success. */
   problem?: string;
-  interval_hours: number;
+  /** -1 every day, else 0 (Sunday) to 6. */
+  sync_weekday: number;
+  /** "HH:MM" in time_zone. */
+  sync_time: string;
+  time_zone: string;
   synced_at: number;
+  /** When the server syncs by itself next (ms); 0 when it will not. */
+  next_sync_at: number;
   /** A learning run that stopped part way; the next one goes on from it. */
   learning?: { rounds: number; pages: number; input_tokens: number; output_tokens: number };
   /** What a recipe just learned found when it was tried. */

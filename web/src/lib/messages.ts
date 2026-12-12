@@ -84,7 +84,7 @@ const problems: Record<string, string> = {
   lms_no_recipe: '이 LMS는 아직 읽는 방법을 모릅니다. AI로 읽는 방법을 먼저 배우세요.',
   lms_busy_here: '학교 LMS에서 다른 작업을 하는 중입니다. 끝난 뒤 다시 시도하세요.',
   lms_not_synced: '이 과목을 먼저 동기화하세요. 아직 Mentora 과목과 이어지지 않았습니다.',
-  lms_invalid_interval: '동기화 간격은 1시간에서 168시간 사이입니다.',
+  lms_invalid_schedule: '동기화 일정은 매일 또는 요일 하나와 00:00~23:59 사이 시각으로 정하세요.',
 };
 
 const lmsProblems: Record<string, string> = {

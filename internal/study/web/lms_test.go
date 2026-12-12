@@ -431,6 +431,43 @@ func TestLMSCanvasWithAToken(t *testing.T) {
 		http.StatusConflict, "lms_connected")
 }
 
+// The sync runs every day at 06:00 Seoul time unless the student picks
+// another day and time; the screen shows when it runs next.
+func TestLMSSchedule(t *testing.T) {
+	site := lmstest.NewCanvas([]lmstest.CanvasCourse{{ID: 101, Name: "Linear Algebra"}})
+	defer site.Close()
+	e := newEnv(t, func(o *options) { o.lms.Client.Transport = site.Client().Transport })
+	alice := e.signIn("alice@example.com")
+	st := alice.lmsOK(http.MethodPost, "/api/lms/connect", map[string]any{"url": site.URL, "kind": "canvas", "token": site.Token})
+	if st.SyncWeekday != -1 || st.SyncTime != "06:00" || st.TimeZone != "Asia/Seoul" || st.NextSyncAt != 0 {
+		t.Fatalf("before a course is chosen: %+v", st)
+	}
+	st = alice.lmsOK(http.MethodPut, "/api/lms/courses", map[string]any{"courses": []map[string]any{{"id": "101", "selected": true}}})
+	seoul, _ := time.LoadLocation("Asia/Seoul")
+	next := time.UnixMilli(st.NextSyncAt).In(seoul)
+	if !next.After(time.Now()) || next.Sub(time.Now()) > 24*time.Hour || next.Hour() != 6 || next.Minute() >= 20 {
+		t.Errorf("next sync = %v, want the next 06:00-06:20 in Seoul", next)
+	}
+
+	st = alice.lmsOK(http.MethodPut, "/api/lms/settings", map[string]any{"sync_weekday": 3, "sync_time": "21:30", "time_zone": "America/New_York"})
+	ny, _ := time.LoadLocation("America/New_York")
+	next = time.UnixMilli(st.NextSyncAt).In(ny)
+	if st.SyncWeekday != 3 || st.SyncTime != "21:30" || st.TimeZone != "America/New_York" ||
+		next.Weekday() != time.Wednesday || next.Hour() != 21 || next.Minute() < 30 || next.Minute() >= 50 || next.Sub(time.Now()) > 7*24*time.Hour {
+		t.Errorf("weekly: %+v, next %v", st, next)
+	}
+	for _, bad := range []map[string]any{
+		{"sync_weekday": 7, "sync_time": "06:00"},
+		{"sync_weekday": -1, "sync_time": "24:00"},
+		{"sync_weekday": -1, "sync_time": "06:00", "time_zone": "Mars/Base"},
+		{"sync_weekday": -1, "sync_time": "06:00", "time_zone": "Local"},
+	} {
+		refused(t, fmt.Sprint(bad), alice.do(http.MethodPut, "/api/lms/settings", bad), http.StatusBadRequest, "lms_invalid_schedule")
+	}
+	refused(t, "bob without a connection", e.signIn("bob@example.com").do(http.MethodPut, "/api/lms/settings", map[string]any{"sync_weekday": -1, "sync_time": "06:00"}),
+		http.StatusConflict, "lms_not_connected")
+}
+
 func TestLMSCaptionsBecomeTranscripts(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
