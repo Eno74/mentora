@@ -32,7 +32,9 @@ var errInsideWorker = errors.New("extract: a parsing process cannot start anothe
 
 // workerOutput is what the worker prints: either an error code or the text.
 type workerOutput struct {
-	Error     string `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Format is what an office document was: "hwp" or "pptx".
+	Format    string `json:"format,omitempty"`
 	Pages     int    `json:"pages"`
 	TextPages int    `json:"text_pages"`
 	Text      string `json:"text"`
@@ -50,7 +52,7 @@ func PDF(ctx context.Context, f *os.File, limits Limits) (Document, error) {
 	if !usable(withoutPageMarkers(out.Text)) {
 		return Document{}, ErrNoText
 	}
-	return Document{Text: out.Text, Pages: out.Pages, TextPages: out.TextPages, Chars: utf8.RuneCountInString(out.Text)}, nil
+	return Document{Format: "pdf", Text: out.Text, Pages: out.Pages, TextPages: out.TextPages, Chars: utf8.RuneCountInString(out.Text)}, nil
 }
 
 // runWorker reads f in a bounded child process of this executable: mode
@@ -95,14 +97,18 @@ func runWorker(ctx context.Context, what string, f *os.File, mode []string, limi
 		return workerOutput{}, ErrTooManyPages
 	case "too_much_text":
 		return workerOutput{}, ErrTooMuchText
-	case "not_hwp":
-		return workerOutput{}, ErrNotHWP
+	case "other_office":
+		return workerOutput{}, ErrOtherOffice
 	case "password":
 		return workerOutput{}, ErrPassword
 	case "distribution":
 		return workerOutput{}, ErrDistribution
 	case "old_hwp":
 		return workerOutput{}, ErrOldHWP
+	case "office_password":
+		return workerOutput{}, ErrOfficePassword
+	case "old_ppt":
+		return workerOutput{}, ErrOldPPT
 	default:
 		return workerOutput{}, ErrUnreadable
 	}

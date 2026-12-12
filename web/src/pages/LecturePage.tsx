@@ -30,6 +30,7 @@ import {
   type ChatSource,
   type Config,
   type DraftAttachment,
+  documentType,
   type LectureNote,
   type MaterialDetail,
   type NoteBlock,
@@ -785,7 +786,10 @@ export function LecturePage({ id, config, at, week }: { id: number; config: Conf
             ) : paged(material) ? (
               <>
                 <div className="page-text" data-ask-source="pdf" data-ask-page={state.page}>
-                  {material.page_texts?.[state.page - 1] || '이 쪽에는 글이 없습니다.'}
+                  {material.page_texts?.[state.page - 1] ||
+                    (documentType(material) === 'PPTX'
+                      ? '이 슬라이드에는 글자가 없습니다. 그림만 있는 슬라이드입니다.'
+                      : '이 쪽에는 글이 없습니다.')}
                 </div>
                 <div className="actions">
                   <button
@@ -1216,8 +1220,10 @@ function NoteDetails({
       )}
       {material.notes.length === 0 && material.kind !== 'pdf' && paged(material) && (
         <p className="muted">
-          한글 문서의 쪽은 한글이 저장한 쪽 나눔을 따르고, 없으면 문단을 묶어 나눕니다. 모든 쪽을 빠짐없이 옮긴 노트를
-          만듭니다. 쪽마다 모델을 부르므로 시작 버튼을 눌러야 만들어집니다.
+          {documentType(material) === 'PPTX'
+            ? '슬라이드 한 장이 한 쪽이고, 발표자 노트도 그 쪽에 들어갑니다.'
+            : '한글 문서의 쪽은 한글이 저장한 쪽 나눔을 따르고, 없으면 문단을 묶어 나눕니다.'}{' '}
+          모든 쪽을 빠짐없이 옮긴 노트를 만듭니다. 쪽마다 모델을 부르므로 시작 버튼을 눌러야 만들어집니다.
         </p>
       )}
     </>

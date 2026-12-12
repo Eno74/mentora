@@ -19,35 +19,32 @@ import (
 // hwpxMaxPart is the most one small part (mimetype, the manifest) is read to.
 const hwpxMaxPart = 1 << 20
 
-func (d *hwpDoc) readHWPX(data []byte) error {
-	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return errHWPDamaged
+// isHWPX reports whether the zip with these parts is an HWPX document.
+func isHWPX(files map[string]*zip.File) (bool, error) {
+	mimetype, ok := files["mimetype"]
+	if !ok {
+		return false, nil
 	}
-	files := map[string]*zip.File{}
+	kind, err := readPart(mimetype)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(string(kind)) == "application/hwp+zip", nil
+}
+
+// readHWPX reads an HWPX document, of these parts by name.
+func (d *hwpDoc) readHWPX(files map[string]*zip.File) error {
 	type section struct {
 		n    int
 		file *zip.File
 	}
 	var sections []section
-	for _, f := range z.File {
-		files[f.Name] = f
-		if rest, ok := strings.CutPrefix(f.Name, "Contents/section"); ok {
+	for name, f := range files {
+		if rest, ok := strings.CutPrefix(name, "Contents/section"); ok {
 			if n, err := strconv.Atoi(strings.TrimSuffix(rest, ".xml")); err == nil && strings.HasSuffix(rest, ".xml") {
 				sections = append(sections, section{n, f})
 			}
 		}
-	}
-	mimetype, ok := files["mimetype"]
-	if !ok {
-		return errNotHWP
-	}
-	kind, err := readPart(mimetype)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(string(kind)) != "application/hwp+zip" {
-		return errNotHWP
 	}
 	// An encrypted package lists how each part was encrypted.
 	if manifest, ok := files["META-INF/manifest.xml"]; ok {
@@ -60,14 +57,14 @@ func (d *hwpDoc) readHWPX(data []byte) error {
 		}
 	}
 	if len(sections) == 0 {
-		return errHWPDamaged
+		return errDamaged
 	}
 	slices.SortFunc(sections, func(a, b section) int { return a.n - b.n })
 	budget := &limitedInflate{left: hwpMaxInflated}
 	for _, s := range sections {
 		rc, err := s.file.Open()
 		if err != nil {
-			return errHWPDamaged
+			return errDamaged
 		}
 		budget.r = rc
 		d.section()
@@ -83,12 +80,12 @@ func (d *hwpDoc) readHWPX(data []byte) error {
 func readPart(f *zip.File) ([]byte, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return nil, errHWPDamaged
+		return nil, errDamaged
 	}
 	defer rc.Close()
 	data, err := io.ReadAll(io.LimitReader(rc, hwpxMaxPart+1))
 	if err != nil || len(data) > hwpxMaxPart {
-		return nil, errHWPDamaged
+		return nil, errDamaged
 	}
 	return data, nil
 }
@@ -120,10 +117,10 @@ func (d *hwpDoc) hwpxSection(r io.Reader) error {
 			break
 		}
 		if err != nil {
-			if errors.Is(err, errHWPDamaged) {
+			if errors.Is(err, errDamaged) {
 				return err
 			}
-			return errHWPDamaged
+			return errDamaged
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -198,7 +195,7 @@ func (d *hwpDoc) hwpxSection(r io.Reader) error {
 			open = append(open, kind)
 		case xml.EndElement:
 			if len(open) == 0 {
-				return errHWPDamaged
+				return errDamaged
 			}
 			kind := open[len(open)-1]
 			open = open[:len(open)-1]
@@ -240,7 +237,7 @@ func (d *hwpDoc) hwpxSection(r io.Reader) error {
 		}
 	}
 	if len(open) != 0 {
-		return errHWPDamaged
+		return errDamaged
 	}
 	return nil
 }

@@ -86,7 +86,7 @@ type Guess struct {
 const Sure = 0.5
 
 // DetectKind decides what a file is from its name, its format ("pdf", "hwp",
-// "text", "srt", "vtt" or "image") and its first pages.
+// "pptx", "text", "srt", "vtt" or "image") and its first pages.
 func DetectKind(name, format, text string) Kind {
 	ext := strings.ToLower(path.Ext(name))
 	switch {
@@ -105,7 +105,7 @@ func DetectKind(name, format, text string) Kind {
 // Kinds returns what a file of the format may be, for the student to choose from.
 func Kinds(format string) []Kind {
 	switch format {
-	case "pdf", "hwp":
+	case "pdf", "hwp", "pptx":
 		return []Kind{Material, Syllabus}
 	case "text":
 		return []Kind{Material, Transcript, Syllabus}

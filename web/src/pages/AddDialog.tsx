@@ -270,10 +270,10 @@ export function AddDialog({
       {tab === 'material' && (
         <>
           <p className="muted help">
-            PDF·한글(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)·텍스트·Markdown. 스캔한 PDF는 글자가 없어 받지
-            않습니다.
+            PDF·한글·PPTX(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)·텍스트·Markdown. 스캔한 PDF는 글자가 없어
+            받지 않습니다.
           </p>
-          {upload('.pdf,.hwp,.hwpx,.txt,.md,application/pdf,text/plain', '올리기')}
+          {upload('.pdf,.hwp,.hwpx,.pptx,.txt,.md,application/pdf,text/plain', '올리기')}
         </>
       )}
       {tab === 'transcript' && (
@@ -292,7 +292,7 @@ export function AddDialog({
       {tab === 'syllabus' && (
         <>
           <p className="muted help">
-            PDF·한글·텍스트·시간표 캡처. 내 API 키로 읽고, 확인 화면에서 고친 뒤에 저장됩니다.
+            PDF·한글·PPTX·텍스트·시간표 캡처. 내 API 키로 읽고, 확인 화면에서 고친 뒤에 저장됩니다.
           </p>
           {keys.length === 0 ? (
             <p className="notice">
@@ -300,7 +300,7 @@ export function AddDialog({
             </p>
           ) : (
             upload(
-              '.pdf,.hwp,.hwpx,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/png,image/jpeg,image/webp',
+              '.pdf,.hwp,.hwpx,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,application/pdf,text/plain,image/png,image/jpeg,image/webp',
               '올리고 읽기 시작',
             )
           )}

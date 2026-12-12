@@ -24,6 +24,8 @@ const FINAL = [
   'hwp_password',
   'hwp_distribution',
   'hwp_old',
+  'office_password',
+  'ppt_old',
   'too_large',
   'unsupported_type',
   'no_text',
@@ -43,7 +45,7 @@ export function retryable(entry: UploadEntry): boolean {
 export type Limits = Pick<Config, 'upload_mb' | 'text_mb' | 'transcript_mb' | 'inbox_files'>;
 
 const AUDIO = ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'oga', 'opus', 'flac', 'wma', 'amr', '3gp', 'webm', 'mp4', 'mov'];
-const OFFICE = ['ppt', 'pptx', 'doc', 'docx', 'key', 'xls', 'xlsx', 'odp', 'odt'];
+const OFFICE = ['doc', 'docx', 'key', 'xls', 'xlsx', 'odp', 'odt'];
 /** A transcript may be longer than a text material. */
 const TRANSCRIPT = ['txt', 'srt', 'vtt'];
 /** Files a folder holds that nobody means to upload. */
@@ -64,6 +66,7 @@ export function refusal(file: Pick<File, 'name' | 'size' | 'type'>, limits: Limi
     return 'audio_not_supported';
   }
   if (OFFICE.includes(ext)) return 'office_file';
+  if (ext === 'ppt') return 'ppt_old';
   const mb = TRANSCRIPT.includes(ext) ? limits.transcript_mb : ext === 'md' ? limits.text_mb : limits.upload_mb;
   if (file.size > mb * 1024 * 1024) return 'too_large';
   return '';

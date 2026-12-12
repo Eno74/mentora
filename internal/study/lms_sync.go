@@ -600,7 +600,7 @@ func (s *Service) takeLMSSyllabus(ctx context.Context, us *store.UserStore, r *l
 // unsupportedLMSFile are kinds of file a material cannot be; they stay links
 // and are not downloaded.
 var unsupportedLMSFile = map[string]bool{
-	".ppt": true, ".pptx": true, ".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
+	".doc": true, ".docx": true, ".xls": true, ".xlsx": true,
 	".zip": true, ".rar": true, ".7z": true, ".alz": true, ".egg": true, ".mp4": true, ".mov": true, ".avi": true, ".mkv": true,
 	".mp3": true, ".wav": true, ".m4a": true, ".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".exe": true, ".ipynb": true,
 }
@@ -630,8 +630,12 @@ func (s *Service) importLMSFiles(ctx context.Context, us *store.UserStore, clien
 			}
 			continue
 		}
-		if unsupportedLMSFile[strings.ToLower(path.Ext(p.Title))] {
-			if err := set("link", "unsupported", "", 0); err != nil {
+		if ext := strings.ToLower(path.Ext(p.Title)); unsupportedLMSFile[ext] || ext == ".ppt" {
+			reason := "unsupported"
+			if ext == ".ppt" {
+				reason = errOldPPT.Code
+			}
+			if err := set("link", reason, "", 0); err != nil {
 				return err
 			}
 			continue

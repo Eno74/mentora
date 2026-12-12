@@ -1,11 +1,7 @@
 package extract
 
 import (
-	"bytes"
-	"context"
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,78 +23,9 @@ import (
 // and footers are left out. An equation reads as its script ("{1} over
 // {2}"). Pictures are not read: a document of pictures has no text.
 
-// hwpMode is the first worker argument that asks for an HWP or HWPX file.
-const hwpMode = "hwp"
-
 // pageChars is how much text a page holds before the next paragraph starts
 // another one.
 const pageChars = 3000
-
-var (
-	// ErrNotHWP: a zip or an OLE compound file that is not an HWP document
-	// (a Word, PowerPoint or Excel file).
-	ErrNotHWP = errors.New("extract: not an HWP document")
-	// ErrPassword: an HWP document locked with a password.
-	ErrPassword = errors.New("extract: the document is locked with a password")
-	// ErrDistribution: a distribution document (배포용 문서) or one under DRM:
-	// its author made it read-only and its text is not for copying.
-	ErrDistribution = errors.New("extract: the document is a read-only distribution document")
-	// ErrOldHWP: a file of Hangul 3.0 or older (HWP 3), a format of its own.
-	ErrOldHWP = errors.New("extract: an HWP 3 document")
-
-	errNotHWP       = errors.New("not an HWP document")
-	errPassword     = errors.New("password")
-	errDistribution = errors.New("distribution document")
-	errOldHWP       = errors.New("HWP 3 document")
-	errHWPDamaged   = errors.New("damaged HWP document")
-)
-
-var (
-	oleMagic  = []byte("\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
-	zipMagic  = []byte("PK\x03\x04")
-	hwp3Magic = []byte("HWP Document File V3")
-)
-
-// MaybeHWP reports whether the first bytes can be an HWP file: an OLE
-// compound file (as .doc and .ppt are too), a zip (as .docx) or an HWP 3
-// file. Only HWP can tell; it answers ErrNotHWP for the others.
-func MaybeHWP(head []byte) bool {
-	return bytes.HasPrefix(head, oleMagic) || bytes.HasPrefix(head, zipMagic) || bytes.HasPrefix(head, hwp3Magic)
-}
-
-// HWP extracts the text of an HWP 5 or HWPX file in a bounded child process
-// of this executable, the way PDF does. Pages are as described above.
-func HWP(ctx context.Context, f *os.File, limits Limits) (Document, error) {
-	out, err := runWorker(ctx, "HWP", f, []string{hwpMode}, limits)
-	if err != nil {
-		return Document{}, err
-	}
-	if out.Pages == 0 || !usable(withoutPageMarkers(out.Text)) {
-		return Document{}, ErrNoText
-	}
-	return Document{Text: out.Text, Pages: out.Pages, TextPages: out.TextPages, Chars: utf8.RuneCountInString(out.Text)}, nil
-}
-
-// readHWP is the worker's side of HWP.
-func readHWP(data []byte, maxPages int, text *textWriter) workerOutput {
-	d := &hwpDoc{text: text, maxPages: maxPages}
-	var err error
-	switch {
-	case bytes.HasPrefix(data, oleMagic):
-		err = d.readHWP5(data)
-	case bytes.HasPrefix(data, zipMagic):
-		err = d.readHWPX(data)
-	case bytes.HasPrefix(data, hwp3Magic):
-		err = errOldHWP
-	default:
-		err = errNotHWP
-	}
-	if err != nil {
-		return failure(err)
-	}
-	d.endPage()
-	return workerOutput{Pages: d.pages, TextPages: d.textPages, Text: strings.TrimSpace(text.b.String())}
-}
 
 // hwpDoc writes the text of a document in pages, paragraph by paragraph.
 type hwpDoc struct {

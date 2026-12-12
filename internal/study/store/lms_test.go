@@ -53,9 +53,10 @@ func TestScheduledLMS(t *testing.T) {
 	}
 }
 
-// 017_hwp lets an HWP upload wait (format 'hwp') and gives back to the next
-// sync the LMS files that stayed links only because their type was not read.
-func TestMigrationTakesHWPLinksAgain(t *testing.T) {
+// 017_hwp and 020_pptx let an HWP or PPTX upload wait (format 'hwp',
+// 'pptx') and give back to the next sync the LMS files that stayed links only
+// because their type was not read.
+func TestMigrationsTakeHWPAndPPTXLinksAgain(t *testing.T) {
 	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "study.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +93,8 @@ func TestMigrationTakesHWPLinksAgain(t *testing.T) {
 		{"f5", "스캔본.pdf", "link", "no_text"},
 		{"f6", "교재 미리보기", "link", "view_only"},
 		{"f7", "1주차.pdf", "imported", ""},
+		{"f8", "옛 슬라이드.ppt", "link", "unsupported"},
+		{"f9", "과제 양식.docx", "link", "unsupported"},
 	}
 	for _, it := range items {
 		if _, err := db.Exec(`INSERT INTO lms_items (user_id, lms_course, kind, lms_id, title, status, reason, sha256, created_at)
@@ -119,7 +122,8 @@ func TestMigrationTakesHWPLinksAgain(t *testing.T) {
 		got = append(got, id+" "+status+" "+reason+" "+sum)
 	}
 	rows.Close()
-	want := []string{"f1 new  ", "f2 new  ", "f3 link unsupported abc", "f4 new  ", "f5 link no_text abc", "f6 link view_only abc", "f7 imported  abc"}
+	want := []string{"f1 new  ", "f2 new  ", "f3 new  ", "f4 new  ", "f5 link no_text abc", "f6 link view_only abc", "f7 imported  abc",
+		"f8 link unsupported abc", "f9 link unsupported abc"}
 	if !slices.Equal(got, want) {
 		t.Errorf("items = %q, want %q", got, want)
 	}
@@ -129,6 +133,9 @@ func TestMigrationTakesHWPLinksAgain(t *testing.T) {
 	}
 	if _, err := db.Exec(`INSERT INTO inbox_items (user_id, name, format, file, size, sha256, created_at) VALUES (1, 'a.hwp', 'hwp', 'bbb', 10, 'y', 0)`); err != nil {
 		t.Errorf("an HWP upload after 017: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO inbox_items (user_id, name, format, file, size, sha256, created_at) VALUES (1, 'a.pptx', 'pptx', 'ccc', 10, 'z', 0)`); err != nil {
+		t.Errorf("a PPTX upload after 020: %v", err)
 	}
 }
 

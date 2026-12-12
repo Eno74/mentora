@@ -143,13 +143,13 @@ func (s *Service) AddImport(ctx context.Context, us *store.UserStore, courseID i
 	} else {
 		kind, ok := sniffDocument(head[:n])
 		if !ok {
-			return ImportView{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, plain text and PNG, JPEG or WebP pictures can be uploaded here.")
+			return ImportView{}, problem(http.StatusUnsupportedMediaType, "unsupported_type", "Only PDF, HWP, PPTX, plain text and PNG, JPEG or WebP pictures can be uploaded here.")
 		}
 		doc, err := readDocument(ctx, file, kind, size)
 		if err != nil {
 			return ImportView{}, err
 		}
-		im.Kind, im.Text, im.Tokens = materialKind(kind), doc.Text, llm.EstimateTokens(doc.Text)
+		im.Kind, im.Text, im.Tokens = materialKind(doc.Format), doc.Text, llm.EstimateTokens(doc.Text)
 		if im.Tokens > MaxImportTokens {
 			return ImportView{}, problem(http.StatusUnprocessableEntity, "syllabus_too_long", "This is too long for a syllabus. Upload it as course material instead.")
 		}
