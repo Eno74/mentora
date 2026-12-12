@@ -13,8 +13,10 @@ import type {
   MemorySuggestion,
   StoredKey,
 } from './model.ts';
+import { Menu, type MenuItem } from './Menu.tsx';
 import { Notes } from './Notes.tsx';
 import { CloseButton, useDismiss } from './popup.tsx';
+import { Glyph } from './shell.tsx';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
 
@@ -37,7 +39,7 @@ export function ChatPanel({
   onOpenPage,
   onClose,
   sheet,
-  width,
+  attach,
 }: {
   material: MaterialDetail;
   /** The page on screen. */
@@ -55,8 +57,8 @@ export function ChatPanel({
   onClose: () => void;
   /** Shown as a sheet over the lecture instead of beside it. */
   sheet: boolean;
-  /** Its width beside the lecture. */
-  width: number;
+  /** What the + under the box can attach to the question (a region of the original, the page). */
+  attach: MenuItem[];
 }) {
   const [mode, setMode] = useState<'chat' | 'tree'>('chat');
   const [sessionId, setSessionId] = useState<number | null>(null);
@@ -135,6 +137,15 @@ export function ChatPanel({
     // The box exists once the chat view is back.
     window.setTimeout(() => input.current?.focus(), 0);
   }, [focus]);
+
+  // The box grows with what is typed, up to its max-height; past that it scrolls inside itself.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text changes
+  useLayoutEffect(() => {
+    const box = input.current;
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${box.scrollHeight}px`;
+  }, [text, mode]);
 
   // Keep the newest message in view, unless the student scrolled up to read.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the conversation grows
@@ -262,13 +273,7 @@ export function ChatPanel({
   };
 
   return (
-    <aside
-      ref={panel}
-      id="chat-panel"
-      className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'}
-      style={sheet ? undefined : { width }}
-      aria-label="AI 대화"
-    >
+    <aside ref={panel} id="chat-panel" className={sheet ? 'chat-panel chat-sheet' : 'chat-panel'} aria-label="AI 대화">
       <header className="chat-head">
         <p className="crumb muted">
           {material.course_name} / {material.name} / {page}쪽
@@ -408,6 +413,13 @@ export function ChatPanel({
 
           {error && <p className="error">{error}</p>}
 
+          {visionBlocked && (
+            <p className="error">
+              {modelText(key.model)} 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림 첨부를 빼거나 그림을
+              읽는 모델을 고르세요.
+            </p>
+          )}
+
           <form className="chat-composer" onSubmit={send}>
             {drafts.length > 0 && (
               <div className="chat-chips">
@@ -429,56 +441,62 @@ export function ChatPanel({
                 ))}
               </div>
             )}
-            <textarea
-              ref={input}
-              rows={3}
-              placeholder="이 강의에 질문하기"
-              aria-label="질문"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                // Enter sends, Shift+Enter breaks the line; Enter that ends a Korean syllable is the input method's.
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
-              }}
-            />
-            {visionBlocked && (
-              <p className="error">
-                {modelText(key.model)} 모델은 그림을 읽지 못해 잘라낸 영역을 보낼 수 없습니다. 그림 첨부를 빼거나 그림을
-                읽는 모델의 키를 고르세요.
-              </p>
-            )}
-            {keys.length === 0 ? (
-              <p className="notice">
-                저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
-              </p>
-            ) : (
-              <div className="inline-form">
-                <label className="field">
-                  <span>모델</span>
-                  <select value={key?.provider ?? ''} onChange={(e) => choose(e.target.value)}>
-                    {keys.map((k) => (
-                      <option key={k.provider} value={k.provider}>
-                        {providerLabel(k.provider)} · {modelText(k.model)}
-                        {k.images ? '' : ' (글만)'}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {streaming ? (
-                  <button type="button" className="button" onClick={stop}>
-                    중지
-                  </button>
-                ) : (
-                  <button
-                    type="submit"
-                    className="button button-primary"
-                    disabled={visionBlocked || (text.trim() === '' && drafts.length === 0)}
-                  >
-                    보내기
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="chat-input">
+              <textarea
+                ref={input}
+                rows={1}
+                placeholder="질문하기"
+                aria-label="질문"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter sends, Shift+Enter breaks the line; Enter that ends a Korean syllable is the input method's.
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
+                }}
+              />
+              {streaming ? (
+                <button type="button" className="button chat-send" aria-label="중지" title="중지" onClick={stop}>
+                  <Glyph name="stop" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="button button-primary chat-send"
+                  aria-label="보내기"
+                  title="보내기 (Enter)"
+                  disabled={!key || visionBlocked || (text.trim() === '' && drafts.length === 0)}
+                >
+                  <Glyph name="send" />
+                </button>
+              )}
+            </div>
+            <div className="chat-tools">
+              {attach.length > 0 && (
+                <Menu label="첨부" trigger={<Glyph name="plus" />} className="chat-attach" items={attach} />
+              )}
+              <span className="chat-hint">AI는 실수할 수 있어요</span>
+              {key ? (
+                <Menu
+                  label={`모델: ${providerLabel(key.provider)} · ${modelText(key.model)}`}
+                  trigger={
+                    <>
+                      <span className="chat-model-name">{modelText(key.model)}</span>
+                      <Glyph name="chevron" size={14} />
+                    </>
+                  }
+                  className="chat-model"
+                  items={keys.map((k) => ({
+                    label: `${providerLabel(k.provider)} · ${modelText(k.model)}${k.images ? '' : ' (글만)'}`,
+                    checked: k.provider === key.provider,
+                    onSelect: () => choose(k.provider),
+                  }))}
+                />
+              ) : (
+                <a className="chat-model" href="#/settings">
+                  API 키 저장하기
+                </a>
+              )}
+            </div>
           </form>
         </>
       )}

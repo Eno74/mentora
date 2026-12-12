@@ -130,7 +130,7 @@ PDF 하나를 쪽마다 빠짐없이 옮긴 정리 노트(작업 종류 `lecture
 
 ### AI 대화와 세션 트리
 
-강의 화면 오른쪽 440px 패널(접기·펼치기). 강의에 남는 폭이 960px 미만이면 화면 아래에서 올라오는 시트로 연다. 서버는 `internal/study/chat.go`, 저장은 `internal/study/store/chat.go`(`006_chat.sql`, `011_chat_material_tree.sql`), 화면은 `web/src/lib/ChatPanel.tsx`.
+강의 화면 오른쪽 끝에 붙은 440px 패널(접기·펼치기, 폭 조절 바). 창 위 끝부터 아래 끝까지 고정이라 위 머리말과 상관없이 높이가 같고, 메시지 목록만 스크롤하며 입력칸은 늘 맨 아래에 있다. 강의에 남는 폭이 960px 미만이면 화면 아래에서 올라오는 시트로 연다. 입력칸은 한 줄로 시작해 여섯 줄까지 자라고(Enter 보내기, Shift+Enter 줄바꿈, 보내는 중엔 그 자리가 중지), 그 아래 한 줄에 + 첨부 메뉴(원문 영역 잘라 붙이기, 지금 쪽의 노트·한글/PowerPoint 원문 글 붙이기), 안내 문구, 모델 고르기가 있다. 첨부는 있을 때만 입력칸 위에 칩 한 줄로 보인다. 서버는 `internal/study/chat.go`, 저장은 `internal/study/store/chat.go`(`006_chat.sql`, `011_chat_material_tree.sql`), 화면은 `web/src/lib/ChatPanel.tsx`.
 
 - 질문하기: 원문 PDF(pdf.js 글자 층), 노트, 수업 녹취의 "교수님 말씀"에서 글을 드래그하면 "질문하기" 버튼이 뜨고, 누르면 그 글과 쪽 번호가 입력란에 첨부로 붙는다. 원문의 "영역 선택"으로 끌면 그 부분을 그림으로 잘라 붙인다. 드래그할 수 있는 곳은 `data-ask-source`(`pdf`·`note`·`transcript`)와 `data-ask-page`로 표시한 요소다.
 - 그림 첨부는 그림을 읽는 모델(`providers.Info.Images`, 키 목록의 `images`)일 때만 보내고, 아니면 보내기를 막고 이유를 보여 준다. 그림을 못 읽는 모델로 이어 가는 대화에는 앞선 그림이 "볼 수 없는 그림" 문장으로 들어간다.

@@ -128,6 +128,8 @@ const glyphs = {
   plus: <path d="M10 4.5v11M4.5 10h11" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
   arrow: <path d="M4.5 10h11M11 5.5l4.5 4.5-4.5 4.5" />,
+  send: <path d="M15.5 4.5v5a2 2 0 0 1-2 2h-9M8 8l-3.5 3.5L8 15" />,
+  stop: <rect x="6" y="6" width="8" height="8" rx="1.5" />,
   upload: <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 13.5v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2" />,
 };
 
