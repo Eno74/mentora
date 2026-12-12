@@ -30,6 +30,12 @@ func main() {
 	// A process started to parse one PDF never gets here: it does that and
 	// exits while internal/extract is initialized, before any configuration or
 	// secret is read.
+	if len(os.Args) > 1 && os.Args[1] == "lms-probe" {
+		if err := lmsProbe(os.Args[2:]); err != nil {
+			log.Fatalf("study lms-probe: %v", err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		log.Fatalf("study: %v", err)
 	}

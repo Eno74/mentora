@@ -649,3 +649,116 @@ func TestLMSCaptionsBecomeTranscripts(t *testing.T) {
 		}
 	}
 }
+
+// runLines are the lines of the newest run of the LMS log as
+// "course step n detail".
+func (c *client) runLines() (store.LMSRun, []string) {
+	c.e.t.Helper()
+	got := expect[struct {
+		Runs []store.LMSRun `json:"runs"`
+	}](c.e.t, c.do(http.MethodGet, "/api/lms/runs", nil), http.StatusOK)
+	if len(got.Runs) == 0 {
+		c.e.t.Fatal("no run in the log")
+	}
+	var lines []string
+	for _, l := range got.Runs[0].Lines {
+		lines = append(lines, strings.TrimSpace(fmt.Sprintf("%s %s %d %s", l.Course, l.Step, l.N, l.Detail)))
+	}
+	return got.Runs[0], lines
+}
+
+// A sync writes what it did, course by course, to a log the settings screen
+// shows; a course's syllabus on the LMS goes to the syllabus import (read
+// with the student's model into a proposal to check), once per content.
+func TestLMSSyncLogAndSyllabus(t *testing.T) {
+	e := newEnv(t, func(o *options) { o.provider = syllabusModel })
+	alice := e.signIn("alice@example.com")
+	alice.key("anthropic", testKey("alice"))
+	courses, todos := ilosCourses(false, "2099.04.20 오후 11:59")
+	courses = courses[:1]
+	courses[0].Syllabus = [][2]string{{"교과목명", "자료구조"}, {"주별강의계획", "8주 중간고사 midterm: 2099-04-22"}}
+	site := lmstest.NewILOS(courses, todos)
+	defer site.Close()
+
+	st := alice.lmsOK(http.MethodPost, "/api/lms/connect", map[string]any{"name": "학교", "url": site.URL + "/ilos/main/main_form.acl",
+		"username": site.User, "password": site.Password})
+	run, lines := alice.runLines()
+	if run.Kind != "scan" || run.EndedAt == 0 || run.Problem != "" || !slices.Contains(lines, "자료구조 files_found 3") {
+		t.Errorf("scan run = %+v %q", run, lines)
+	}
+	ds := lmsCourseOf(t, st, "자료구조")
+	alice.lmsOK(http.MethodPut, "/api/lms/courses", map[string]any{"courses": []map[string]any{{"id": ds.ID, "selected": true, "course_id": -1}}})
+	st = alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	run, lines = alice.runLines()
+	for _, want := range []string{"courses 1", "자료구조 course 0", "자료구조 classroom 1", "자료구조 board_posts 1",
+		"자료구조 files_taken 1", "자료구조 files_link 1 unsupported", "자료구조 files_link 1 view_only", "자료구조 syllabus 0 queued"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the sync's log lacks %q: %q", want, lines)
+		}
+	}
+	if run.Kind != "sync" || run.EndedAt == 0 || run.Problem != "" {
+		t.Errorf("sync run = %+v", run)
+	}
+	raw := alice.do(http.MethodGet, "/api/lms/runs", nil).Body.String()
+	_, session := site.Cookie()
+	for _, secret := range []string{site.URL, session, site.Password, "20261234"} {
+		if strings.Contains(raw, secret) {
+			t.Errorf("the log holds %q", secret)
+		}
+	}
+
+	// The syllabus was read into a proposal; nothing of it is saved before
+	// the student confirms it.
+	course := lmsCourseOf(t, st, "자료구조").CourseID
+	h := alice.home(course)
+	var syllabusJobs []jobView
+	for _, j := range h.Jobs {
+		if j.Kind == "syllabus" {
+			syllabusJobs = append(syllabusJobs, j)
+		}
+	}
+	if len(syllabusJobs) != 1 {
+		t.Fatalf("syllabus jobs = %+v", h.Jobs)
+	}
+	if job := alice.await(syllabusJobs[0].ID); job.Status != "done" {
+		t.Fatalf("the syllabus's job: %+v", job)
+	}
+	if got := expect[jobView](t, alice.do(http.MethodGet, fmt.Sprintf("/api/jobs/%d", syllabusJobs[0].ID), nil), http.StatusOK); got.Result.Syllabus == nil ||
+		got.Result.Syllabus.Events[0].Date != "2099-04-22" {
+		t.Errorf("proposal = %+v", got.Result)
+	}
+	if h := alice.home(course); len(h.Events) != 0 {
+		t.Errorf("the syllabus was saved before the student confirmed it: %+v", h.Events)
+	}
+
+	// The same syllabus is not read again; a changed one is.
+	alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	if _, lines := alice.runLines(); !slices.Contains(lines, "자료구조 syllabus 0 same") {
+		t.Errorf("second sync: %q", lines)
+	}
+	courses[0].Syllabus[1][1] = "8주 중간고사 midterm: 2099-04-29"
+	site.SetCourses(courses, todos)
+	alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	if _, lines := alice.runLines(); !slices.Contains(lines, "자료구조 syllabus 0 queued") {
+		t.Errorf("sync after the syllabus changed: %q", lines)
+	}
+
+	// A session that ended is in the log, in a word the screen shows.
+	site.Session = "renewed"
+	alice.lmsOK(http.MethodPost, "/api/lms/sync", nil)
+	if run, _ := alice.runLines(); run.Problem != "lms_signed_out" || run.EndedAt == 0 {
+		t.Errorf("run after the session ended = %+v", run)
+	}
+	got := expect[struct {
+		Runs []store.LMSRun `json:"runs"`
+	}](t, alice.do(http.MethodGet, "/api/lms/runs", nil), http.StatusOK)
+	if len(got.Runs) != store.KeepLMSRuns {
+		t.Errorf("%d runs kept, want %d", len(got.Runs), store.KeepLMSRuns)
+	}
+	bob := e.signIn("bob@example.com")
+	if other := expect[struct {
+		Runs []store.LMSRun `json:"runs"`
+	}](t, bob.do(http.MethodGet, "/api/lms/runs", nil), http.StatusOK); len(other.Runs) != 0 {
+		t.Errorf("bob sees alice's log: %+v", other.Runs)
+	}
+}

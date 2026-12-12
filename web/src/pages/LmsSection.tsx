@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, lmsProblemText, lmsReasonText, modelText, problemText } from '../lib/messages.ts';
 import type { Config, Course, LmsAccount, LmsCourse, LmsItem, LmsStatus, Material, StoredKey } from '../lib/model.ts';
+import { LmsSyncLog } from './LmsSyncLog.tsx';
 
 /** How often the status is read while a read or a learning run is under way. */
 const POLL_MS = 1500;
@@ -406,6 +407,7 @@ function Connected({
         </>
       )}
       <ScheduleForm status={status} disabled={disabled} act={act} />
+      <LmsSyncLog busy={status.busy} />
     </>
   );
 }

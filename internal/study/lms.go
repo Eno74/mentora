@@ -636,15 +636,18 @@ func (s *Service) lmsHandler(work func(ctx context.Context, us *store.UserStore,
 		us := s.Store.ForUser(job.UserID)
 		var in lmsJob
 		_ = json.Unmarshal(job.Payload, &in)
+		ctx, runLog := startLMSLog(ctx, us, strings.TrimPrefix(job.Kind, "lms_"))
 		err := work(ctx, us, in)
 		if errors.Is(err, lms.ErrSession) {
 			r, _ := s.lmsReader(ctx, us, false)
 			if rerr := s.lmsRelogin(ctx, r); rerr == nil {
+				runLog.line(ctx, "", "relogin", 0, "")
 				err = work(ctx, us, in)
 			} else if !errors.Is(rerr, lms.ErrSession) {
 				err = rerr
 			}
 		}
+		runLog.end(ctx, LMSCode(err))
 		if errors.Is(err, lms.ErrSession) {
 			if dbErr := us.SetLMS(ctx, "session", nil); dbErr != nil && !errors.Is(dbErr, store.ErrNotFound) {
 				log.Printf("study: lms: forget the session: %s", LMSCode(dbErr))

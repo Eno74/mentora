@@ -15,6 +15,7 @@ import type {
   DriveStatus,
   LmsAccount,
   LmsConnect,
+  LmsRun,
   LmsStatus,
   Inbox,
   InboxChoice,
@@ -345,6 +346,7 @@ export const api = {
   syncDrive: () => send<DriveStatus>('POST', '/api/desktop/drive/sync'),
   disconnectDrive: () => send<{ revoked: boolean }>('POST', '/api/desktop/drive/disconnect'),
   lms: () => send<LmsStatus>('GET', '/api/lms'),
+  lmsRuns: () => send<{ runs: LmsRun[] }>('GET', '/api/lms/runs'),
   /** The account goes to the server for one sign-in; it is kept (sealed) only with remember. */
   connectLms: (connect: LmsConnect) => json<LmsStatus>('POST', '/api/lms/connect', connect),
   lmsLogin: (account: LmsAccount) => json<LmsStatus>('POST', '/api/lms/login', account),
