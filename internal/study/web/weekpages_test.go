@@ -59,7 +59,7 @@ func rangesOf(p study.Progress, material int64) string {
 func TestWeekPagesFollowTheClasses(t *testing.T) {
 	e := newEnv(t)
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	notes := alice.pdf(ds, "강의노트 나머지 전체.pdf", longNotes())
 	two := 2
 	expect[materialView](t, alice.do(http.MethodPatch, fmt.Sprintf("/api/materials/%d", notes), study.MaterialEdit{Week: &two}), http.StatusOK)
@@ -233,7 +233,7 @@ func TestAskTheModelWhereWeeksStart(t *testing.T) {
 	}
 	e := newEnv(t, func(o *options) { o.provider = model })
 	alice := e.signIn("alice@example.com")
-	ds, _ := semester(t, alice)
+	ds, _ := twoCourses(t, alice)
 	notes := alice.pdf(ds, "notes.pdf", longNotes())
 	two := 2
 	expect[materialView](t, alice.do(http.MethodPatch, fmt.Sprintf("/api/materials/%d", notes), study.MaterialEdit{Week: &two}), http.StatusOK)
