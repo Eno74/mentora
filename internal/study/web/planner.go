@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"mime"
 	"net/http"
@@ -283,6 +284,28 @@ func (s *Server) setItemDone(w http.ResponseWriter, r *http.Request, a account) 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// mark checks an item of the course's home (a material studied, an event
+// over) or takes the check off, with set.
+func (s *Server) mark(set func(context.Context, *store.UserStore, int64, bool) error) func(http.ResponseWriter, *http.Request, account) {
+	return func(w http.ResponseWriter, r *http.Request, a account) {
+		id, ok := pathID(w, r, "id")
+		if !ok {
+			return
+		}
+		var in struct {
+			Done bool `json:"done"`
+		}
+		if !readJSON(w, r, &in) {
+			return
+		}
+		if err := set(r.Context(), a.us, id, in.Done); err != nil {
+			fail(w, "check off", err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // calendarFile downloads the plan and the dated events as an .ics file.

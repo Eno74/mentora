@@ -1,301 +1,113 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
-import { MemorySection } from '../lib/Memory.tsx';
-import {
-  dateTime,
-  failureText,
-  isActive,
-  materialSummary,
-  modelText,
-  problemText,
-  statusText,
-} from '../lib/messages.ts';
-import type { Config, CourseHomeDetail, Job, StoredKey } from '../lib/model.ts';
-import { CourseHome, CourseSummary } from './CourseHome.tsx';
-import { CourseTranscripts } from './Transcripts.tsx';
+import { today } from '../lib/dates.ts';
+import { problemText } from '../lib/messages.ts';
+import type { ChatSession, Config, PlanItem } from '../lib/model.ts';
+import { Glyph } from '../lib/shell.tsx';
+import { AddDialog, type AddTab } from './AddDialog.tsx';
+import { CourseLoading, CourseNav, useCourseDetail } from './CourseFrame.tsx';
+import { CourseAside, CourseBoard, CourseHero, recentEntries } from './CourseHome.tsx';
 
-const POLL_MS = 2000;
+/** How many of the course's lectures the right column asks for their conversations. */
+const CHAT_MATERIALS = 12;
 
+/** A course's home: its hero, menu, syllabus and alerts, the weeks, and today's plan and what is new beside them. */
 export function CoursePage({ id, config }: { id: number; config: Config }) {
-  const [course, setCourse] = useState<CourseHomeDetail | null>(null);
-  const [keys, setKeys] = useState<StoredKey[]>([]);
-  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
-  const [provider, setProvider] = useState('');
-  const [loadError, setLoadError] = useState('');
-  const [uploadError, setUploadError] = useState('');
-  const [jobError, setJobError] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const fileInput = useRef<HTMLInputElement>(null);
+  const { course, keys, error, setError, refresh } = useCourseDetail(id);
+  const [adding, setAdding] = useState<AddTab | null>(null);
+  const [plan, setPlan] = useState<PlanItem[] | null>(null);
+  const [examMentions, setExamMentions] = useState(0);
+  const [suggestions, setSuggestions] = useState(0);
+  const [chats, setChats] = useState<ChatSession[]>([]);
 
-  const refresh = useCallback(async () => {
+  const loadPlan = useCallback(async () => {
+    const day = today();
     try {
-      setCourse(await api.course(id));
-      setLoadError('');
-    } catch (failure) {
-      setLoadError(problemText(failure));
+      const planner = await api.planner(day, day, day);
+      setPlan(planner.items.filter((i) => i.course_id === id && i.date === day));
+    } catch {
+      setPlan([]);
     }
   }, [id]);
 
   useEffect(() => {
-    void refresh();
-    api.keys().then(
-      (list) => {
-        setKeys(list);
-        setProvider((current) => current || (list[0]?.provider ?? ''));
-      },
+    void loadPlan();
+    api.remarks(id).then(
+      (r) => setExamMentions(r.exam.length),
       () => {},
     );
-  }, [refresh]);
-
-  // While a job is waiting or running, ask again every two seconds.
-  const active = course?.jobs.some(isActive) ?? false;
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => void refresh(), POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [active, refresh]);
-
-  if (course === null) {
-    return loadError ? (
-      <p className="error">
-        {loadError} <a href="#/">과목 목록으로</a>
-      </p>
-    ) : (
-      <p className="muted">불러오는 중…</p>
+    api.memories(id).then(
+      (list) => setSuggestions(list.suggestions.filter((s) => s.course_id === id).length),
+      () => {},
     );
-  }
+  }, [id, loadPlan]);
 
-  const upload = async (event: FormEvent) => {
-    event.preventDefault();
-    const file = fileInput.current?.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    setUploadError('');
-    try {
-      const material = await api.uploadMaterial(id, file);
-      setSelected((current) => new Set(current).add(material.id));
-      if (fileInput.current) fileInput.current.value = '';
-      await refresh();
-    } catch (failure) {
-      setUploadError(problemText(failure));
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const toggle = (materialId: number) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (!next.delete(materialId)) next.add(materialId);
-      return next;
+  // The conversations of the newest lectures; one request per lecture, so only so many.
+  const pdfs = (course?.material_list ?? [])
+    .filter((m) => m.kind === 'pdf')
+    .slice(-CHAT_MATERIALS)
+    .map((m) => m.id)
+    .join(',');
+  useEffect(() => {
+    if (!pdfs) return;
+    let cancelled = false;
+    Promise.all(pdfs.split(',').map((m) => api.chats(Number(m)).catch(() => []))).then((lists) => {
+      if (!cancelled) setChats(lists.flat());
     });
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfs]);
 
-  const removeMaterial = async (materialId: number, name: string) => {
-    if (!window.confirm(`자료 "${name}"을(를) 지울까요?`)) return;
-    try {
-      await api.deleteMaterial(materialId);
-      setSelected((current) => {
-        const next = new Set(current);
-        next.delete(materialId);
-        return next;
-      });
-      await refresh();
-    } catch (failure) {
-      setUploadError(problemText(failure));
-    }
-  };
+  if (!course) return <CourseLoading error={error} />;
 
-  const start = async (event: FormEvent) => {
-    event.preventDefault();
-    setStarting(true);
-    setJobError('');
-    try {
-      // Only materials that still exist; one may have been deleted since it was ticked.
-      const ids = course.material_list.filter((m) => selected.has(m.id)).map((m) => m.id);
-      await api.startSummary(id, provider, ids);
-      await refresh();
-    } catch (failure) {
-      setJobError(problemText(failure));
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const cancel = async (job: Job) => {
-    try {
-      await api.cancelJob(job.id);
-      await refresh();
-    } catch (failure) {
-      setJobError(problemText(failure));
-    }
-  };
-
-  const removeCourse = async () => {
-    if (!window.confirm(`과목 "${course.name}"과 그 자료, 노트를 모두 지울까요?`)) return;
-    try {
-      await api.deleteCourse(id);
-      window.location.hash = '#/';
-    } catch (failure) {
-      setLoadError(problemText(failure));
-    }
-  };
-
-  const notes = course.jobs.filter((job) => job.kind === 'summary');
-  const chosen = course.material_list.filter((m) => selected.has(m.id)).length;
   const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
+  const toggle = async (item: PlanItem) => {
+    try {
+      await api.setDone(item.id, !item.done);
+      await loadPlan();
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
 
   return (
     <>
       <p className="crumb">
         <a href="#/">과목</a>
       </p>
-      <div className="title-row">
-        <h1>{course.name}</h1>
-        <button type="button" className="button button-danger" onClick={removeCourse}>
-          과목 지우기
+      <CourseHero course={course} />
+      <CourseNav id={id} current="home">
+        <button type="button" className="button button-primary add-button" onClick={() => setAdding('material')}>
+          <Glyph name="plus" />
+          <span className="add-label">추가</span>
         </button>
-      </div>
-      {loadError && <p className="error">{loadError}</p>}
-      <div className="columns">
-        <aside className="columns-aside">
-          <CourseSummary course={course} refresh={refresh} />
-        </aside>
-        <div className="columns-main">
-          <CourseHome course={course} keys={keys} providerLabel={providerLabel} refresh={refresh} />
-
-          <section className="card">
-            <h2>자료</h2>
-            <p className="muted">
-              PDF(최대 {config.upload_mb}MB, {config.pdf_pages}쪽)와 텍스트·Markdown 파일을 올릴 수 있습니다. 스캔한
-              이미지로 된 PDF는 텍스트가 없어 받지 않습니다.
-            </p>
-            <form className="inline-form" onSubmit={upload}>
-              <label className="field">
-                <span>파일</span>
-                <input
-                  ref={fileInput}
-                  type="file"
-                  name="file"
-                  required
-                  accept=".pdf,.txt,.md,application/pdf,text/plain"
-                />
-              </label>
-              <button type="submit" className="button" disabled={uploading}>
-                {uploading ? '올리는 중…' : '올리기'}
-              </button>
-            </form>
-            {uploadError && <p className="error">{uploadError}</p>}
-            {course.material_list.length === 0 ? (
-              <p className="muted">아직 올린 자료가 없습니다.</p>
-            ) : (
-              <ul className="list">
-                {course.material_list.map((material) => (
-                  <li key={material.id} className="row">
-                    <label className="check">
-                      <input type="checkbox" checked={selected.has(material.id)} onChange={() => toggle(material.id)} />
-                      <span>
-                        <span className="row-title">{material.name}</span>
-                        <span className="muted">{materialSummary(material)}</span>
-                      </span>
-                    </label>
-                    <span className="actions">
-                      {material.kind === 'pdf' && (
-                        <a className="button button-quiet" href={`#/materials/${material.id}`}>
-                          강의 보기
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        className="button button-quiet"
-                        onClick={() => removeMaterial(material.id, material.name)}
-                      >
-                        지우기
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="card">
-            <h2>요약 노트 만들기</h2>
-            {keys.length === 0 ? (
-              <p className="notice">
-                저장된 API 키가 없습니다. <a href="#/settings">설정에서 키 저장하기</a>
-              </p>
-            ) : (
-              <form className="inline-form" onSubmit={start}>
-                <label className="field">
-                  <span>제공자</span>
-                  <select name="provider" value={provider} onChange={(e) => setProvider(e.target.value)}>
-                    {keys.map((key) => (
-                      <option key={key.provider} value={key.provider}>
-                        {providerLabel(key.provider)} · {modelText(key.model)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button type="submit" className="button button-primary" disabled={starting || chosen === 0}>
-                  고른 자료 {chosen}개 요약하기
-                </button>
-              </form>
-            )}
-            {jobError && <p className="error">{jobError}</p>}
-          </section>
-
-          <CourseTranscripts
-            courseId={id}
-            materials={course.material_list}
-            transcripts={course.transcripts}
-            keys={keys}
-            providerLabel={providerLabel}
-            refresh={refresh}
-          />
-
-          <MemorySection courseId={id} />
-
-          <section className="card">
-            <h2>노트</h2>
-            {notes.length === 0 ? (
-              <p className="muted">아직 만든 노트가 없습니다.</p>
-            ) : (
-              <ul className="list">
-                {notes.map((job) => (
-                  <li key={job.id} className="row">
-                    <span>
-                      <span className={`badge badge-${job.status}`}>{statusText(job.status)}</span>{' '}
-                      {job.kind === 'lecture_note' ? (
-                        <a className="row-title" href={`#/materials/${job.material_ids[0]}`}>
-                          강의 노트 ·{' '}
-                          {job.result?.title || course.material_list.find((m) => m.id === job.material_ids[0])?.name}
-                        </a>
-                      ) : job.status === 'done' ? (
-                        <a className="row-title" href={`#/jobs/${job.id}`}>
-                          {job.result?.title || '제목 없는 노트'}
-                        </a>
-                      ) : (
-                        <span className="row-title">요약 · 자료 {job.material_ids.length}개</span>
-                      )}
-                      <span className="muted">
-                        {providerLabel(job.provider)} · {dateTime(job.created_at)}
-                      </span>
-                      {job.status === 'failed' && <span className="error">{failureText(job)}</span>}
-                    </span>
-                    {isActive(job) && (
-                      <button type="button" className="button button-quiet" onClick={() => cancel(job)}>
-                        취소
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+      </CourseNav>
+      {error && <p className="error">{error}</p>}
+      <div className="course-columns">
+        <div className="course-main">
+          <CourseBoard course={course} examMentions={examMentions} refresh={refresh} onAdd={setAdding} />
         </div>
+        <aside className="course-aside">
+          <CourseAside
+            courseId={id}
+            plan={plan}
+            recent={recentEntries(course, suggestions, chats, Date.now())}
+            onToggle={toggle}
+          />
+        </aside>
       </div>
+      {adding && (
+        <AddDialog
+          course={course}
+          keys={keys}
+          config={config}
+          providerLabel={providerLabel}
+          tab={adding}
+          refresh={refresh}
+          onClose={() => setAdding(null)}
+        />
+      )}
     </>
   );
 }

@@ -21,6 +21,7 @@ import {
   lectureReducer,
   type NotePlace,
   pageLabel,
+  scrollsPane,
   type View,
 } from '../lib/lecture.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
@@ -31,6 +32,7 @@ import type {
   LectureNote,
   MaterialDetail,
   NoteBlock,
+  PlaceView,
   StoredKey,
   Transcript,
 } from '../lib/model.ts';
@@ -67,6 +69,12 @@ const POLL_MS = 2000;
  */
 const SPLIT_MIN_WIDTH = 960;
 const CHAT_CLOSED_KEY = 'mentora.chat.closed';
+/** The lecture area fills the window below its header, but never gets shorter than this. */
+const LECTURE_MIN_HEIGHT = 384;
+/** Room left under the lecture area, in pixels. */
+const LECTURE_BOTTOM_GAP = 16;
+/** How long the reader has to stay put before the reading place is sent. */
+const PLACE_SAVE_MS = 3000;
 /** Steps of the arrow keys on a bar, in pixels (with Shift: the big step). */
 const KEY_STEP = 24;
 const KEY_STEP_BIG = 96;
@@ -231,6 +239,74 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   useEffect(() => {
     if (loaded && at !== undefined) dispatch({ type: 'open-page', page: at });
   }, [loaded, at]);
+
+  // Without one, the lecture opens where it was left (kept on the server, so on any device): once the material and
+  // its note are read, the PDF goes back to its page and how far down it, the note to its paragraph.
+  const restored = useRef(false);
+  const restoredWithin = useRef(0);
+  // The PDF's position as last scrolled: the page at the top of its pane and how far down it.
+  const pdfTop = useRef({ page: 1, within: 0 });
+  const noteReady = noteId === null || note !== null;
+  useEffect(() => {
+    if (!material || !noteReady || restored.current) return;
+    restored.current = true;
+    const kept = material.place;
+    if (at !== undefined || !kept) return;
+    pdfTop.current = { page: kept.page, within: kept.within };
+    restoredWithin.current = kept.within;
+    if (kept.view === 'split') setSplitWanted(true);
+    dispatch({
+      type: 'restore',
+      page: kept.page,
+      place: kept.block >= 0 ? { block: kept.block, paragraph: kept.paragraph } : null,
+      view: kept.view === 'note' ? 'note' : 'pdf',
+    });
+  }, [material, noteReady, at]);
+
+  // The place is kept a few seconds after the reader stops, and at once as the page is hidden or left.
+  const reading = useRef({ page: 1, within: 0, block: -1, paragraph: 0, view: 'pdf' as PlaceView });
+  reading.current = {
+    page: material?.kind === 'pdf' ? pdfTop.current.page : state.page,
+    within: material?.kind === 'pdf' ? pdfTop.current.within : 0,
+    block: state.place?.block ?? -1,
+    paragraph: state.place?.paragraph ?? 0,
+    view: split ? 'split' : state.view,
+  };
+  const unsaved = useRef(false);
+  const saveTimer = useRef(0);
+  const flush = useCallback(
+    (leaving: boolean) => {
+      window.clearTimeout(saveTimer.current);
+      if (!unsaved.current) return;
+      unsaved.current = false;
+      api.savePlace(id, reading.current, leaving).catch(() => {
+        // A place not kept only means the lecture opens a little further back next time.
+      });
+    },
+    [id],
+  );
+  const keepPlace = useCallback(() => {
+    if (!restored.current) return;
+    unsaved.current = true;
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => flush(false), PLACE_SAVE_MS);
+  }, [flush]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a change of any of these is a new place
+  useEffect(keepPlace, [state.page, state.place, state.view, split, keepPlace]);
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flush(true);
+    };
+    const onLeave = () => flush(true);
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onLeave);
+      // Another screen of the app: the lecture is left.
+      flush(true);
+    };
+  }, [flush]);
   useLayoutEffect(() => {
     const el = area.current;
     if (!loaded || !el) return;
@@ -245,6 +321,30 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     observer.observe(main);
     observer.observe(el);
     return () => observer.disconnect();
+  }, [loaded]);
+
+  // The PDF, the note, the bar between them and the docked chat share one height: from the top of the lecture area to
+  // the bottom of the window, so their tops and bottoms line up and each scrolls inside itself.
+  useLayoutEffect(() => {
+    const box = layout.current;
+    const el = area.current;
+    const main = lecture.current;
+    if (!loaded || !box || !el || !main) return;
+    const measure = () => {
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      const height = Math.max(LECTURE_MIN_HEIGHT, window.innerHeight - top - LECTURE_BOTTOM_GAP);
+      box.style.setProperty('--lecture-h', `${Math.round(height)}px`);
+      box.style.setProperty('--lecture-top', `${Math.round(top - box.getBoundingClientRect().top - window.scrollY)}px`);
+    };
+    measure();
+    // The header above the lecture can change height (a longer title, an error); the window can change size.
+    const observer = new ResizeObserver(measure);
+    observer.observe(main);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
   }, [loaded]);
 
   const switchTo = useCallback(
@@ -337,7 +437,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // Bring the note to the paragraph the state points at.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when asked to
   useEffect(() => {
-    if (state.scroll?.pane !== 'note' || !state.place) return;
+    if (!scrollsPane(state, 'note') || !state.place) return;
     showInNote(notePane.current, state.place);
   }, [state.scroll]);
 
@@ -648,8 +748,13 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                 materialId={material.id}
                 pages={material.pages}
                 page={state.page}
-                scroll={state.scroll?.pane === 'pdf' ? state.scroll.seq : 0}
-                onPage={(page) => dispatch({ type: 'pdf-scrolled', page })}
+                within={state.scroll?.pane === 'both' ? restoredWithin.current : 0}
+                scroll={scrollsPane(state, 'pdf') ? (state.scroll?.seq ?? 0) : 0}
+                onPage={(page, top) => {
+                  pdfTop.current = top;
+                  dispatch({ type: 'pdf-scrolled', page });
+                  keepPlace();
+                }}
                 regionMode={regionMode}
                 onRegion={onRegion}
                 mark={pending?.mark}

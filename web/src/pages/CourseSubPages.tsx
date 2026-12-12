@@ -1,0 +1,349 @@
+import { type FormEvent, useEffect, useState } from 'react';
+import { api } from '../lib/api.ts';
+import { dDay, today } from '../lib/dates.ts';
+import { MemorySection } from '../lib/Memory.tsx';
+import {
+  dateTime,
+  failureText,
+  isActive,
+  materialSummary,
+  modelText,
+  problemText,
+  statusText,
+} from '../lib/messages.ts';
+import type { Config, Goal, Job, Remarks } from '../lib/model.ts';
+import { RemarkList } from '../lib/Remarks.tsx';
+import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
+import { eventTitle, GOALS, scopeText, when } from './CourseHome.tsx';
+import { replanQuietly } from './CourseInfoPages.tsx';
+import { courseRemark } from './Transcripts.tsx';
+
+/** The course's memories, on a page of their own. */
+export function CourseMemoryPage({ id }: { id: number }) {
+  const { course, error } = useCourseDetail(id);
+  if (!course) return <CourseLoading error={error} />;
+  return (
+    <>
+      <CourseHeader id={id} name={course.name} title="메모리" current="memory" />
+      <MemorySection courseId={id} />
+    </>
+  );
+}
+
+/**
+ * Getting ready for the course's exams: each exam with its scope and how much of it is studied, then what the
+ * transcripts say about the exam and the exam memories.
+ */
+export function CourseExamPage({ id }: { id: number }) {
+  const { course, error } = useCourseDetail(id);
+  const [remarks, setRemarks] = useState<Remarks | null>(null);
+  const [remarksError, setRemarksError] = useState('');
+  useEffect(() => {
+    api.remarks(id).then(setRemarks, (failure) => setRemarksError(problemText(failure)));
+  }, [id]);
+  if (!course) return <CourseLoading error={error} />;
+
+  const day = today();
+  const done = new Set(course.marks.events);
+  const studied = new Set(course.marks.materials);
+  const exams = course.events
+    .filter((e) => e.kind === 'exam' || e.kind === 'quiz')
+    // The ones still ahead first, soonest first; then the ones past or checked off.
+    .sort((a, b) => {
+      const pastA = done.has(a.id) || (a.date !== '' && a.date < day);
+      const pastB = done.has(b.id) || (b.date !== '' && b.date < day);
+      if (pastA !== pastB) return pastA ? 1 : -1;
+      return (a.date || '9999').localeCompare(b.date || '9999');
+    });
+
+  return (
+    <>
+      <CourseHeader id={id} name={course.name} title="시험 대비" current="exam" />
+      {exams.length === 0 && (
+        <p className="muted">시험·퀴즈 일정이 없습니다. 강의계획서를 올리거나 설정에서 과목 정보를 고쳐 넣으세요.</p>
+      )}
+      {exams.map((e) => {
+        const weeks = course.weeks.filter((w) => e.scope_from > 0 && e.scope_from <= w.week && w.week <= e.scope_to);
+        const materials = weeks.flatMap((w) => w.material_ids);
+        const read = materials.filter((m) => studied.has(m)).length;
+        return (
+          <section key={e.id} className={done.has(e.id) ? 'card exam-card exam-over' : 'card exam-card'}>
+            <h2>
+              {eventTitle(e)}
+              {e.date && <span className="d-day">{dDay(day, e.date)}</span>}
+            </h2>
+            <p className="muted">
+              {when(e.date, e.time)}
+              {scopeText(e) && ` · 범위 ${scopeText(e)}`}
+              {materials.length > 0 && ` · 범위 자료 ${materials.length}개 중 ${read}개 공부함`}
+            </p>
+            {weeks.length > 0 && (
+              <ul className="list">
+                {weeks.map((w) => (
+                  <li key={w.week} className="row">
+                    <span>
+                      <span className="row-title">
+                        {w.week}주 · {w.topic || '주제 없음'}
+                      </span>
+                      {w.question && <span className="muted">{w.question}</span>}
+                    </span>
+                    <span className="week-links">
+                      {w.material_ids.map((m) => {
+                        const material = course.material_list.find((x) => x.id === m);
+                        if (!material) return null;
+                        return (
+                          <a key={m} href={`#/materials/${m}`}>
+                            {studied.has(m) ? '✓ ' : ''}
+                            {material.name}
+                          </a>
+                        );
+                      })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+
+      {remarksError && <p className="error">{remarksError}</p>}
+      {remarks && (
+        <>
+          <section className="card">
+            <h2>출제 경향 메모리</h2>
+            {remarks.memories.length === 0 ? (
+              <p className="muted">
+                없습니다. <a href={`#/courses/${id}/memory`}>메모리</a>에 "자료 밖 내용도 시험에 나옴" 같은 것을 적어 둘 수 있습니다.
+              </p>
+            ) : (
+              <ul className="list">
+                {remarks.memories.map((m) => (
+                  <li key={m.id} className="remark-text">
+                    {m.text}
+                    {m.course_id === 0 && <span className="muted"> · 모든 과목</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section className="card">
+            <h2>녹취의 시험 언급 {remarks.exam.length}개</h2>
+            {remarks.exam.length === 0 ? (
+              <p className="muted">녹취에서 시험 이야기를 찾지 못했습니다.</p>
+            ) : (
+              <RemarkList remarks={remarks.exam.map(courseRemark)} />
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * The course's settings: the goal, the materials and notes with what is done to them, and the danger zone with the
+ * course's information editor and its deletion.
+ */
+export function CourseSettingsPage({ id, config }: { id: number; config: Config }) {
+  const { course, keys, error, setError, refresh } = useCourseDetail(id);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [provider, setProvider] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!course) return <CourseLoading error={error} />;
+
+  const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
+  const chosenProvider = provider || keys[0]?.provider || '';
+  const chosen = course.material_list.filter((m) => selected.has(m.id)).map((m) => m.id);
+  const notes = course.jobs.filter((j) => j.kind === 'summary' || j.kind === 'lecture_note');
+
+  const act = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await work();
+      await refresh();
+    } catch (failure) {
+      setError(problemText(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setGoal = (goal: Goal) =>
+    void act(async () => {
+      await api.setGoal(id, goal);
+      await replanQuietly();
+    });
+  const removeMaterial = (materialId: number, name: string) => {
+    if (!window.confirm(`자료 "${name}"을(를) 지울까요?`)) return;
+    void act(() => api.deleteMaterial(materialId));
+  };
+  const summarize = (event: FormEvent) => {
+    event.preventDefault();
+    void act(async () => {
+      await api.startSummary(id, chosenProvider, chosen);
+      setSelected(new Set());
+    });
+  };
+  const cancel = (job: Job) => void act(() => api.cancelJob(job.id));
+  const removeCourse = async () => {
+    if (!window.confirm(`과목 "${course.name}"과 그 자료, 노트를 모두 지울까요?`)) return;
+    try {
+      await api.deleteCourse(id);
+      window.location.hash = '#/';
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
+
+  return (
+    <>
+      <CourseHeader id={id} name={course.name} title="설정" current="settings" />
+      {error && <p className="error">{error}</p>}
+
+      <section className="card">
+        <h2>목표와 성적 비율</h2>
+        <div className="inline-form">
+          <label className="field">
+            <span>목표</span>
+            <select value={course.info.goal} onChange={(e) => setGoal(e.target.value as Goal)}>
+              {Object.entries(GOALS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="muted">
+            {course.info.grading.length === 0
+              ? '성적 비율이 없습니다.'
+              : course.info.grading.map((g) => `${g.name} ${g.weight}%`).join(' · ')}
+          </p>
+        </div>
+        <p className="muted help">목표에 따라 플래너가 시험 범위 한 단원에 주는 시간이 달라집니다.</p>
+      </section>
+
+      <section className="card">
+        <h2>자료와 노트</h2>
+        <p className="muted help">고른 자료로 요약 노트를 만들 수 있습니다. 강의 노트는 강의 화면에서 만듭니다.</p>
+        {course.material_list.length === 0 ? (
+          <p className="muted">아직 올린 자료가 없습니다.</p>
+        ) : (
+          <ul className="list">
+            {course.material_list.map((m) => (
+              <li key={m.id} className="row">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(m.id)}
+                    onChange={() =>
+                      setSelected((current) => {
+                        const next = new Set(current);
+                        if (!next.delete(m.id)) next.add(m.id);
+                        return next;
+                      })
+                    }
+                  />
+                  <span>
+                    <span className="row-title">{m.name}</span>
+                    <span className="muted">{materialSummary(m)}</span>
+                  </span>
+                </label>
+                <span className="actions">
+                  {m.kind === 'pdf' && (
+                    <a className="button button-quiet" href={`#/materials/${m.id}`}>
+                      강의 보기
+                    </a>
+                  )}
+                  <button type="button" className="button button-quiet" onClick={() => removeMaterial(m.id, m.name)}>
+                    지우기
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {keys.length === 0 ? (
+          <p className="notice">
+            요약 노트를 만들려면 API 키가 필요합니다. <a href="#/settings">설정에서 키 저장하기</a>
+          </p>
+        ) : (
+          course.material_list.length > 0 && (
+            <form className="inline-form summary-form" onSubmit={summarize}>
+              <label className="field">
+                <span>제공자</span>
+                <select value={chosenProvider} onChange={(e) => setProvider(e.target.value)}>
+                  {keys.map((key) => (
+                    <option key={key.provider} value={key.provider}>
+                      {providerLabel(key.provider)} · {modelText(key.model)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="submit" className="button button-primary" disabled={busy || chosen.length === 0}>
+                고른 자료 {chosen.length}개 요약하기
+              </button>
+            </form>
+          )
+        )}
+        {notes.length > 0 && (
+          <>
+            <h3>노트</h3>
+            <ul className="list">
+              {notes.map((job) => (
+                <li key={job.id} className="row">
+                  <span>
+                    <span className={`badge badge-${job.status}`}>{statusText(job.status)}</span>{' '}
+                    {job.kind === 'lecture_note' ? (
+                      <a className="row-title" href={`#/materials/${job.material_ids[0]}`}>
+                        강의 노트 ·{' '}
+                        {job.result?.title || course.material_list.find((m) => m.id === job.material_ids[0])?.name}
+                      </a>
+                    ) : job.status === 'done' ? (
+                      <a className="row-title" href={`#/jobs/${job.id}`}>
+                        {job.result?.title || '제목 없는 노트'}
+                      </a>
+                    ) : (
+                      <span className="row-title">요약 · 자료 {job.material_ids.length}개</span>
+                    )}
+                    <span className="muted">
+                      {providerLabel(job.provider)} · {dateTime(job.created_at)}
+                    </span>
+                    {job.status === 'failed' && <span className="error">{failureText(job)}</span>}
+                  </span>
+                  {isActive(job) && (
+                    <button type="button" className="button button-quiet" onClick={() => cancel(job)}>
+                      취소
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </section>
+
+      <section className="card danger-zone">
+        <h2>위험 구역</h2>
+        <div className="row">
+          <span>
+            <span className="row-title">과목 정보 고치기</span>
+            <span className="muted">개요·교재·수업 시간·주차·시험 날짜를 직접 고칩니다. 쓴 그대로 저장됩니다.</span>
+          </span>
+          <a className="button" href={`#/courses/${id}/edit`}>
+            정보 고치기
+          </a>
+        </div>
+        <div className="row">
+          <span>
+            <span className="row-title">과목 지우기</span>
+            <span className="muted">자료·노트·녹취·대화·메모리까지 모두 지워지고 되돌릴 수 없습니다.</span>
+          </span>
+          <button type="button" className="button button-danger" onClick={removeCourse}>
+            과목 지우기
+          </button>
+        </div>
+      </section>
+    </>
+  );
+}

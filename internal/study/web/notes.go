@@ -76,8 +76,33 @@ func viewNote(ctx context.Context, jobs *queue.UserQueue, n store.LectureNote) (
 	return v, nil
 }
 
+// setPlace keeps where the student is in a material. The lecture sends it a
+// few seconds after the reader stops, and once more as the page is left.
+func (s *Server) setPlace(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Page      int     `json:"page"`
+		Within    float64 `json:"within"`
+		Block     int     `json:"block"`
+		Paragraph int     `json:"paragraph"`
+		View      string  `json:"view"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	place := store.ReadingPlace{MaterialID: id, Page: in.Page, Within: in.Within, Block: in.Block, Paragraph: in.Paragraph, View: in.View}
+	if err := s.svc.SetPlace(r.Context(), a.us, place); err != nil {
+		fail(w, "keep reading place", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // getMaterial returns a material with its course and the versions of its
-// lecture note, which is what the lecture screen shows.
+// lecture note, which is what the lecture screen shows, and where it was left.
 func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -103,8 +128,14 @@ func (s *Server) getMaterial(w http.ResponseWriter, r *http.Request, a account) 
 		CourseName  string           `json:"course_name"`
 		Notes       []noteView       `json:"notes"`
 		Transcripts []transcriptView `json:"transcripts"`
+		// Place is where the student left the material; null before any reading.
+		Place *store.ReadingPlace `json:"place"`
 	}{materialView: viewMaterial(m), CourseID: c.ID, CourseName: c.Name}
 	err = s.snapshot(r.Context(), a, func(us *store.UserStore, jobs *queue.UserQueue) error {
+		var err error
+		if out.Place, err = us.Place(r.Context(), id); err != nil {
+			return fmt.Errorf("read place: %w", err)
+		}
 		notes, err := us.LectureNotes(r.Context(), id)
 		if err != nil {
 			return fmt.Errorf("list notes: %w", err)

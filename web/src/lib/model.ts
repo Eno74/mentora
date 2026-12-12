@@ -279,11 +279,35 @@ export interface DateChange {
   created_at: number;
 }
 
+/** The checks on the course's home: materials studied, exams and assignments over. */
+export interface Marks {
+  materials: number[];
+  events: number[];
+}
+
+export type PlaceView = 'pdf' | 'note' | 'split';
+
+/** Where the student last read a material, kept on the server so it follows them to another device. */
+export interface ReadingPlace {
+  material_id: number;
+  /** PDF page, from 1, and how far down it the top of the screen is (0 to 1). */
+  page: number;
+  within: number;
+  /** Paragraph of the note; block -1 before the note was read. */
+  block: number;
+  paragraph: number;
+  view: PlaceView;
+  updated_at: number;
+}
+
 export interface CourseHomeDetail extends CourseDetail {
   info: CourseInfo;
   weeks: Week[];
   events: CourseEvent[];
   changes: DateChange[];
+  marks: Marks;
+  /** The course's newest reading place, for "이어서 공부하기"; null before any reading. */
+  last_place: ReadingPlace | null;
 }
 
 export interface SyllabusImport {
@@ -436,6 +460,8 @@ export interface MaterialDetail extends Material {
   course_name: string;
   notes: LectureNote[];
   transcripts: Transcript[];
+  /** Where the student left it; null before any reading. */
+  place: ReadingPlace | null;
 }
 
 /** What a paragraph of a class transcript is to the material: it explains the page, says what is not in the material, or is about the exam. */

@@ -1,9 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { dateTime, failureText, modelText, problemText, statusText } from '../lib/messages.ts';
-import type { Material, Remark, Remarks, StoredKey, Transcript } from '../lib/model.ts';
+import type { Config, Material, Remark, Remarks, StoredKey, Transcript } from '../lib/model.ts';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import { isPlacing, privacyText } from '../lib/transcript.ts';
+import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 
 const TRANSCRIPT_FILES = '.txt,.srt,.vtt,text/plain,text/vtt';
 
@@ -229,16 +230,14 @@ export function MaterialTranscripts({
   );
 }
 
-/** The course page's transcripts: upload one for a lecture PDF of the course, and the list of all of them. */
+/** The course's transcripts: upload one for a lecture PDF of the course, and the list of all of them. */
 export function CourseTranscripts({
-  courseId,
   materials,
   transcripts,
   keys,
   providerLabel,
   refresh,
 }: {
-  courseId: number;
   materials: Material[];
   transcripts: Transcript[];
   keys: StoredKey[];
@@ -253,13 +252,10 @@ export function CourseTranscripts({
 
   return (
     <section className="card">
-      <div className="title-row">
-        <h2>수업 녹취</h2>
-        <a className="button button-quiet" href={`#/courses/${courseId}/remarks`}>
-          교수님 말씀 모아 보기
-        </a>
-      </div>
-      <p className="muted">{howItWorks}</p>
+      <h2>수업 녹취</h2>
+      <p className="muted help">
+        글과 순서로 쪽에 붙이고, 애매한 문단만 버튼을 눌러 AI로 정리합니다. 출석 부르기는 빼고 저장합니다.
+      </p>
       {pdfs.length === 0 ? (
         <p className="muted">녹취는 PDF 강의자료와 짝지어 올립니다. 먼저 PDF 자료를 올려 주세요.</p>
       ) : (
@@ -312,7 +308,7 @@ export function CourseTranscripts({
 }
 
 /** Where a remark of the course was said: its lecture and page, linked, and the transcript. */
-function courseRemark(r: Remark): ShownRemark {
+export function courseRemark(r: Remark): ShownRemark {
   return {
     ...r,
     id: `${r.transcript_id}:${r.seq}`,
@@ -327,8 +323,12 @@ function courseRemark(r: Remark): ShownRemark {
   };
 }
 
-/** Everything the course's transcripts say that its materials do not, and everything they say about the exam. */
-export function RemarksPage({ id }: { id: number }) {
+/**
+ * The course's transcripts: the list with their AI runs, then everything they say that the materials do not and
+ * everything they say about the exam.
+ */
+export function RemarksPage({ id, config }: { id: number; config: Config }) {
+  const { course, keys, error: courseError, refresh } = useCourseDetail(id);
   const [remarks, setRemarks] = useState<Remarks | null>(null);
   const [error, setError] = useState('');
 
@@ -340,67 +340,49 @@ export function RemarksPage({ id }: { id: number }) {
     }
   }, [id]);
 
+  // Read again whenever the transcripts change: one added, removed or placed further.
+  const transcriptState = course?.transcripts.map((t) => `${t.id}:${t.status}:${t.pending}`).join(',') ?? '';
+  // biome-ignore lint/correctness/useExhaustiveDependencies: transcriptState is what says the list changed
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, transcriptState]);
 
-  if (remarks === null) {
-    return error ? (
-      <p className="error">
-        {error} <a href="#/">과목 목록으로</a>
-      </p>
-    ) : (
-      <p className="muted">불러오는 중…</p>
-    );
-  }
+  if (!course) return <CourseLoading error={courseError} />;
+  const providerLabel = (name: string) => config.providers.find((p) => p.name === name)?.label ?? name;
 
   return (
     <>
-      <p className="crumb">
-        <a href="#/">과목</a> / <a href={`#/courses/${remarks.course_id}`}>{remarks.course_name}</a>
-      </p>
-      <h1>교수님 말씀 모아 보기</h1>
-      <p className="muted">
-        이 과목의 수업 녹취에서 시험 이야기와 강의자료에 없는 말만 모았습니다. "추정"은 AI로 정리하기 전에 글과 순서로
-        짐작한 것입니다.
-      </p>
+      <CourseHeader id={id} name={course.name} title="녹취 모아보기" current="remarks" />
+      <CourseTranscripts
+        materials={course.material_list}
+        transcripts={course.transcripts}
+        keys={keys}
+        providerLabel={providerLabel}
+        refresh={refresh}
+      />
+      {error && <p className="error">{error}</p>}
+      {remarks && (
+        <>
+          <section className="card">
+            <h2>시험 언급 {remarks.exam.length}개</h2>
+            {remarks.exam.length === 0 ? (
+              <p className="muted">녹취에서 시험 이야기를 찾지 못했습니다.</p>
+            ) : (
+              <RemarkList remarks={remarks.exam.map(courseRemark)} />
+            )}
+          </section>
 
-      <section className="card">
-        <h2>출제 경향 메모리</h2>
-        {remarks.memories.length > 0 ? (
-          <ul className="list">
-            {remarks.memories.map((m) => (
-              <li key={m.id} className="remark-text">
-                {m.text}
-                {m.course_id === 0 && <span className="muted"> · 모든 과목</span>}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">
-            자료 밖 내용이 시험에 나오는지 같은 출제 경향 메모리가 없습니다.{' '}
-            <a href={`#/courses/${remarks.course_id}`}>과목 화면</a>의 "이 과목 메모리"에 적어 둘 수 있습니다.
-          </p>
-        )}
-      </section>
-
-      <section className="card">
-        <h2>시험 언급 {remarks.exam.length}개</h2>
-        {remarks.exam.length === 0 ? (
-          <p className="muted">녹취에서 시험 이야기를 찾지 못했습니다.</p>
-        ) : (
-          <RemarkList remarks={remarks.exam.map(courseRemark)} />
-        )}
-      </section>
-
-      <section className="card">
-        <h2>자료에 없는 말 {remarks.extra.length}개</h2>
-        {remarks.extra.length === 0 ? (
-          <p className="muted">강의자료에 없는 말로 분류된 문단이 없습니다.</p>
-        ) : (
-          <RemarkList remarks={remarks.extra.map(courseRemark)} />
-        )}
-      </section>
+          <section className="card">
+            <h2>자료에 없는 말 {remarks.extra.length}개</h2>
+            <p className="muted help">"추정"은 AI로 정리하기 전에 글과 순서로 짐작한 것입니다.</p>
+            {remarks.extra.length === 0 ? (
+              <p className="muted">강의자료에 없는 말로 분류된 문단이 없습니다.</p>
+            ) : (
+              <RemarkList remarks={remarks.extra.map(courseRemark)} />
+            )}
+          </section>
+        </>
+      )}
     </>
   );
 }

@@ -6,6 +6,7 @@ import { CoursesIcon, LogoMark, PanelIcon, PlannerIcon, SettingsIcon, SidebarFol
 import { CourseEditPage, CourseImportPage } from './pages/CourseInfoPages.tsx';
 import { CoursePage } from './pages/CoursePage.tsx';
 import { CoursesPage } from './pages/CoursesPage.tsx';
+import { CourseExamPage, CourseMemoryPage, CourseSettingsPage } from './pages/CourseSubPages.tsx';
 import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { LecturePage } from './pages/LecturePage.tsx';
@@ -23,6 +24,9 @@ const COURSE_PAGES: Route['page'][] = [
   'job',
   'material',
   'remarks',
+  'course-exam',
+  'course-memory',
+  'course-settings',
 ];
 const PLANNER_PAGES: Route['page'][] = ['planner', 'replan', 'calendar', 'time'];
 /** Pages laid out in two columns on a wide screen get more room than a form. */
@@ -174,7 +178,12 @@ export default function App() {
             {route.page === 'calendar' && <CalendarPage />}
             {route.page === 'time' && <TimePage />}
             {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
-            {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} />}
+            {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
+            {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
+            {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}
+            {route.page === 'course-settings' && (
+              <CourseSettingsPage key={route.id} id={route.id} config={config} />
+            )}
             {route.page === 'settings' && <SettingsPage config={config} />}
             {route.page === 'missing' && (
               <p className="muted">

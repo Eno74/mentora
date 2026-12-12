@@ -22,6 +22,7 @@ import type {
   Material,
   Planner,
   PlannerSettings,
+  ReadingPlace,
   PlanProposal,
   MaterialDetail,
   Memory,
@@ -62,13 +63,14 @@ export function setCsrfToken(token: string): void {
 /** Dispatched on window when a request is answered 401: the page should show the sign-in screen. */
 export const SIGNED_OUT_EVENT = 'study:signed-out';
 
-async function send<T>(method: string, path: string, body?: BodyInit, contentType?: string): Promise<T> {
+/** `keepalive`: the request outlives the page, for what is sent as the page is left. */
+async function send<T>(method: string, path: string, body?: BodyInit, contentType?: string, keepalive = false): Promise<T> {
   const headers: Record<string, string> = {};
   if (contentType) headers['Content-Type'] = contentType;
   if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf;
   let response: Response;
   try {
-    response = await fetch(path, { method, headers, body, credentials: 'same-origin' });
+    response = await fetch(path, { method, headers, body, credentials: 'same-origin', keepalive });
   } catch {
     throw new ApiError(0, 'network');
   }
@@ -188,6 +190,9 @@ export const api = {
   resumeNote: (noteId: number, provider: string) =>
     json<LectureNote>('POST', `/api/notes/${noteId}/resume`, { provider }),
   note: (id: number) => send<LectureNote>('GET', `/api/notes/${id}`),
+  /** Keeps where the student is in the material; `keepalive` while the page is being left. */
+  savePlace: (materialId: number, place: Omit<ReadingPlace, 'material_id' | 'updated_at'>, keepalive = false) =>
+    send<void>('PUT', `/api/materials/${materialId}/place`, JSON.stringify(place), 'application/json', keepalive),
 
   uploadTranscript: (materialId: number, file: File) => {
     const form = new FormData();
@@ -222,6 +227,9 @@ export const api = {
   },
   startExtract: (courseId: number, importId: number, provider: string, today: string) =>
     json<Job>('POST', `/api/courses/${courseId}/imports/${importId}/extract`, { provider, today }),
+  markStudied: (materialId: number, done: boolean) =>
+    json<void>('POST', `/api/materials/${materialId}/studied`, { done }),
+  markEventDone: (eventId: number, done: boolean) => json<void>('POST', `/api/events/${eventId}/done`, { done }),
   acceptChange: (id: number) => send<void>('POST', `/api/changes/${id}/accept`),
   rejectChange: (id: number) => send<void>('POST', `/api/changes/${id}/reject`),
   everytimeTimetable: (link: string) => json<Timetable>('POST', '/api/timetables/everytime', { link }),

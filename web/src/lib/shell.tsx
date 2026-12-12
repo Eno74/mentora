@@ -67,3 +67,61 @@ export function SettingsIcon() {
     </svg>
   );
 }
+
+const glyphs = {
+  file: (
+    <>
+      <path d="M5.5 2.5h6l4 4v10a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z" />
+      <path d="M11.5 2.5v4h4" />
+    </>
+  ),
+  note: (
+    <>
+      <path d="M3.5 5h9M3.5 9h7M3.5 13h4" />
+      <path d="M11 16.5l.6-2.6 4.6-4.6 2 2-4.6 4.6z" />
+    </>
+  ),
+  transcript: (
+    <>
+      <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
+      <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" />
+    </>
+  ),
+  assignment: (
+    <>
+      <rect x="4" y="3.5" width="12" height="14" rx="2" />
+      <path d="M7.5 3.5v-1h5v1M7 10.5l2 2 4-4" />
+    </>
+  ),
+  exam: <path d="M5 17.5V3M5 3.5h9.5l-2 3.25 2 3.25H5" />,
+  syllabus: (
+    <>
+      <rect x="3.5" y="2.5" width="13" height="15" rx="2" />
+      <path d="M7 6.5h6M7 10h6M7 13.5h3.5" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M5.5 13V9a4.5 4.5 0 0 1 9 0v4l1.5 2h-12z" />
+      <path d="M8.5 17.5h3" />
+    </>
+  ),
+  chat: <path d="M4 4.5h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H9l-3.5 3v-3H4a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z" />,
+  memory: <path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3M5 5l2 2M13 13l2 2M15 5l-2 2M7 13l-2 2" />,
+  check: <path d="M5 10.5l3.2 3.2L15 7" />,
+  chevron: <path d="M6 8l4 4 4-4" />,
+  plus: <path d="M10 4.5v11M4.5 10h11" />,
+  arrow: <path d="M4.5 10h11M11 5.5l4.5 4.5-4.5 4.5" />,
+  upload: <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 13.5v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2" />,
+};
+
+export type GlyphName = keyof typeof glyphs;
+
+/** A small line icon of the course home: what an item is, and the controls beside it. */
+export function Glyph({ name, size = 18 }: { name: GlyphName; size?: number }) {
+  return (
+    <svg className="icon" width={size} height={size} viewBox="0 0 20 20" aria-hidden="true" {...stroke}>
+      {glyphs[name]}
+    </svg>
+  );
+}

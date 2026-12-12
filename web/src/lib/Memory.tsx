@@ -247,12 +247,17 @@ export function MemorySection({ courseId }: { courseId?: number }) {
   return (
     <section className="card memory-section">
       <h2>{courseId ? '이 과목 메모리' : '메모리'}</h2>
-      <p className="muted">
-        {courseId
-          ? '이 과목의 강의 노트, 녹취 정리, AI 대화, 강의계획서 읽기에 함께 주는 짧은 메모입니다. 설정의 전체 메모리와 다르면 이 과목 메모리를 따릅니다.'
-          : '모든 과목의 강의 노트, 녹취 정리, AI 대화, 강의계획서 읽기에 함께 주는 짧은 메모입니다. 과목마다 다른 것은 과목 화면의 "이 과목 메모리"에 적으세요.'}{' '}
-        한 줄에 하나씩, 끈 메모리는 주지 않습니다. 이미 만든 노트는 바뀌지 않습니다.
-      </p>
+      {courseId ? (
+        <p className="muted help">
+          이 과목의 노트·녹취 정리·대화·강의계획서 읽기에 함께 주는 한 줄 메모. 전체 메모리와 다르면 이쪽을 따르고, 끈
+          것은 주지 않습니다.
+        </p>
+      ) : (
+        <p className="muted">
+          모든 과목의 강의 노트, 녹취 정리, AI 대화, 강의계획서 읽기에 함께 주는 짧은 메모입니다. 과목마다 다른 것은 과목의
+          "메모리"에 적으세요. 한 줄에 하나씩, 끈 메모리는 주지 않습니다. 이미 만든 노트는 바뀌지 않습니다.
+        </p>
+      )}
       {list === null ? (
         <p className="muted">불러오는 중…</p>
       ) : (

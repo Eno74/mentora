@@ -41,8 +41,13 @@ export interface LectureState {
   page: number;
   /** The paragraph of the note on screen, or null before the note has been looked at. */
   place: NotePlace | null;
-  /** Set when a side has to move to the state's position: the PDF to `page`, the note to `place`. */
-  scroll: { pane: View; seq: number } | null;
+  /** Set when a side has to move to the state's position: the PDF to `page`, the note to `place`; 'both' moves both. */
+  scroll: { pane: View | 'both'; seq: number } | null;
+}
+
+/** Whether the state asks `pane` to move to its position. */
+export function scrollsPane(state: LectureState, pane: View): boolean {
+  return state.scroll?.pane === pane || state.scroll?.pane === 'both';
 }
 
 export type LectureAction =
@@ -55,7 +60,9 @@ export type LectureAction =
   /** A page label in the note was pressed: show that page of the PDF. */
   | { type: 'open-page'; page: number }
   /** Wide screen: the reader started using one side; the other side follows it from now on. */
-  | { type: 'lead'; view: View };
+  | { type: 'lead'; view: View }
+  /** The lecture opens where it was left: a page, a paragraph of the note (null: the page's own), and the view. */
+  | { type: 'restore'; page: number; place: NotePlace | null; view: View };
 
 export function initialLecture(): LectureState {
   return { view: 'pdf', page: 1, place: null, scroll: null };
@@ -126,5 +133,14 @@ export function lectureReducer(
       return { ...state, view: 'pdf', page: action.page, scroll: { pane: 'pdf', seq } };
     case 'lead':
       return action.view === state.view ? state : { ...state, view: action.view };
+    case 'restore': {
+      const kept = action.place && blocks[action.place.block] ? action.place : null;
+      return {
+        view: action.view,
+        page: action.page,
+        place: kept ?? placeForPage(blocks, action.page, null),
+        scroll: { pane: 'both', seq },
+      };
+    }
   }
 }
