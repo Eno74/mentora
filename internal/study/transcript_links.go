@@ -45,8 +45,9 @@ type notesProposal struct {
 
 // transcriptNotes reads the week of the user's transcript (kept, else
 // guessed from its name, its time and its start; a guessed week is kept for
-// next time) and which notes of course c its words cover.
-func (s *Service) transcriptNotes(ctx context.Context, us *store.UserStore, c *inboxCourse, all []sorting.Course, t store.Transcript) (notesProposal, error) {
+// next time) and which notes of course c its words cover; with a provider,
+// which its model chooses when the words do not tell.
+func (s *Service) transcriptNotes(ctx context.Context, us *store.UserStore, c *inboxCourse, all []sorting.Course, t store.Transcript, provider string) (notesProposal, error) {
 	p := notesProposal{week: t.Week, score: 1}
 	if p.week == 0 {
 		g, err := guessStoredWeek(ctx, us, c, all, t)
@@ -63,7 +64,7 @@ func (s *Service) transcriptNotes(ctx context.Context, us *store.UserStore, c *i
 	for i, para := range stored {
 		paragraphs[i] = transcript.Paragraph{Start: para.Start, End: para.End, Text: para.Text}
 	}
-	p.choice, err = noteChoiceFor(ctx, us, c, p.week, transcriptMaterialIDs(t), paragraphs)
+	p.choice, err = s.classNotes(ctx, us, c, p.week, transcriptMaterialIDs(t), t.Name, paragraphs, provider)
 	return p, err
 }
 
@@ -77,21 +78,25 @@ type LinkedNote struct {
 	To   int    `json:"to"`
 }
 
-// LinkProposal is which notes linking by the words would choose.
+// LinkProposal is which notes linking by the words would choose, or a model
+// asked by the student: By is "model" then, else "words".
 type LinkProposal struct {
 	MaterialIDs []int64 `json:"material_ids"`
 	Reason      string  `json:"reason"`
 	Sure        bool    `json:"sure"`
+	By          string  `json:"by"`
 }
 
 // TranscriptLink is a transcript of the course and the notes it covers. By
 // is "user" when the student chose them. Proposal is what linking by the
-// words would choose, when it differs.
+// words would choose, when it differs. Unsure: its words do not tell which
+// notes it covers; a model may be asked (AskTranscriptNotes).
 type TranscriptLink struct {
 	ID         int64         `json:"id"`
 	Name       string        `json:"name"`
 	Week       int           `json:"week"`
 	By         string        `json:"by"`
+	Unsure     bool          `json:"unsure"`
 	Status     string        `json:"status"`
 	Paragraphs int           `json:"paragraphs"`
 	Pending    int           `json:"pending"`
@@ -195,13 +200,13 @@ func (s *Service) CourseTranscriptLinks(ctx context.Context, us *store.UserStore
 			}
 		}
 		if v.Status != "queued" && v.Status != "running" {
-			p, err := s.transcriptNotes(ctx, us, c, all, t)
+			p, err := s.transcriptNotes(ctx, us, c, all, t, "")
 			if err != nil {
 				return TranscriptLinks{}, err
 			}
-			v.Week = p.week
+			v.Week, v.Unsure = p.week, !p.choice.Sure
 			if len(p.choice.IDs) > 0 && !slices.Equal(p.choice.IDs, transcriptMaterialIDs(t)) {
-				v.Proposal = &LinkProposal{MaterialIDs: p.choice.IDs, Reason: p.choice.Reason, Sure: p.choice.Sure}
+				v.Proposal = &LinkProposal{MaterialIDs: p.choice.IDs, Reason: p.choice.Reason, Sure: p.choice.Sure, By: "words"}
 			}
 		}
 		out.Transcripts = append(out.Transcripts, v)
@@ -257,7 +262,7 @@ func (s *Service) SetTranscriptNotes(ctx context.Context, us *store.UserStore, i
 		if c == nil {
 			return TranscriptLinks{}, errNotFound
 		}
-		p, err := s.transcriptNotes(ctx, us, c, plainCourses(courses), t)
+		p, err := s.transcriptNotes(ctx, us, c, plainCourses(courses), t, "")
 		if err != nil {
 			return TranscriptLinks{}, storeError(err)
 		}
@@ -275,6 +280,39 @@ func (s *Service) SetTranscriptNotes(ctx context.Context, us *store.UserStore, i
 		return TranscriptLinks{}, organizeError(err)
 	}
 	return s.CourseTranscriptLinks(ctx, us, t.CourseID)
+}
+
+// AskTranscriptNotes asks the model with provider's key which notes the
+// user's transcript went through, for when its words do not tell: it is
+// shown the names and starts of the notes it may cover and the start and end
+// of the class. The answer is a proposal the student may take; when the
+// words do tell, those are the proposal and no model is asked. No IDs: the
+// model could not tell either, with its reason.
+func (s *Service) AskTranscriptNotes(ctx context.Context, us *store.UserStore, id int64, provider string) (LinkProposal, error) {
+	t, err := us.Transcript(ctx, id)
+	if err != nil {
+		return LinkProposal{}, storeError(err)
+	}
+	if err := s.checkProvider(ctx, us, provider); err != nil {
+		return LinkProposal{}, err
+	}
+	courses, err := inboxCourses(ctx, us)
+	if err != nil {
+		return LinkProposal{}, err
+	}
+	c := courseOf(courses, t.CourseID)
+	if c == nil {
+		return LinkProposal{}, errNotFound
+	}
+	p, err := s.transcriptNotes(ctx, us, c, plainCourses(courses), t, provider)
+	if err != nil {
+		return LinkProposal{}, err
+	}
+	by := "words"
+	if p.choice.ByModel {
+		by = "model"
+	}
+	return LinkProposal{MaterialIDs: append([]int64{}, p.choice.IDs...), Reason: p.choice.Reason, Sure: p.choice.Sure, By: by}, nil
 }
 
 // PlaceTranscripts has every transcript of the course with paragraphs left

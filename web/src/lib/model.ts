@@ -537,6 +537,8 @@ export interface LinkProposal {
   material_ids: number[];
   reason: string;
   sure: boolean;
+  /** What chose the notes: the transcript's words, or a model the student asked. */
+  by: 'words' | 'model';
 }
 
 /**
@@ -549,6 +551,8 @@ export interface TranscriptLink {
   name: string;
   week: number;
   by: '' | 'user';
+  /** The words do not tell which notes it covers: a model may be asked. */
+  unsure: boolean;
   status: Transcript['status'];
   paragraphs: number;
   pending: number;
@@ -1041,6 +1045,8 @@ export interface TranscriptGuess {
   confidence: number;
   estimated: boolean;
   by: 'rule' | 'model';
+  /** What chose the notes: the words, a model, or nothing (the notes of the week). */
+  notes_by: '' | 'words' | 'model';
   reason: string;
   material_ids: number[];
   taken_at: string;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { problemText, statusText } from '../lib/messages.ts';
-import type { Config, LinkNote, TranscriptLink, TranscriptLinks } from '../lib/model.ts';
+import type { Config, LinkNote, LinkProposal, TranscriptLink, TranscriptLinks } from '../lib/model.ts';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { ProviderField } from './Transcripts.tsx';
 
@@ -77,14 +77,25 @@ function LinkRow({
   notes,
   busy,
   run,
+  ask,
+  askWith,
 }: {
   t: TranscriptLink;
   notes: readonly LinkNote[];
   busy: boolean;
   run: (work: () => Promise<TranscriptLinks | undefined>, message: string) => void;
+  /** Asks the model which notes the transcript covers; absent without a key. */
+  ask?: (t: TranscriptLink) => Promise<LinkProposal | null>;
+  /** The name of the provider asked. */
+  askWith: string;
 }) {
   const [editing, setEditing] = useState(false);
-  const proposed = t.proposal?.material_ids.map((id) => notes.find((n) => n.id === id)?.name ?? `#${id}`) ?? [];
+  // What the model answered when the student asked; it stands in for the words' proposal.
+  const [asked, setAsked] = useState<LinkProposal | null>(null);
+  const [asking, setAsking] = useState(false);
+  const proposal = asked && asked.material_ids.length > 0 ? asked : t.proposal;
+  const proposed = proposal?.material_ids.map((id) => notes.find((n) => n.id === id)?.name ?? `#${id}`) ?? [];
+  const canAsk = ask && t.unsure && t.by !== 'user' && asked === null && t.status !== 'queued' && t.status !== 'running';
   return (
     <li className="row">
       <span>
@@ -100,12 +111,20 @@ function LinkRow({
           <span className={`badge badge-${t.status}`}>{statusText(t.status)}</span>
           {t.pending > 0 && ` · AI가 정할 문단 ${t.pending}개`}
         </span>
-        {t.proposal && (
+        {proposal?.by === 'model' ? (
           <span className="muted">
-            {!t.proposal.sure && <span className="inbox-by inbox-by-model">추정</span>} 녹취 내용으로 보면:{' '}
-            {proposed.join(' → ')} · {t.proposal.reason}
+            <span className="inbox-by inbox-by-model">AI</span> AI가 고른 노트: {proposed.join(' → ')} ·{' '}
+            {proposal.reason.replace(/^AI: /, '')}
           </span>
+        ) : (
+          proposal && (
+            <span className="muted">
+              {!proposal.sure && <span className="inbox-by inbox-by-model">추정</span>} 녹취 내용으로 보면:{' '}
+              {proposed.join(' → ')} · {proposal.reason}
+            </span>
+          )
         )}
+        {asked && asked.material_ids.length === 0 && <span className="muted">AI도 정하지 못했습니다 · {asked.reason}</span>}
         {editing && (
           <NotesEditor
             notes={notes}
@@ -123,19 +142,34 @@ function LinkRow({
         )}
       </span>
       <span className="actions">
-        {t.proposal && (
+        {proposal && (
           <button
             type="button"
             className="button button-small"
             disabled={busy}
             onClick={() =>
               run(
-                () => api.setTranscriptNotes(t.id, { material_ids: t.proposal?.material_ids ?? [] }),
+                () => api.setTranscriptNotes(t.id, { material_ids: proposal.material_ids }),
                 `"${t.name}"을(를) 제안대로 붙였습니다.`,
               )
             }
           >
             제안대로
+          </button>
+        )}
+        {canAsk && (
+          <button
+            type="button"
+            className="button button-small button-quiet"
+            disabled={busy || asking}
+            onClick={() => {
+              setAsking(true);
+              void ask(t)
+                .then(setAsked)
+                .finally(() => setAsking(false));
+            }}
+          >
+            {asking ? 'AI에게 묻는 중…' : `AI에게 노트 묻기 · ${askWith}`}
           </button>
         )}
         <button
@@ -223,6 +257,18 @@ export function TranscriptLinksPage({ id, config }: { id: number; config: Config
   const waiting = list.filter((t) => t.status === 'waiting' || t.status === 'queued' || t.status === 'running').length;
   const open = list.filter((t) => t.pending > 0 && (t.status === 'ready' || t.status === 'failed')).length;
   const proposals = list.filter((t) => t.proposal?.sure && t.by !== 'user').length;
+  // Only with a key: the model reads the names and starts of the notes and the start and end of the class.
+  const ask = provider
+    ? async (t: TranscriptLink) => {
+        setError('');
+        try {
+          return await api.askTranscriptNotes(t.id, provider);
+        } catch (failure) {
+          setError(problemText(failure));
+          return null;
+        }
+      }
+    : undefined;
 
   return (
     <>
@@ -259,7 +305,16 @@ export function TranscriptLinksPage({ id, config }: { id: number; config: Config
         ) : (
           <ul className="list">
             {list.map((t) => (
-              <LinkRow key={t.id} t={t} notes={data.notes} busy={busy} run={run} />
+              // A row starts over (without the model's answer) once its notes change.
+              <LinkRow
+                key={`${t.id}:${t.notes.map((n) => n.id).join(',')}`}
+                t={t}
+                notes={data.notes}
+                busy={busy}
+                run={run}
+                ask={ask}
+                askWith={providerLabel(provider)}
+              />
             ))}
           </ul>
         )}

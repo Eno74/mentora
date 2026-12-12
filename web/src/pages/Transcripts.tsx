@@ -130,6 +130,7 @@ export function TranscriptGuessLine({
       <p className={unsure ? 'muted' : undefined}>
         {guessText(guess)}
         {guess.by === 'model' && ' (AI)'}
+        {guess.notes_by === 'model' && ' (노트는 AI가 고름)'}
       </p>
       {unsure && <p className="muted">확신이 낮아 자료를 고르지 않았습니다. 주차나 자료를 직접 골라 주세요.</p>}
       <div className="actions">
@@ -150,6 +151,11 @@ export function TranscriptGuessLine({
         {unsure && provider && weeks.some((w) => w.topic) && guess.by !== 'model' && (
           <button type="button" className="button" onClick={() => state.askModel(provider)}>
             AI에게 주차 묻기 · {providerLabel(provider)}
+          </button>
+        )}
+        {!unsure && guess.notes_by === '' && provider && (
+          <button type="button" className="button" onClick={() => state.askModel(provider)}>
+            AI에게 강의노트 묻기 · {providerLabel(provider)}
           </button>
         )}
       </div>

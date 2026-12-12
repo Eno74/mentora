@@ -8,6 +8,7 @@ func (s *Server) linkRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/courses/{id}/transcript-links", s.authed(s.getTranscriptLinks))
 	mux.HandleFunc("POST /api/courses/{id}/transcript-links/relink", s.authed(s.relinkTranscripts))
 	mux.HandleFunc("PUT /api/transcripts/{id}/notes", s.authed(s.setTranscriptNotes))
+	mux.HandleFunc("POST /api/transcripts/{id}/notes/ask", s.authed(s.askTranscriptNotes))
 	mux.HandleFunc("POST /api/courses/{id}/transcripts/place", s.authed(s.placeTranscripts))
 	mux.HandleFunc("DELETE /api/courses/{id}/transcripts/place", s.authed(s.stopPlacing))
 }
@@ -55,6 +56,27 @@ func (s *Server) setTranscriptNotes(w http.ResponseWriter, r *http.Request, a ac
 	out, err := s.svc.SetTranscriptNotes(r.Context(), a.us, id, in.MaterialIDs, in.Auto)
 	if err != nil {
 		fail(w, "set transcript notes", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// askTranscriptNotes takes {"provider": ...} and answers which notes the
+// provider's model would have the transcript cover, as a proposal.
+func (s *Server) askTranscriptNotes(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Provider string `json:"provider"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	out, err := s.svc.AskTranscriptNotes(r.Context(), a.us, id, in.Provider)
+	if err != nil {
+		fail(w, "ask transcript notes", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
