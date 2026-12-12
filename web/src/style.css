@@ -1006,3 +1006,29 @@ input[type="checkbox"] {
   .brand { margin-right: auto; }
   .account { max-width: 8rem; }
 }
+
+.page-links { display: none; }
+:root { accent-color: var(--accent); }
+@media (min-width: 960px) {
+  .page-index label { display: none; }
+  .page-links {
+    display: grid;
+    width: 100%;
+    max-height: min(55vh, 32rem);
+    gap: .25rem;
+    overflow-y: auto;
+  }
+  .page-links button {
+    background: transparent;
+    border: 0;
+    border-radius: .4rem;
+    color: var(--muted);
+    padding: .55rem .75rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .page-links button[aria-current="page"], .page-links button:hover {
+    color: var(--accent);
+    background: var(--notice-bg);
+  }
+}

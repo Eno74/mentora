@@ -340,6 +340,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
   const onPage = blocksOfPage(blocks, state.page);
   const onPageRemarks = pageRemarks(transcripts, state.page, state.page);
+  const pages = Array.from({ length: material.pages }, (_, i) => i + 1);
   const showPdf = split || state.view === 'pdf';
   const showNote = split || state.view === 'note';
 
@@ -351,13 +352,25 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           <label>
             쪽 이동
             <select value={state.page} onChange={(e) => dispatch({ type: 'open-page', page: Number(e.target.value) })}>
-              {Array.from({ length: material.pages }, (_, i) => i + 1).map((page) => (
+              {pages.map((page) => (
                 <option key={page} value={page}>
                   {page}쪽
                 </option>
               ))}
             </select>
           </label>
+          <div className="page-links">
+            {pages.map((page) => (
+              <button
+                type="button"
+                key={page}
+                aria-current={page === state.page ? 'page' : undefined}
+                onClick={() => dispatch({ type: 'open-page', page })}
+              >
+                {page}쪽
+              </button>
+            ))}
+          </div>
         </nav>
       )}
       <div
