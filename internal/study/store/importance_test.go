@@ -11,7 +11,8 @@ import (
 // with no information yet has the default, and the goal column goes.
 func TestMigrationMakesImportanceOfGoals(t *testing.T) {
 	ctx := context.Background()
-	db := databaseBefore(t, "012")
+	// Only that migration: a later one needs 012_transcript_materials.sql.
+	db := databaseBefore(t, "012_course_importance")
 	old := &Store{db: db}
 	alice := account(t, old, "alice@example.com")
 	want := map[int64]int{}

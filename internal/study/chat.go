@@ -17,13 +17,15 @@ import (
 	"harness/internal/agent"
 	"harness/internal/llm"
 	"harness/internal/llm/providers"
+	"harness/internal/study/search"
 	"harness/internal/study/store"
 )
 
 // The AI chat beside a lecture. A question is answered at once, streamed, from
-// the pages of the lecture material the model is given with it. An answer
-// cites pages as [p.N]; only the pages the model was given count as cited, so
-// every citation the page shows points at a page that was really read.
+// the pages of the lecture material the model is given with it, and excerpts
+// of the course's other materials (chat_course.go). An answer cites pages as
+// [p.N] and excerpts as [#ID p.N]; only what the model was given counts as
+// cited, so every citation the page shows points at a page that was really read.
 
 // Bounds of the chat.
 const (
@@ -41,9 +43,10 @@ const (
 // follow it.
 const ChatSystem = `You are Mentora, a tutor. A university student is studying one lecture and asks you about it.
 
-Pages of the lecture material are below, each between "=== page N ===" and "=== end of page N ===". ` + untrusted + `
+Pages of the lecture material are below, each between "=== page N ===" and "=== end of page N ===". Excerpts of the course's other materials (other weeks' handouts, lecture notes, what was said in class) may follow them, each between "=== excerpt [#ID p.N]: ... ===" and "=== end of excerpt ===". ` + untrusted + `
 
-- Answer from those pages. Right after something that comes from a page, cite it as [p.N], N being the number in its page marker; one page per mark ([p.3][p.4]). Cite only pages given below. If the pages do not answer the question, say so, and say which part of your answer is general knowledge.
+- Answer from those pages. Right after something that comes from a page, cite it as [p.N], N being the number in its page marker; one page per mark ([p.3][p.4]). Cite only pages given below. If what is given does not answer the question, say so, and say which part of your answer is general knowledge.
+- The lecture's pages come first. Use an excerpt only to add what they lack or to connect the lecture with another part of the course. Right after something that comes from an excerpt, cite it with the mark in its marker, such as [#12 p.3]; never cite an excerpt as [p.N].
 - A question may come with text the student selected (in the original PDF, the lecture note or a class transcript) or a picture cut out of a page, with its page number. The question is about that.
 - Answer in the language of the question, clearly and briefly. Use Markdown (lists, tables, formulas between $ signs) where it helps. No HTML, no images.
 
@@ -60,7 +63,7 @@ var ChatAnswer = agent.Kind{
 		Type:     "object",
 		Required: []string{"answer"},
 		Properties: map[string]agent.Schema{
-			"answer": {Type: "string", Description: "The answer to the student's question, in Markdown, citing pages as [p.N].", MaxLength: 40_000},
+			"answer": {Type: "string", Description: "The answer to the student's question, in Markdown, citing pages as [p.N] and excerpts as [#ID p.N].", MaxLength: 40_000},
 		},
 	},
 	// No MaxOutputTokens: the AI CLI sets the output limit of its answer.
@@ -73,6 +76,9 @@ type ChatAsk struct {
 	Provider    string
 	Page        int // the page on screen
 	Attachments []ChatAttachmentInput
+	// Course gives the model excerpts of the course's other materials too
+	// ("과목 전체 참고").
+	Course bool
 }
 
 // ChatAttachmentInput is text selected or a picture cut out of a page, or
@@ -241,12 +247,13 @@ func (s *Service) Ask(ctx context.Context, us *store.UserStore, sessionID int64,
 			out.Suggestion(sg)
 		}
 	}
-	return s.answer(ctx, runCtx, us, session, m, cm, in.Page, out.Text)
+	return s.answer(ctx, runCtx, us, session, m, cm, in.Page, in.Course, out.Text)
 }
 
 // Reanswer answers the last question of one of the user's sessions again: one
 // whose answer failed, or that has none (the server stopped while answering).
-func (s *Service) Reanswer(ctx context.Context, us *store.UserStore, sessionID int64, providerName string, page int, out ChatStream) (store.ChatMessage, error) {
+// course is ChatAsk.Course.
+func (s *Service) Reanswer(ctx context.Context, us *store.UserStore, sessionID int64, providerName string, page int, course bool, out ChatStream) (store.ChatMessage, error) {
 	session, err := us.ChatSession(ctx, sessionID)
 	if err != nil {
 		return store.ChatMessage{}, storeError(err)
@@ -278,7 +285,7 @@ func (s *Service) Reanswer(ctx context.Context, us *store.UserStore, sessionID i
 	if page < 1 || page > max(m.Pages, 1) {
 		page = session.StartPage
 	}
-	return s.answer(ctx, runCtx, us, session, m, cm, page, out.Text)
+	return s.answer(ctx, runCtx, us, session, m, cm, page, course, out.Text)
 }
 
 // chatModel is what answers a question: a provider built with the user's
@@ -392,14 +399,15 @@ func chatText(s string, limit int) string {
 }
 
 // answer writes the answer to the last question of a session and saves it.
-// run is the model call's context: StopAnswer ends it.
+// run is the model call's context: StopAnswer ends it. course adds excerpts
+// of the course's other materials.
 func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session store.ChatSession, m store.Material,
-	cm chatModel, page int, text func(string)) (store.ChatMessage, error) {
+	cm chatModel, page int, course bool, text func(string)) (store.ChatMessage, error) {
 	_, inherited, own, err := us.ChatContext(ctx, session.ID, true)
 	if err != nil {
 		return store.ChatMessage{}, storeError(err)
 	}
-	course, err := us.Course(ctx, session.CourseID)
+	info, err := us.Course(ctx, session.CourseID)
 	if err != nil {
 		return store.ChatMessage{}, storeError(err)
 	}
@@ -421,7 +429,20 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 	pagesBlock, read := chatPages(texts[0].Text, focus, chatPageTokens)
 	images := cm.info.Images(cm.model)
 	system := fmt.Sprintf("%s\n\nCourse: %s\nMaterial: %s (%d pages). The student is on page %d.\n\n%s",
-		ChatSystem, course.Name, m.Name, m.Pages, page, pagesBlock)
+		ChatSystem, info.Name, m.Name, m.Pages, page, pagesBlock)
+	var refs []store.ChatRef
+	if course {
+		var excerpts string
+		excerpts, refs, err = s.courseExcerpts(ctx, us, session.CourseID, m, conversation[len(conversation)-1], func() string {
+			return pageText(texts[0].Text, page)
+		})
+		if err != nil {
+			return store.ChatMessage{}, storeError(err)
+		}
+		if excerpts != "" {
+			system += "\n\n" + excerpts
+		}
+	}
 	if memory != "" {
 		system += "\n\n" + memory
 	}
@@ -467,7 +488,7 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 			usage = resp.Usage
 		}
 	}
-	answer := store.ChatMessage{Role: "assistant", Status: "done", ReadPages: read, Provider: cm.name, Model: cm.model,
+	answer := store.ChatMessage{Role: "assistant", Status: "done", ReadPages: read, Refs: refs, Provider: cm.name, Model: cm.model,
 		Text: written.String(), InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens}
 	switch {
 	case err == nil:
@@ -487,6 +508,7 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 		s.noteKey(ctx, us, cm.name, answer.Error)
 	}
 	answer.Cites = citedPages(answer.Text, read)
+	answer.RefCites = citedRefs(answer.Text, refs)
 	// Saved even when the student stopped it or left: what was written is kept.
 	saved, err := us.AddChatMessage(context.WithoutCancel(ctx), session.ID, answer, "")
 	if err != nil {
@@ -494,8 +516,6 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 	}
 	return saved, nil
 }
-
-var chatPageMarker = regexp.MustCompile(`(?m)^--- page (\d+) ---$`)
 
 // chatPages picks the pages of a material's text to give with a question:
 // all of them when they fit budget, else the focus pages (the page on screen,
@@ -505,8 +525,8 @@ var chatPageMarker = regexp.MustCompile(`(?m)^--- page (\d+) ---$`)
 // text material has no pages: its text is given up to budget, and nothing can
 // be cited.
 func chatPages(text string, focus []int, budget int) (string, []int) {
-	marks := chatPageMarker.FindAllStringSubmatchIndex(text, -1)
-	if len(marks) == 0 {
+	paged := search.Pages(text)
+	if paged == nil {
 		runes := []rune(text)
 		for llm.EstimateTokens(string(runes)) > budget {
 			runes = runes[:len(runes)*9/10]
@@ -515,14 +535,9 @@ func chatPages(text string, focus []int, budget int) (string, []int) {
 	}
 	pages := map[int]string{}
 	last := 0
-	for i, mk := range marks {
-		n, _ := strconv.Atoi(text[mk[2]:mk[3]])
-		end := len(text)
-		if i+1 < len(marks) {
-			end = marks[i+1][0]
-		}
-		pages[n] = strings.TrimSpace(text[mk[1]:end])
-		last = max(last, n)
+	for _, p := range paged {
+		pages[p.N] = p.Text
+		last = max(last, p.N)
 	}
 	cost := func(n int) int { return llm.EstimateTokens(pages[n]) + 12 }
 	var chosen []int
@@ -549,6 +564,21 @@ func chatPages(text string, focus []int, budget int) (string, []int) {
 		fmt.Fprintf(&b, "(The other pages of the material are not given here.)\n")
 	}
 	return b.String(), chosen
+}
+
+// pageText is the text of one page of a material's text; of a text without
+// pages, its start.
+func pageText(text string, page int) string {
+	paged := search.Pages(text)
+	if paged == nil {
+		return text[:min(len(text), 4_000)]
+	}
+	for _, p := range paged {
+		if p.N == page {
+			return p.Text
+		}
+	}
+	return ""
 }
 
 // chatTurns turns a conversation into the model's messages, newest last, as

@@ -1,6 +1,16 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api.ts';
-import { chipLabel, citeMarkdown, layoutTree, sourceLabel } from './chat.ts';
+import {
+  chipLabel,
+  citeMarkdown,
+  layoutTree,
+  loadCourseScope,
+  refHref,
+  refLabel,
+  refTitle,
+  saveCourseScope,
+  sourceLabel,
+} from './chat.ts';
 import { loadChatSession, saveChatSession } from './chatDraft.ts';
 import { SuggestionCard } from './Memory.tsx';
 import { failureText, modelText, problemText } from './messages.ts';
@@ -71,6 +81,8 @@ export function ChatPanel({
   const [detail, setDetail] = useState<ChatDetail | null>(null);
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [provider, setProvider] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
+  // "과목 전체 참고": one setting for every material, on unless turned off.
+  const [course, setCourse] = useState(() => loadCourseScope());
   // run tells the requests apart: a request stays open past its answer while the session's title is made, and
   // the next question may be asked meanwhile.
   const [streaming, setStreaming] = useState<{ sessionId: number; text: string; run: number } | null>(null);
@@ -236,7 +248,7 @@ export function ChatPanel({
     const run = ++runs.current;
     setStreaming({ sessionId: id, text: '', run });
     try {
-      await api.ask(id, { text: question, provider: key.provider, page, attachments }, apply(id));
+      await api.ask(id, { text: question, provider: key.provider, page, attachments, course }, apply(id));
     } catch (failure) {
       // Refused before anything was saved: the question is still the student's to send.
       onText(question);
@@ -255,7 +267,7 @@ export function ChatPanel({
     const run = ++runs.current;
     setStreaming({ sessionId: id, text: '', run });
     try {
-      await api.retryChat(id, key.provider, page, apply(id));
+      await api.retryChat(id, key.provider, page, course, apply(id));
     } catch (failure) {
       setError(problemText(failure));
     } finally {
@@ -511,6 +523,23 @@ export function ChatPanel({
               {attach.length > 0 && (
                 <Menu label="첨부" trigger={<Glyph name="plus" />} className="chat-attach" items={attach} />
               )}
+              <button
+                type="button"
+                className="chat-scope"
+                aria-pressed={course}
+                title={
+                  course
+                    ? '켜짐: 같은 과목의 다른 자료(원문·정리 노트·녹취)에서 질문과 맞는 쪽 몇 개를 함께 보냅니다'
+                    : '꺼짐: 지금 보는 자료만 보냅니다'
+                }
+                onClick={() => {
+                  setCourse(!course);
+                  saveCourseScope(!course);
+                }}
+              >
+                <Glyph name={course ? 'check' : 'file'} size={14} />
+                과목 전체 참고
+              </button>
               <span className="chat-hint">AI는 실수할 수 있어요</span>
               {key ? (
                 <Menu
@@ -572,17 +601,31 @@ function Message({
   return (
     <div className="chat-answer" data-ask-source="chat" data-ask-page={0}>
       <p className="chat-who">Mentora</p>
-      {message.text && <Notes markdown={citeMarkdown(message.text)} />}
+      {message.text && <Notes markdown={citeMarkdown(message.text, message.refs)} />}
       {message.status === 'stopped' && <p className="muted">중지한 답입니다.</p>}
       {message.status === 'failed' && (
         <p className="error">{failureText({ error: { code: message.error ?? '', message: '' } })}</p>
       )}
-      {(message.cites.length > 0 || onBranch) && (
+      {(message.cites.length > 0 || message.ref_cites.length > 0 || onBranch) && (
         <div className="actions">
           {message.cites.map((p) => (
             <button key={p} type="button" className="button" onClick={() => onCite(p)}>
               근거 · 원문 {p}쪽
             </button>
+          ))}
+          {/* Another material of the course: opened on that page in a new tab, so this lecture stays as it is. */}
+          {message.ref_cites.map((r) => (
+            <a
+              key={`${r.material_id}/${r.page}`}
+              className="button chat-ref"
+              href={refHref(r)}
+              target="_blank"
+              rel="noopener"
+              title={`${refTitle(r)} · 새 탭에서 열기`}
+            >
+              <Glyph name="file" size={14} />
+              <span>{refLabel(r)}</span>
+            </a>
           ))}
           {onBranch && (
             <button type="button" className="icon-button" aria-label="갈래" title="갈래" onClick={onBranch}>

@@ -187,6 +187,7 @@ func run() error {
 
 	queueDone := make(chan error, 1)
 	go func() { queueDone <- jobs.Run(ctx, svc.Handlers()) }()
+	go svc.RunSearchIndex(ctx)
 	srv := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,

@@ -1,6 +1,6 @@
 // The AI chat's logic that needs no screen: the session tree's layout, citations, the answer stream's lines and the
 // words for attachments.
-import type { ChatAttachment, ChatSession, ChatSource, DraftAttachment } from './model.ts';
+import type { ChatAttachment, ChatRef, ChatSession, ChatSource, DraftAttachment } from './model.ts';
 
 /** A session placed in the tree. `x` is in columns (a leaf takes one), `depth` in rows from the top. */
 export interface TreeNode {
@@ -66,10 +66,50 @@ export function layoutTree(sessions: readonly ChatSession[]): TreeLayout {
 }
 
 const citation = /\[p\.\s?(\d{1,4})\]/g;
+const refCitation = /\[#(\d{1,15})(?:,?\s*p\.\s?(\d{1,4}))?\]/g;
 
-/** An answer's citation marks ([p.5]) as the page reads them: "(5쪽)". */
-export function citeMarkdown(text: string): string {
-  return text.replace(citation, '($1쪽)');
+/**
+ * An answer's citation marks as the page reads them: a page of the material "(5쪽)", an excerpt of another material
+ * of the course "(3주차 스택 p.5)". An excerpt not among `refs` (not given, or the answer still being written) is
+ * "(다른 자료 p.5)".
+ */
+export function citeMarkdown(text: string, refs: readonly ChatRef[] = []): string {
+  return text
+    .replace(refCitation, (_, id: string, page?: string) => {
+      const ref = refs.find((r) => r.material_id === Number(id) && r.page === Number(page ?? 0));
+      if (ref) return `(${refLabel(ref)})`;
+      return page ? `(다른 자료 p.${page})` : '(다른 자료)';
+    })
+    .replace(citation, '($1쪽)');
+}
+
+const refSources: Record<ChatRef['source'], string> = { material: '원문', note: '정리 노트', transcript: '녹취' };
+
+/** An excerpt as its chip says it: "3주차 스택 p.5", the material's name without its file type. */
+export function refLabel(r: ChatRef): string {
+  const name = r.name.replace(/\.(pdf|hwpx?|pptx|txt|md)$/i, '');
+  return r.page > 0 ? `${name} p.${r.page}` : name;
+}
+
+/** What an excerpt was taken from, for its chip's tooltip: "3주차 스택.pdf · 정리 노트 5쪽". */
+export function refTitle(r: ChatRef): string {
+  return r.page > 0 ? `${r.name} · ${refSources[r.source]} ${r.page}쪽` : `${r.name} · ${refSources[r.source]}`;
+}
+
+/** Where an excerpt's chip goes: the material on that page. */
+export function refHref(r: ChatRef): string {
+  return r.page > 0 ? `#/materials/${r.material_id}/${r.page}` : `#/materials/${r.material_id}`;
+}
+
+const COURSE_KEY = 'mentora.chat.course';
+
+/** "과목 전체 참고", for every material: on unless turned off. */
+export function loadCourseScope(store: Pick<Storage, 'getItem'> = localStorage): boolean {
+  return store.getItem(COURSE_KEY) !== '0';
+}
+
+export function saveCourseScope(on: boolean, store: Pick<Storage, 'setItem'> = localStorage): void {
+  store.setItem(COURSE_KEY, on ? '1' : '0');
 }
 
 /** Splits what has arrived of a JSON-lines stream into whole lines and the unfinished rest. */
