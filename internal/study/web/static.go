@@ -18,7 +18,10 @@ var contentTypes = map[string]string{
 	".json": "application/json; charset=utf-8",
 	".map":  "application/json; charset=utf-8",
 	".svg":  "image/svg+xml",
+	".png":  "image/png",
 	".txt":  "text/plain; charset=utf-8",
+	// The app manifest: name and icons when the page is installed.
+	".webmanifest": "application/manifest+json",
 	// The fonts formulas are set in (KaTeX).
 	".woff2": "font/woff2",
 	".woff":  "font/woff",
