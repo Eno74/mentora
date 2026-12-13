@@ -63,7 +63,7 @@ import {
   clampSplit,
   loadShare,
   SPLIT_DEFAULT,
-  SPLIT_KEY,
+  SPLIT_RATIO_KEY,
   saveShare,
   splitAt,
 } from '../lib/resize.ts';
@@ -188,7 +188,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const [view, setView] = useState(windowWidth);
   // The chat's share of the window and the PDF's share of the two columns, as dragged (null: never dragged).
   const [chatShare, setChatShare] = useState(() => loadShare(CHAT_KEY));
-  const [splitShare, setSplitShare] = useState(() => loadShare(SPLIT_KEY) ?? SPLIT_DEFAULT);
+  const [splitShare, setSplitShare] = useState(() => loadShare(SPLIT_RATIO_KEY) ?? SPLIT_DEFAULT);
   // A bar is being dragged: the PDF is drawn again once it ends. The dragged width is kept here until then.
   const [resizing, setResizing] = useState(false);
   const dragged = useRef(0);
@@ -798,7 +798,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const keepSplit = (share: number | null) => {
     setColumns(share ?? SPLIT_DEFAULT);
     setSplitShare(share ?? SPLIT_DEFAULT);
-    saveShare(SPLIT_KEY, share);
+    saveShare(SPLIT_RATIO_KEY, share);
   };
   const splitBar = (
     <Splitter

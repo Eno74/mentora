@@ -8,6 +8,7 @@ import {
   type LectureState,
   lectureReducer,
   loadLook,
+  moveOldSplit,
   openingView,
   pageLabel,
   readingLine,
@@ -15,6 +16,7 @@ import {
   saveView,
 } from './lecture.ts';
 import type { NoteBlock } from './model.ts';
+import { loadShare, SPLIT_RATIO_KEY, saveShare } from './resize.ts';
 
 function memoryStore() {
   const kept = new Map<string, string>();
@@ -22,6 +24,7 @@ function memoryStore() {
     kept,
     getItem: (key: string) => kept.get(key) ?? null,
     setItem: (key: string, value: string) => void kept.set(key, value),
+    removeItem: (key: string) => void kept.delete(key),
   };
 }
 
@@ -44,8 +47,46 @@ describe('the look kept for every lecture', () => {
   it('reads what is not understood as the default', () => {
     const store = memoryStore();
     store.setItem('mentora.lecture.view', 'split');
-    store.setItem('mentora.lecture.split', 'yes');
+    store.setItem('mentora.lecture.splitOn', 'yes');
     expect(loadLook(store)).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('keeps the dragged share of the PDF when side by side is turned off and on', () => {
+    const store = memoryStore();
+    saveShare(SPLIT_RATIO_KEY, 0.375, store);
+    saveSplit(false, store);
+    expect(loadShare(SPLIT_RATIO_KEY, store)).toBe(0.375);
+    saveSplit(true, store);
+    expect(loadLook(store).split).toBe(true);
+    expect(loadShare(SPLIT_RATIO_KEY, store)).toBe(0.375);
+  });
+
+  it('moves what the old shared key kept to its own key, by its form', () => {
+    const off = memoryStore();
+    off.setItem('mentora.lecture.split', '0');
+    moveOldSplit(off);
+    expect(loadLook(off).split).toBe(false);
+    expect(loadShare(SPLIT_RATIO_KEY, off)).toBeNull();
+
+    const share = memoryStore();
+    share.setItem('mentora.lecture.split', '0.4123');
+    moveOldSplit(share);
+    expect(loadShare(SPLIT_RATIO_KEY, share)).toBe(0.4123);
+    expect(loadLook(share).split).toBe(true);
+
+    for (const store of [off, share]) expect(store.kept.has('mentora.lecture.split')).toBe(false);
+  });
+
+  it('never lets the old key replace what its own key already keeps', () => {
+    const store = memoryStore();
+    saveSplit(false, store);
+    saveShare(SPLIT_RATIO_KEY, 0.3, store);
+    store.setItem('mentora.lecture.split', '1');
+    moveOldSplit(store);
+    store.setItem('mentora.lecture.split', '0.6');
+    moveOldSplit(store);
+    expect(loadLook(store).split).toBe(false);
+    expect(loadShare(SPLIT_RATIO_KEY, store)).toBe(0.3);
   });
 
   it('opens a material without a note on the PDF, keeping the note side for the next one', () => {
