@@ -1,5 +1,6 @@
 import {
   type CSSProperties,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -30,6 +31,7 @@ import {
   scrollsPane,
   type View,
 } from '../lib/lecture.ts';
+import { MaterialTabs } from '../lib/MaterialTabs.tsx';
 import type { MenuItem } from '../lib/Menu.tsx';
 import { dateTime, failureText, modelText, pdfReasonText, problemText, statusText } from '../lib/messages.ts';
 import {
@@ -67,7 +69,7 @@ import {
 import { PanelBody, type PanelTab, type PanelTabInfo, SidePanel } from '../lib/SidePanel.tsx';
 import { Splitter } from '../lib/Splitter.tsx';
 import { useTextPick } from '../lib/textPick.ts';
-import { Glyph, ShellCourse, SidebarFold } from '../lib/shell.tsx';
+import { Glyph, LectureCourse, ShellCourse, SidebarFold } from '../lib/shell.tsx';
 import { classPages, classPagesText, isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { loadZoom, saveZoom, stepZoom, type Zoom, zoomScale } from '../lib/zoom.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
@@ -213,6 +215,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const [, scrolled] = useReducer((n: number) => n + 1, 0);
   const chatOpen = sheet ? sheetOpen : docked;
   const fold = useContext(SidebarFold);
+  const shellCourse = useContext(LectureCourse);
   const setShellCourse = useContext(ShellCourse);
 
   const blocks = note?.blocks ?? noBlocks;
@@ -553,13 +556,61 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     dispatch({ type: 'note-scrolled', place, reading });
   };
 
+  // Back to the course, and the course's materials open as tabs. While another tab of the course is read, the row
+  // stays as it was (the app knows the course already), so switching tabs does not make it blink.
+  const tabsCourse = material?.course_id ?? (shellCourse?.material_list.some((m) => m.id === id) ? shellCourse.id : 0);
+  const crumb = (panelButton: ReactNode) => (
+    <div className="lecture-crumb">
+      {fold?.folded && (
+        <button
+          type="button"
+          className="icon-button side-unfold"
+          aria-label="사이드바 펼치기"
+          title="사이드바 펼치기"
+          onClick={fold.open}
+        >
+          <Glyph name="panelLeft" />
+        </button>
+      )}
+      {tabsCourse !== 0 && (
+        <a
+          className="lecture-back"
+          href={`#/courses/${tabsCourse}`}
+          title={`${material?.course_name ?? shellCourse?.name ?? ''} 홈으로`}
+        >
+          <Glyph name="back" size={16} />
+          <span className="lecture-back-name">{material?.course_name ?? shellCourse?.name}</span>
+        </a>
+      )}
+      {tabsCourse !== 0 && (
+        <MaterialTabs
+          key={tabsCourse}
+          courseId={tabsCourse}
+          current={id}
+          currentName={material?.name ?? ''}
+          course={shellCourse}
+        />
+      )}
+      {panelButton}
+    </div>
+  );
+  const layoutClass = chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout';
+  const layoutStyle = { '--chat-w': `${chatPx}px` } as CSSProperties;
+
   if (material === null) {
-    return error ? (
-      <p className="error">
-        {error} <a href="#/">과목 목록으로</a>
-      </p>
-    ) : (
-      <p className="muted">불러오는 중…</p>
+    return (
+      <div className={layoutClass} ref={layout} style={layoutStyle}>
+        <div className="lecture-main">
+          {crumb(null)}
+          {error ? (
+            <p className="error">
+              {error} <a href="#/">과목 목록으로</a>
+            </p>
+          ) : (
+            <p className="muted">불러오는 중…</p>
+          )}
+        </div>
+      </div>
     );
   }
 
@@ -884,38 +935,11 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   );
 
   return (
-    <div
-      className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}
-      ref={layout}
-      style={{ '--chat-w': `${chatPx}px` } as CSSProperties}
-    >
+    <div className={layoutClass} ref={layout} style={layoutStyle}>
       <div className="lecture-main">
-        {/* Back to the course, and the material open as a tab. */}
-        <div className="lecture-crumb">
-          {fold?.folded && (
-            <button
-              type="button"
-              className="icon-button side-unfold"
-              aria-label="사이드바 펼치기"
-              title="사이드바 펼치기"
-              onClick={fold.open}
-            >
-              <Glyph name="panelLeft" />
-            </button>
-          )}
-          <a className="lecture-back" href={`#/courses/${material.course_id}`}>
-            <Glyph name="back" size={16} />
-            {material.course_name}
-          </a>
-          <div className="doc-tab" title={material.name}>
-            <Glyph name="file" size={16} />
-            <h1 className="lecture-title">{note?.title || material.name}</h1>
-            <a className="doc-tab-close" href={`#/courses/${material.course_id}`} aria-label="자료 닫기">
-              <Glyph name="close" size={14} />
-            </a>
-          </div>
-          {/* At the right end, across from the sidebar's button; where the panel docks, on the very spot of the panel's
-              own fold button. Hidden, not removed, while the panel is open: closing it gives the focus back here. */}
+        {crumb(
+          // At the right end, across from the sidebar's button; where the panel docks, on the very spot of the panel's
+          // own fold button. Hidden, not removed, while the panel is open: closing it gives the focus back here.
           <button
             type="button"
             className={sheet ? 'icon-button panel-unfold' : 'icon-button panel-unfold panel-unfold-docks'}
@@ -925,8 +949,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onClick={() => setChatOpen(true)}
           >
             <Glyph name="panelRight" />
-          </button>
-        </div>
+          </button>,
+        )}
         {error && <p className="error">{error}</p>}
 
         <div

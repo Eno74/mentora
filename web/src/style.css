@@ -707,32 +707,188 @@ button.category-head:hover {
   text-decoration: none;
 }
 
+/* The materials of the course open as tabs, and + to open another. The tabs narrow down to a least width, then the
+   row scrolls sideways (its scrollbar hidden: a wheel, a swipe, or the tab on screen scrolled into it). */
+.doc-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: flex-end;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.doc-tabs-strip {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.125rem;
+  min-width: 0;
+  /* Over the row's bottom line, which the tab on screen covers. */
+  margin: 0 0 -1px;
+  padding: 0;
+  overflow: auto hidden;
+  list-style: none;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.doc-tabs-strip::-webkit-scrollbar {
+  display: none;
+}
+
 .doc-tab {
-  display: inline-flex;
+  display: flex;
+  flex: 0 1 15rem;
+  align-items: center;
+  min-width: 7.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-m) var(--radius-m) 0 0;
+  color: var(--muted);
+}
+
+.doc-tab:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.doc-tab-active,
+.doc-tab-active:hover {
+  border-color: var(--border);
+  border-bottom-color: var(--bg);
+  background: var(--bg);
+  color: var(--heading);
+}
+
+.doc-tab-link {
+  display: flex;
+  flex: 1;
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
-  max-width: 32rem;
-  margin-bottom: -1px;
-  padding: 0.4rem 0.375rem 0.4rem 0.75rem;
-  border: 1px solid var(--border);
-  border-bottom-color: var(--bg);
-  border-radius: var(--radius-m) var(--radius-m) 0 0;
-  background: var(--bg);
-  color: var(--heading);
+  padding: 0.4rem 0.25rem 0.4rem 0.75rem;
+  color: inherit;
+}
+
+.doc-tab-link:hover {
+  text-decoration: none;
+}
+
+.doc-tab-link > .icon {
+  flex: none;
+}
+
+.doc-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tab-active .doc-tab-name {
+  font-weight: 600;
 }
 
 .doc-tab-close {
   display: inline-flex;
   flex: none;
+  margin-right: 0.25rem;
   padding: 0.25rem;
+  border: 0;
   border-radius: var(--radius-s);
+  background: none;
   color: var(--muted);
+  cursor: pointer;
 }
 
 .doc-tab-close:hover {
   background: var(--hover);
   color: var(--heading);
+}
+
+.doc-tab-add {
+  align-self: center;
+}
+
+/* A phone: the top bar already names the course, so going back is the arrow alone, and the tabs are narrower. */
+@media (max-width: 40rem) {
+  .lecture-back {
+    padding-inline: 0.4rem;
+  }
+
+  .lecture-back-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .doc-tab {
+    flex-basis: 10rem;
+    min-width: 6.5rem;
+  }
+
+  .doc-tab-link {
+    padding-left: 0.5rem;
+  }
+
+  .doc-tab-link > .icon {
+    display: none;
+  }
+}
+
+/* "자료 열기": the course's materials by week under a search box; on a phone a sheet at the bottom. */
+.material-picker {
+  width: min(28rem, calc(100vw - 2rem));
+}
+
+.material-picker form {
+  margin-bottom: 0.5rem;
+}
+
+.material-picker input[type="search"] {
+  width: 100%;
+}
+
+.material-picker-list {
+  max-height: min(28rem, 60vh);
+  margin-inline: -0.25rem;
+  padding-inline: 0.25rem;
+  overflow-y: auto;
+}
+
+.material-picker-week {
+  margin: 0.75rem 0 0.25rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.material-picker-list section:first-child .material-picker-week {
+  margin-top: 0.25rem;
+}
+
+.menu-item.material-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.material-picker-item > .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.material-picker-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.material-picker-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 
 /* The lecture's pages in the panel's summary, each with what its note is about. */
