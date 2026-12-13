@@ -599,7 +599,7 @@ func (s *Server) addPastQuestion(w http.ResponseWriter, r *http.Request, a accou
 	writeJSON(w, http.StatusCreated, viewPastQuestion(q, true))
 }
 
-// getPastQuestion returns a question with its answer: what "정답 보기" shows.
+// getPastQuestion returns a question with its answer.
 func (s *Server) getPastQuestion(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -766,7 +766,6 @@ func (s *Server) answerPastQuestion(w http.ResponseWriter, r *http.Request, a ac
 		RunID    int64  `json:"run_id"`
 		Answer   string `json:"answer"`
 		Provider string `json:"provider"`
-		Self     string `json:"self"`
 		Model    bool   `json:"model"`
 	}
 	if !readJSONUpTo(w, r, &in, 128<<10) {
@@ -782,7 +781,7 @@ func (s *Server) answerPastQuestion(w http.ResponseWriter, r *http.Request, a ac
 		return nil
 	}
 	attempt, q, err := s.svc.AnswerPast(r.Context(), a.us, id, study.PastAnswerInput{RunID: in.RunID, Answer: in.Answer, Provider: in.Provider,
-		Self: in.Self, Model: in.Model, Allow: allow})
+		Model: in.Model, Allow: allow})
 	if err != nil {
 		fail(w, "answer past question", err)
 		return

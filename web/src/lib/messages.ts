@@ -15,7 +15,7 @@ const problems: Record<string, string> = {
   too_many_pictures: '사진은 시험 하나에 20장까지입니다. 한 장씩 나누거나 몇 장을 빼 주세요.',
   invalid_question: '문항 내용이 맞지 않습니다. 문제 글과 유형, 영역을 확인하세요.',
   no_questions: '조건에 맞는 문항이 없습니다.',
-  grader_needed: '이 문항은 AI가 채점합니다. API 키를 저장하거나, 정답을 보고 직접 채점하세요.',
+  grader_needed: '이 문항은 AI가 채점합니다. 설정에서 API 키를 저장하세요.',
   answer_too_long: '답이 너무 깁니다.',
   limit_reached: '만들 수 있는 개수를 다 썼습니다. 안 쓰는 것을 지운 뒤 다시 시도하세요.',
   storage_full: '계정에 올릴 수 있는 용량을 다 썼습니다. 안 쓰는 자료를 지운 뒤 다시 시도하세요.',

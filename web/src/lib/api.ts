@@ -515,8 +515,6 @@ export const api = {
   },
   addPastQuestion: (examId: number, question: PastQuestionEdit) =>
     json<PastQuestion>('POST', `/api/past-exams/${examId}/questions`, question),
-  /** A question with its answer: what "정답 보기" shows. */
-  pastQuestion: (id: number) => send<PastQuestion>('GET', `/api/past-questions/${id}`),
   savePastQuestion: (id: number, question: PastQuestionEdit) =>
     json<PastQuestion>('PUT', `/api/past-questions/${id}`, question),
   deletePastQuestion: (id: number) => send<void>('DELETE', `/api/past-questions/${id}`),
@@ -526,13 +524,10 @@ export const api = {
     json<PastRun>('POST', `/api/courses/${courseId}/past-runs`, request),
   pastRun: (id: number) => send<PastSitting>('GET', `/api/past-runs/${id}`),
   /**
-   * Answers a question in a sitting. `provider` marks what cannot be compared; `self` is the student's own mark;
-   * `model` asks for a model's marking of an answer that could be compared.
+   * Answers a question in a sitting: marked at once by comparing, else by a model with `provider`'s key. `model` asks
+   * for a model's marking of an answer that could be compared.
    */
-  answerPast: (
-    questionId: number,
-    answer: { run_id: number; answer: string; provider?: string; self?: PastResult; model?: boolean },
-  ) =>
+  answerPast: (questionId: number, answer: { run_id: number; answer: string; provider?: string; model?: boolean }) =>
     json<{ attempt: PastAttempt; question: PastQuestion }>(
       'POST',
       `/api/past-questions/${questionId}/attempts`,

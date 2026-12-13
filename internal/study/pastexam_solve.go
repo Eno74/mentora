@@ -272,11 +272,8 @@ type PastAnswerInput struct {
 	RunID  int64
 	Answer string
 	// Provider is whose key marks an answer that cannot be compared; "" when
-	// the student has none or marks it themselves.
+	// the student has none.
 	Provider string
-	// Self is the mark the student gives their own answer (correct, partial
-	// or wrong) after seeing the answer; "" to have it marked.
-	Self string
 	// Model asks for a model's marking of an answer that could be compared:
 	// a short answer worded differently from the exam's.
 	Model bool
@@ -317,12 +314,6 @@ func (s *Service) AnswerPast(ctx context.Context, us *store.UserStore, questionI
 	}
 	a := store.PastAttempt{RunID: run.ID, QuestionID: q.ID, Answer: cleanText(answer, MaxPastAnswer), Refs: []store.ChatRef{}}
 	switch {
-	case in.Self != "":
-		score, ok := pastScores[in.Self]
-		if !ok {
-			return fail(problem(http.StatusBadRequest, "invalid_request", "A mark is correct, partial or wrong."))
-		}
-		a.Result, a.Score, a.GradedBy = in.Self, score, "self"
 	case a.Answer == "":
 		// Nothing to mark: wrong, whoever would have marked it.
 		a.Result, a.GradedBy = "wrong", "exact"
