@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { gestureZoom, loadZoom, type Span, saveZoom, spanAt, stepZoom, ZOOM_MAX, zoomLabel } from './zoom.ts';
+import {
+  gestureZoom,
+  loadNoteScale,
+  loadZoom,
+  type Span,
+  saveNoteScale,
+  saveZoom,
+  spanAt,
+  stepNoteScale,
+  stepZoom,
+  ZOOM_MAX,
+  zoomLabel,
+} from './zoom.ts';
 
 function memoryStore() {
   const kept = new Map<string, string>();
@@ -64,6 +76,42 @@ describe('loadZoom and saveZoom', () => {
     }
     store.setItem('mentora.pdf.zoom.3', '12');
     expect(loadZoom(3, store)).toBe(ZOOM_MAX);
+  });
+});
+
+describe('the note text size', () => {
+  it('steps from 100% through its sizes and stops at their ends', () => {
+    expect(stepNoteScale(1, 1)).toBe(1.1);
+    expect(stepNoteScale(1, -1)).toBe(0.9);
+    expect(stepNoteScale(2, 1)).toBeUndefined();
+    expect(stepNoteScale(0.8, -1)).toBeUndefined();
+    // A size kept between two steps (an older list of them) steps to the next one either way.
+    expect(stepNoteScale(1.3, 1)).toBe(1.5);
+    expect(stepNoteScale(1.3, -1)).toBe(1.25);
+  });
+
+  it('is kept for each material apart from its PDF zoom, 100% by forgetting it', () => {
+    const store = memoryStore();
+    saveNoteScale(7, 1.25, store);
+    saveZoom(7, 2, store);
+    expect(loadNoteScale(7, store)).toBe(1.25);
+    expect(loadNoteScale(8, store)).toBe(1);
+    expect(loadZoom(7, store)).toBe(2);
+    saveNoteScale(7, 1, store);
+    expect(loadNoteScale(7, store)).toBe(1);
+    expect([...store.kept.keys()]).toEqual(['mentora.pdf.zoom.7']);
+  });
+
+  it('reads what is not a size as 100%, and one past the ends as the end', () => {
+    const store = memoryStore();
+    for (const kept of ['abc', '0', '-1', 'Infinity']) {
+      store.setItem('mentora.note.scale.3', kept);
+      expect(loadNoteScale(3, store)).toBe(1);
+    }
+    store.setItem('mentora.note.scale.3', '9');
+    expect(loadNoteScale(3, store)).toBe(2);
+    store.setItem('mentora.note.scale.3', '0.1');
+    expect(loadNoteScale(3, store)).toBe(0.8);
   });
 });
 

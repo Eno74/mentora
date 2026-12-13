@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PdfZoom } from './PdfZoom.tsx';
+import { NoteZoom, PdfZoom } from './PdfZoom.tsx';
 
 afterEach(cleanup);
 
@@ -44,5 +44,36 @@ describe('PdfZoom', () => {
     expect(screen.getByRole('button', { name: '확대' })).toHaveProperty('disabled', false);
     rerender(<PdfZoom zoom={3} fit={0.36} onZoom={() => {}} />);
     expect(screen.getByRole('button', { name: '확대' })).toHaveProperty('disabled', true);
+  });
+});
+
+describe('NoteZoom', () => {
+  it('shows the text size and steps it, or picks one from the list', () => {
+    const onScale = vi.fn();
+    render(<NoteZoom scale={1} onScale={onScale} />);
+    expect(screen.getByRole('button', { name: '글자 크기 100%' }).textContent).toBe('100%');
+    fireEvent.click(screen.getByRole('button', { name: '글자 크게' }));
+    fireEvent.click(screen.getByRole('button', { name: '글자 작게' }));
+    fireEvent.click(screen.getByRole('button', { name: '글자 크기 100%' }));
+    expect(screen.getAllByRole('menuitemradio').map((item) => item.textContent)).toEqual([
+      '80%',
+      '90%',
+      '100%',
+      '110%',
+      '125%',
+      '150%',
+      '175%',
+      '200%',
+    ]);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '150%' }));
+    expect(onScale.mock.calls).toEqual([[1.1], [0.9], [1.5]]);
+  });
+
+  it('cannot go past the smallest or the largest size', () => {
+    const { rerender } = render(<NoteZoom scale={0.8} onScale={() => {}} />);
+    expect(screen.getByRole('button', { name: '글자 작게' })).toHaveProperty('disabled', true);
+    rerender(<NoteZoom scale={2} onScale={() => {}} />);
+    expect(screen.getByRole('button', { name: '글자 크게' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: '글자 작게' })).toHaveProperty('disabled', false);
   });
 });

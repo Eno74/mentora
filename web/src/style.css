@@ -3101,8 +3101,36 @@ a.row-title:hover {
   color: var(--accent-ink);
 }
 
-/* The PDF's zoom: − and +, and the percentage between them, which opens the list of zooms. */
-.pdf-zoom {
+/* The note's edit button in the place of the PDF's region selection, in a slot as wide as that button (a hidden copy of
+   it) so that the controls around stay where they are on the PDF. */
+.tool-slot {
+  display: inline-grid;
+  align-items: center;
+}
+
+.tool-slot > * {
+  grid-area: 1 / 1;
+}
+
+.tool-slot-ghost {
+  visibility: hidden;
+}
+
+.note-edit {
+  min-width: 2rem;
+  justify-content: center;
+}
+
+/* The slot is as wide as its hidden copy of the region button, whatever the width of the side; the edit button takes it
+   all. */
+.lecture-tools .tool-slot > .note-edit {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 0;
+}
+
+/* The PDF's zoom and the note's text size: − and +, and the percentage between them, which opens the list of steps. */
+.lecture-zoom {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -3113,15 +3141,16 @@ a.row-title:hover {
   white-space: nowrap;
 }
 
-.pdf-zoom > .button {
+.lecture-zoom > .button {
   min-width: 2rem;
   padding: 0;
   justify-content: center;
   font-size: 1.125rem;
 }
 
-.pdf-zoom-menu .menu-button {
-  min-width: 3.5rem;
+.lecture-zoom-menu .menu-button {
+  /* As wide whatever the percentage: the controls beside it stay in place as it changes and as the sides switch. */
+  width: 3.75rem;
   padding: 0.2rem 0.375rem;
   justify-content: center;
   color: var(--text);
@@ -3130,11 +3159,11 @@ a.row-title:hover {
   letter-spacing: 0;
 }
 
-.pdf-zoom-menu .menu-list {
+.lecture-zoom-menu .menu-list {
   min-width: 7.5rem;
 }
 
-.pdf-zoom-menu [aria-checked="true"] {
+.lecture-zoom-menu [aria-checked="true"] {
   color: var(--accent-ink);
   font-weight: 600;
 }
@@ -3165,7 +3194,7 @@ a.row-title:hover {
     gap: 0.25rem;
   }
 
-  .pdf-zoom > .button {
+  .lecture-zoom > .button {
     min-width: 1.375rem;
   }
 
@@ -3177,8 +3206,8 @@ a.row-title:hover {
     min-width: 1.375rem;
   }
 
-  .pdf-zoom-menu .menu-button {
-    min-width: 3rem;
+  .lecture-zoom-menu .menu-button {
+    width: 3.25rem;
     padding: 0.2rem 0.25rem;
   }
 
@@ -3186,7 +3215,7 @@ a.row-title:hover {
     padding: 0.2rem 0.375rem;
   }
 
-  .lecture-side.lecture-pdf > .lecture-side-head {
+  .lecture-side > .lecture-side-head {
     padding: 0;
     column-gap: 0.5rem;
   }
@@ -3197,10 +3226,10 @@ a.row-title:hover {
 }
 
 /* A phone, or the PDF at its least beside the note: the side's name goes (the open tab says it); it stays for screen
-   readers. */
+   readers. The note beside the PDF keeps its name before its own few tools, at the right end. */
 @container side (max-width: 27.5rem) {
-  .lecture-side-head:has(> .lecture-tools) > h2,
-  .lecture-side-head:has(> .lecture-tools) > .lecture-side-name {
+  .lecture-side-head:has(> .lecture-tools:not(.note-tools)) > h2,
+  .lecture-side-head:has(> .lecture-tools:not(.note-tools)) > .lecture-side-name {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -3209,7 +3238,7 @@ a.row-title:hover {
     white-space: nowrap;
   }
 
-  .lecture-tools {
+  .lecture-tools:not(.note-tools) {
     flex: 1 1 auto;
     flex-wrap: wrap;
     min-width: 0;
@@ -3237,6 +3266,13 @@ a.row-title:hover {
     clamp(360px, calc((100% - 16px) * var(--split, 0.5)), calc(100% - 376px))
     16px
     minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+/* Side by side the two head lines share a row, so they are as tall as each other and their bodies start level, also
+   when the narrower side's tools wrap. */
+.lecture-split-view > * {
+  grid-row: 1 / -1;
 }
 
 /* A bar between two columns: a thin line in the gap, with a grip, that can be dragged or moved by the arrow keys. */
@@ -3324,6 +3360,11 @@ html.resizing * {
   margin: 0;
 }
 
+.lecture-split-view > .lecture-side:not([hidden]) {
+  display: grid;
+  grid-template-rows: subgrid;
+}
+
 .lecture-side:focus {
   outline: 2px solid var(--accent);
 }
@@ -3332,7 +3373,7 @@ html.resizing * {
   margin: 0;
 }
 
-/* What a side is and the tools, in one line above it. */
+/* What a side is and the tools, in one line above it, as tall on both sides whatever tools it has. */
 .lecture-side-head {
   display: flex;
   flex: none;
@@ -3340,8 +3381,19 @@ html.resizing * {
   align-items: center;
   gap: 0.375rem 0.625rem;
   min-width: 0;
+  min-height: 2.25rem;
   margin-bottom: 0.5rem;
+  padding: 0 0.25rem;
   white-space: nowrap;
+}
+
+/* What is under the head line: a notice, and the pane of pages that scrolls. */
+.lecture-side-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 .lecture-side-head h2 {
@@ -3357,30 +3409,27 @@ html.resizing * {
   text-overflow: ellipsis;
 }
 
-/* The PDF lies on a desk: pages as sheets with a shadow, the way a reader shows them. */
-.lecture-pdf {
+/* The PDF and the note lie on a desk: their pages as sheets with a shadow, the way a reader shows them, in the same
+   place on both sides. */
+.card.lecture-side {
   padding: 0.875rem 0.875rem 0;
   background: var(--desk);
   border-color: transparent;
   box-shadow: none;
 }
 
-.lecture-pdf > .lecture-side-head {
-  padding: 0 0.25rem;
-}
-
 .pdf-pane,
 .note-pane {
   flex: 1;
   min-height: 0;
+  margin: 0 -0.875rem;
+  padding: 0.25rem 0.75rem 0.75rem;
   overflow-y: auto;
   position: relative; /* offsetTop of the pages is measured from the pane */
 }
 
 /* A two-finger pinch zooms the PDF (PdfView), not the whole page. */
 .pdf-pane {
-  padding: 0.25rem 0.75rem 0.75rem;
-  margin: 0 -0.875rem;
   touch-action: pan-x pan-y;
 }
 
@@ -3405,22 +3454,44 @@ html.resizing * {
   border-radius: 2px;
 }
 
-.note-pane {
-  margin: 0 -1.375rem -1.25rem;
-  padding: 0 1.375rem 1.25rem;
-}
-
+/* The note's pages of the original (a block), each a sheet like a page of the PDF: as wide as the PDF's pages are
+   shown (--page-w, set while it is zoomed; the pane's width while it is fitted), never narrower than a readable column
+   unless the pane is, in the middle of the pane, a gap between one and the next. Its text is --note-scale of the app's
+   size. */
 .note-block {
-  padding: 0.75rem 0 0.5rem;
-  border-top: 1px solid var(--border);
+  width: 100%;
+  max-width: max(var(--page-w, 100%), 32rem);
+  margin: 0 auto 1rem;
+  padding: 0.875rem clamp(1rem, 6%, 3.5rem) 1.25rem;
+  border-radius: 2px;
+  background: var(--bg);
+  box-shadow: var(--shadow-page);
+  font-size: calc(var(--note-scale, 1) * 1rem);
 }
 
 .note-block .notes {
-  max-width: 44rem;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: none;
+}
+
+/* The headings follow the note's text size. */
+.note-block h1 {
+  font-size: 1.25em;
+}
+
+.note-block h2 {
+  font-size: 1.0625em;
+}
+
+.note-block h3 {
+  font-size: 0.9375em;
+}
+
+/* Code as wide as the page's text, its lines as close as on the original. */
+.note-block pre {
+  line-height: 1.5;
 }
 
 .note-failed {
@@ -3428,7 +3499,6 @@ html.resizing * {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
-  max-width: 44rem;
   margin: 0.5rem 0;
 }
 
@@ -3444,10 +3514,11 @@ html.resizing * {
   font-size: 0.8125rem;
 }
 
+/* The page on screen: marked at its left edge. */
 .note-block-current {
-  margin-left: -1.375rem;
-  padding-left: calc(1.375rem - 3px);
-  border-left: 3px solid var(--accent);
+  box-shadow:
+    inset 3px 0 0 var(--accent),
+    var(--shadow-page);
 }
 
 .note-block-current .note-page {
@@ -4346,16 +4417,6 @@ a.chat-model {
   .card {
     padding: 1rem;
   }
-
-  .note-pane {
-    margin: 0 -1rem -1rem;
-    padding: 0 1rem 1rem;
-  }
-
-  .note-block-current {
-    margin-left: -1rem;
-    padding-left: calc(1rem - 3px);
-  }
 }
 
 /* The sign-in page: the test login form below the brand. */
@@ -4695,24 +4756,6 @@ a.chat-model {
 
 .menu-item-danger {
   color: var(--danger);
-}
-
-.note-head {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.note-head-version {
-  font-weight: 650;
-}
-
-.note-head-progress {
-  font-size: 0.85em;
-}
-
-.note-head-edit {
-  margin-left: auto;
 }
 
 .note-menu {

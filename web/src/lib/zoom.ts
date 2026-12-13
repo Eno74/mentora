@@ -82,3 +82,30 @@ export function saveZoom(materialId: number, zoom: Zoom, store: Store = localSto
   if (zoom === null) store.removeItem(zoomKey(materialId));
   else store.setItem(zoomKey(materialId), zoom.toFixed(4));
 }
+
+/**
+ * The size of a note's text, a scale of the app's own (1, the default): the note's counterpart of the PDF's zoom, in
+ * the same place of the head line. Each material keeps its own, in the browser.
+ */
+export const NOTE_SCALES = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+const NOTE_SCALE_MIN = NOTE_SCALES[0];
+const NOTE_SCALE_MAX = NOTE_SCALES[7];
+
+/** The note's text size one step from `scale` (1: larger, -1: smaller); undefined when there is no step that way. */
+export function stepNoteScale(scale: number, direction: 1 | -1): number | undefined {
+  return direction === 1 ? NOTE_SCALES.find((s) => s > scale + SAME) : NOTE_SCALES.findLast((s) => s < scale - SAME);
+}
+
+const noteScaleKey = (materialId: number) => `mentora.note.scale.${materialId}`;
+
+/** The note's text size kept for a material: 1 when none is, or what is kept is not a size; held within the steps. */
+export function loadNoteScale(materialId: number, store: Store = localStorage): number {
+  const scale = Number(store.getItem(noteScaleKey(materialId)) ?? '');
+  return Number.isFinite(scale) && scale > 0 ? Math.min(NOTE_SCALE_MAX, Math.max(NOTE_SCALE_MIN, scale)) : 1;
+}
+
+/** Keeps a material's note text size; 1 (the default) forgets it. */
+export function saveNoteScale(materialId: number, scale: number, store: Store = localStorage): void {
+  if (Math.abs(scale - 1) < SAME) store.removeItem(noteScaleKey(materialId));
+  else store.setItem(noteScaleKey(materialId), scale.toFixed(4));
+}
