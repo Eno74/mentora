@@ -36,8 +36,10 @@ type JobInput struct {
 	TranscriptID int64 `json:"transcript_id,omitempty"`
 	// InboxIDs are the waiting uploads an InboxSort job asks about.
 	InboxIDs []int64 `json:"inbox_ids,omitempty"`
-	// ExamID is the past exam a PastExam job reads the questions of.
-	ExamID int64 `json:"exam_id,omitempty"`
+	// ExamID is the past exam a PastExam job reads the questions of, and
+	// QuestionID the question it reads again alone (0: all of them).
+	ExamID     int64 `json:"exam_id,omitempty"`
+	QuestionID int64 `json:"question_id,omitempty"`
 }
 
 // JobOutput is the stored result of a finished job.

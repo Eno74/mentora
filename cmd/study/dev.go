@@ -94,7 +94,7 @@ func fakeProvider(key string) llm.Provider {
 			return sortFiles(req.Messages[0].Text)
 		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"from_line"`) {
-			return pastQuestions(req.Messages[0].Text, len(req.Messages[0].Images)), nil
+			return pastQuestions(req.Messages[0].Text), nil
 		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"model_answer"`) {
 			return pastMark(req.Messages[0].Text), nil
@@ -243,6 +243,8 @@ var (
 	devPastChoice  = regexp.MustCompile(`^(?:[①-⑳]|\(\d\)|[a-e]\))\s*(.+)$`)
 	devPastHeading = regexp.MustCompile(`^#{1,6}\s`)
 	devPastCovers  = regexp.MustCompile(`This run covers lines L(\d+) to L(\d+)`)
+	devPastMark    = regexp.MustCompile(`^(⟦[^⟧]*⟧) \(.*\)$`)
+	devPastPicture = regexp.MustCompile(`=== page (\d+) \(a picture: `)
 	devPastOwn     = regexp.MustCompile(`(?s)=== the exam's own answer ===\n(.*?)\n=== end of the exam's own answer ===`)
 	devPastGiven   = regexp.MustCompile(`(?s)=== student's answer ===\n(.*?)\n=== end of student's answer ===`)
 )
@@ -250,8 +252,9 @@ var (
 // pastQuestions reads a past exam by rule, the way the instructions ask a
 // model to: a line that starts with a number starts a question, which goes
 // on to the line before the next; "정답:" in it is its answer, lines marked
-// ①, (1) or a) its choices. A picture page gives one question each.
-func pastQuestions(task string, pictures int) *llm.Response {
+// ①, (1) or a) its choices; a figure or a blank stays where it stands, as its
+// mark. A picture page gives one question each.
+func pastQuestions(task string) *llm.Response {
 	type question struct {
 		Number   string   `json:"number"`
 		Kind     string   `json:"kind"`
@@ -294,6 +297,9 @@ func pastQuestions(task string, pictures int) *llm.Response {
 	for _, m := range devPastLine.FindAllStringSubmatch(task, -1) {
 		n, _ := strconv.Atoi(m[1])
 		line := strings.TrimRight(m[2], " \r")
+		if mark := devPastMark.FindStringSubmatch(line); mark != nil {
+			line = mark[1]
+		}
 		trimmed := strings.TrimSpace(line)
 		if start := devPastStart.FindStringSubmatch(trimmed); start != nil {
 			closeQuestion()
@@ -324,9 +330,10 @@ func pastQuestions(task string, pictures int) *llm.Response {
 		}
 	}
 	closeQuestion()
-	for i := range pictures {
+	for i, m := range devPastPicture.FindAllStringSubmatch(task, -1) {
+		page, _ := strconv.Atoi(m[1])
 		questions = append(questions, question{Number: strconv.Itoa(i + 1), Kind: "essay", Choices: []string{},
-			Body: "[그림] 개발용 가짜 제공자는 그림을 읽지 못해, 그림 쪽마다 문항 하나로 둡니다.", Page: i + 1, Box: []int{60, 80, 940, 520}})
+			Body: "개발용 가짜 제공자는 그림을 읽지 못해, 그림 쪽마다 문항 하나로 둡니다.", Page: page, Box: []int{60, 80, 940, 520}})
 	}
 	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"questions": questions}))
 }

@@ -5587,6 +5587,50 @@ details.past-original > summary {
   max-width: none;
 }
 
+/* A figure of a question where its body names it, cut out of the original and trimmed to what it shows. */
+.past-figure {
+  display: block;
+  width: 100%;
+  margin: 0.5rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.past-figure canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.past-figure-list .row {
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.past-figure-thumb {
+  flex: 0 0 6rem;
+  width: 6rem;
+}
+
+.past-figure-thumb .past-figure {
+  margin: 0;
+}
+
+/* A box the exam printed to fill in: ⟦(A)⟧, in prose and in code. */
+.past-blank {
+  display: inline-block;
+  min-width: 3.5em;
+  padding: 0 0.5em;
+  border: 1.5px dashed var(--accent);
+  border-radius: 0.3em;
+  color: var(--accent);
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.35;
+}
+
 .past-region-dialog {
   width: min(52rem, calc(100vw - 1.5rem));
   overflow-y: auto;

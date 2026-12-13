@@ -395,11 +395,22 @@ type shownImage struct {
 	area    rect
 }
 
+// drawing is a path the page paints, and how.
+type drawing struct {
+	area rect
+	// backdrop: the path is only filled, in white. It shows nothing by itself
+	// (the background of a line of code, a cell): no figure.
+	backdrop bool
+	// straight: the path is made of segments along the axes only (the lines
+	// of a box or a table), no curve and no slant.
+	straight bool
+}
+
 // interpretPage runs the page's content stream, collecting the text as pieces,
 // what covers it, and the images shown. It tracks the graphics and text state
 // far enough to place each glyph; it does not draw anything. drawn, when not
-// nil, gets the area of every path the page paints (lines, boxes, curves).
-func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage, drawn *[]rect) {
+// nil, gets every path the page paints (lines, boxes, curves).
+func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage, drawn *[]drawing) {
 	contents := p.node.Key("Contents")
 	if contents.Kind() != pdf.Stream && contents.Kind() != pdf.Array {
 		return
@@ -414,7 +425,13 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 		return f
 	}
 	ctm := identityMatrix
-	var stack []matrix
+	// white: the colour paths are filled with is white (the start is black).
+	white := false
+	type saved struct {
+		ctm   matrix
+		white bool
+	}
+	var stack []saved
 	var tm, tlm matrix
 	font := loadFont(pdf.Value{})
 	size, charSpace, wordSpace, scale, leading, rise, mode := 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0
@@ -458,16 +475,36 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 		seq++
 		*covers = append(*covers, cover{area: area, seq: seq})
 	}
-	draw := func(path [][2]float64) {
+	draw := func(path [][2]float64, curved, filledOnly bool) {
 		if drawn == nil || len(path) < 2 || len(*drawn) >= 2000 {
 			return
 		}
 		points := make([][2]float64, len(path))
+		straight := !curved
 		for i, pt := range path {
 			x, y := ctm.apply(pt[0], pt[1])
 			points[i] = [2]float64{x, y}
+			if i > 0 && math.Abs(x-points[i-1][0]) > 0.5 && math.Abs(y-points[i-1][1]) > 0.5 {
+				straight = false
+			}
 		}
-		*drawn = append(*drawn, bounds(points))
+		*drawn = append(*drawn, drawing{area: bounds(points), backdrop: filledOnly && white, straight: straight})
+	}
+	// fill reads the colour of a fill operator's operands: gray, RGB or CMYK.
+	fill := func(args []pdf.Value) {
+		white = false
+		switch len(args) {
+		case 1, 3:
+			white = true
+			for _, a := range args {
+				white = white && a.Float64() >= 0.97
+			}
+		case 4:
+			white = true
+			for _, a := range args {
+				white = white && a.Float64() <= 0.03
+			}
+		}
 	}
 
 	pdf.Interpret(contents, func(stk *pdf.Stack, op string) {
@@ -478,12 +515,16 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 		switch op {
 		case "q":
 			if len(stack) < 256 {
-				stack = append(stack, ctm)
+				stack = append(stack, saved{ctm, white})
 			}
 		case "Q":
 			if n := len(stack); n > 0 {
-				ctm, stack = stack[n-1], stack[:n-1]
+				ctm, white, stack = stack[n-1].ctm, stack[n-1].white, stack[:n-1]
 			}
+		case "g", "rg", "k", "sc", "scn":
+			fill(args)
+		case "cs":
+			white = false
 		case "cm":
 			if len(args) == 6 {
 				ctm = matrixOf(args).mul(ctm)
@@ -595,10 +636,10 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 			if area, ok := filledRect(path, curved, ctm); ok {
 				paint(area)
 			}
-			draw(path)
+			draw(path, curved, op == "f" || op == "F" || op == "f*")
 			path, curved = nil, false
 		case "S", "s":
-			draw(path)
+			draw(path, curved, false)
 			path, curved = nil, false
 		case "n":
 			path, curved = nil, false

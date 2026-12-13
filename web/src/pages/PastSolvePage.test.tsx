@@ -38,6 +38,7 @@ function question(over: Partial<PastSolveQuestion>): PastSolveQuestion {
     body: '다음 중 스케줄러는?',
     choices: ['FIFO', 'malloc', 'printf'],
     regions: [],
+    figures: [],
     line_from: 0,
     line_to: 0,
     edited: false,
@@ -341,11 +342,12 @@ describe('the past exams of the exam page', () => {
         files: [],
         pictures: false,
         waiting: 0,
+        wait_question: 0,
         questions: 12,
         answered: 8,
         correct: 6,
         wrong: 2,
-        job: { id: 1, status: 'done', questions: 12, input_tokens: 5000, output_tokens: 3000 },
+        job: { id: 1, status: 'done', question_id: 0, questions: 12, input_tokens: 5000, output_tokens: 3000 },
       },
       {
         id: 6,
@@ -361,6 +363,7 @@ describe('the past exams of the exam page', () => {
         files: [],
         pictures: false,
         waiting: 0,
+        wait_question: 0,
         questions: 0,
         answered: 0,
         correct: 0,
@@ -432,7 +435,7 @@ describe('the past exams of the exam page', () => {
       ...unread,
       id: 8,
       label: '2020 중간',
-      job: { id: 4, status: 'running', questions: 0, input_tokens: 0, output_tokens: 0 },
+      job: { id: 4, status: 'running', question_id: 0, questions: 0, input_tokens: 0, output_tokens: 0 },
     };
     const failed: PastExam = {
       ...unread,
@@ -441,6 +444,7 @@ describe('the past exams of the exam page', () => {
       job: {
         id: 3,
         status: 'failed',
+        question_id: 0,
         error: { code: 'provider_billing', message: '' },
         questions: 0,
         input_tokens: 0,

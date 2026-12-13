@@ -66,12 +66,37 @@ type ExamPage struct {
 	// over most of itself, and ScanBox where that picture is on the page.
 	Scan    *Image `json:"scan,omitempty"`
 	ScanBox Box    `json:"scan_box"`
+	// Shown are the figures a question may show by itself, cut out of the
+	// page: its pictures and its drawings that are not boxes or tables of
+	// text. A line of kind LineFigure stands for each where it is read.
+	Shown []ExamFigure `json:"shown"`
 }
 
-// ExamLine is a line of text and where it is on its page.
+// ExamFigure is a figure of a page: where it is and, of a picture, the
+// picture when it could be taken out of the file.
+type ExamFigure struct {
+	Box     Box    `json:"box"`
+	Picture bool   `json:"picture"`
+	Image   *Image `json:"image,omitempty"`
+}
+
+// Kinds of line besides text.
+const (
+	// LineBlank is a box drawn around nothing or a short label (its Text,
+	// "(A)"): a blank of the exam, where it stands.
+	LineBlank = "blank"
+	// LineFigure is a figure of the page (Shown[Figure-1]), where it is read.
+	LineFigure = "figure"
+)
+
+// ExamLine is a line of text and where it is on its page. Text something
+// drawn over it hides (a blank whose answer is still in the file) is marked
+// as a lecture's is: [[covered: like this]].
 type ExamLine struct {
-	Text string `json:"text"`
-	Box  Box    `json:"box"`
+	Text   string `json:"text"`
+	Box    Box    `json:"box"`
+	Kind   string `json:"kind,omitempty"`
+	Figure int    `json:"figure,omitempty"`
 }
 
 // examMode is the first worker argument that asks for an Exam.
@@ -138,11 +163,38 @@ func checkExam(pages []ExamPage, limits ExamLimits) error {
 	}
 	chars, images, size := 0, 0, 0
 	for _, p := range pages {
+		if len(p.Shown) > maxShown {
+			return fmt.Errorf("shown")
+		}
 		for _, l := range p.Lines {
 			if !utf8.ValidString(l.Text) || !l.Box.Valid() {
 				return fmt.Errorf("line")
 			}
+			switch l.Kind {
+			case "", LineBlank:
+				if l.Figure != 0 {
+					return fmt.Errorf("line")
+				}
+			case LineFigure:
+				if l.Figure < 1 || l.Figure > len(p.Shown) || l.Text != "" {
+					return fmt.Errorf("line")
+				}
+			default:
+				return fmt.Errorf("line")
+			}
 			chars += utf8.RuneCountInString(l.Text)
+		}
+		for _, f := range p.Shown {
+			if !f.Box.Valid() || (f.Image != nil && !f.Picture) {
+				return fmt.Errorf("shown")
+			}
+			if f.Image != nil {
+				images++
+				size += len(f.Image.Data)
+				if err := checkImage(f.Image); err != nil {
+					return err
+				}
+			}
 		}
 		if len(p.Figures) > maxFigures {
 			return fmt.Errorf("figures")
@@ -157,14 +209,22 @@ func checkExam(pages []ExamPage, limits ExamLimits) error {
 		}
 		images++
 		size += len(p.Scan.Data)
-		cfg, format, err := image.DecodeConfig(bytes.NewReader(p.Scan.Data))
-		if err != nil || "image/"+format != p.Scan.MediaType || cfg.Width != p.Scan.Width || cfg.Height != p.Scan.Height ||
-			cfg.Width < 1 || cfg.Height < 1 || cfg.Width > MaxImageSide || cfg.Height > MaxImageSide || !p.ScanBox.Valid() {
+		if err := checkImage(p.Scan); err != nil || !p.ScanBox.Valid() {
 			return fmt.Errorf("scan")
 		}
 	}
 	if chars > limits.MaxChars || images > limits.MaxImages || size > limits.MaxImageBytes {
 		return fmt.Errorf("over the limits")
+	}
+	return nil
+}
+
+// checkImage checks that a picture from the worker is the file it says.
+func checkImage(img *Image) error {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(img.Data))
+	if err != nil || "image/"+format != img.MediaType || cfg.Width != img.Width || cfg.Height != img.Height ||
+		cfg.Width < 1 || cfg.Height < 1 || cfg.Width > MaxImageSide || cfg.Height > MaxImageSide {
+		return fmt.Errorf("picture")
 	}
 	return nil
 }

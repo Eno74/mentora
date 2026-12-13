@@ -379,6 +379,7 @@ const (
 	maxPastAnswer  = 8_000
 	maxPastExplain = 12_000
 	maxPastRegions = 8
+	maxPastFigures = 8
 )
 
 // cleanPastQuestion checks a question the student wrote or changed, of a set
@@ -430,6 +431,17 @@ func cleanPastQuestion(q store.PastQuestion, pages, lines int) (store.PastQuesti
 	}
 	if q.Regions == nil {
 		q.Regions = []store.PastRegion{}
+	}
+	if len(q.Figures) > maxPastFigures {
+		return bad("A question has at most %d figures.", maxPastFigures)
+	}
+	for _, r := range q.Figures {
+		if r.Page < 1 || r.Page > pages || !(extract.Box{X: r.X, Y: r.Y, W: r.W, H: r.H}).Valid() {
+			return bad("A figure is outside the pages of the exam.")
+		}
+	}
+	if q.Figures == nil {
+		q.Figures = []store.PastRegion{}
 	}
 	if q.LineFrom != 0 || q.LineTo != 0 {
 		if q.LineFrom < 1 || q.LineTo < q.LineFrom || q.LineTo > lines {
@@ -494,12 +506,23 @@ func (s *Service) DeletePastQuestion(ctx context.Context, us *store.UserStore, i
 // StartPastExtract puts one of the user's sets in their line of sets whose
 // questions are to be read with their key (pastexam_wait.go), and starts its
 // reading when its turn has come. The student asks for it; asked again, it
-// reads the set anew and what it finds replaces the questions the set had,
-// with the answers given to them.
-func (s *Service) StartPastExtract(ctx context.Context, us *store.UserStore, examID int64, provider string) (store.PastExam, error) {
+// reads the set anew and what it finds takes the place of the questions the
+// set had, but for those the student changed or wrote (ReplacePastQuestions).
+// With question (not 0), only that question of the set is read again, in its
+// place.
+func (s *Service) StartPastExtract(ctx context.Context, us *store.UserStore, examID int64, provider string, question int64) (store.PastExam, error) {
 	exam, err := us.PastExam(ctx, examID)
 	if err != nil {
 		return store.PastExam{}, storeError(err)
+	}
+	if question != 0 {
+		_, owner, err := us.PastQuestion(ctx, question)
+		if err != nil {
+			return store.PastExam{}, storeError(err)
+		}
+		if owner.ID != examID {
+			return store.PastExam{}, storeError(store.ErrNotFound)
+		}
 	}
 	if err := s.checkProvider(ctx, us, provider); err != nil {
 		return store.PastExam{}, err
@@ -515,7 +538,7 @@ func (s *Service) StartPastExtract(ctx context.Context, us *store.UserStore, exa
 				"The model %s does not read pictures, and this past exam is pictures. Pick a model that reads them.", model)
 		}
 	}
-	_, err = us.WaitPastExam(ctx, examID, provider, jobRunning(ctx, s.Queue.ForUser(us.UserID())))
+	_, err = us.WaitPastExam(ctx, examID, provider, question, jobRunning(ctx, s.Queue.ForUser(us.UserID())))
 	if errors.Is(err, store.ErrConflict) {
 		return store.PastExam{}, problem(http.StatusConflict, "past_exam_busy", "The questions of this past exam are being read, or wait to be.")
 	}

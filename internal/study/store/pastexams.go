@@ -46,6 +46,9 @@ type PastExam struct {
 	// line, 1 for the next (PastExam and PastExams only).
 	WaitAt       int64
 	WaitProvider string
+	// WaitQuestion is the question whose lines alone are to be read again
+	// (0: the whole set).
+	WaitQuestion int64
 	Waiting      int
 	CreatedAt    int64
 	Files        []PastExamFile
@@ -98,6 +101,9 @@ type PastQuestion struct {
 	// EstAnswer is a model answer a model wrote when the source gave none.
 	EstAnswer string
 	Regions   []PastRegion
+	// Figures are the figures it shows by itself, cut out of its source; its
+	// body names them ⟦그림 1⟧, ⟦그림 2⟧, ... in this order.
+	Figures []PastRegion
 	// LineFrom to LineTo are its lines in a text source; 0 when it has none.
 	LineFrom, LineTo int
 	Edited           bool
@@ -105,12 +111,12 @@ type PastQuestion struct {
 	UpdatedAt        int64
 }
 
-const pastExamColumns = `id, course_id, name, year, term, kind, origin, credit, job_id, wait_at, wait_provider, created_at`
+const pastExamColumns = `id, course_id, name, year, term, kind, origin, credit, job_id, wait_at, wait_provider, wait_question, created_at`
 
 func scanPastExam(row interface{ Scan(...any) error }, extra ...any) (PastExam, error) {
 	var e PastExam
 	err := row.Scan(append([]any{&e.ID, &e.CourseID, &e.Name, &e.Year, &e.Term, &e.Kind, &e.Origin, &e.Credit, &e.JobID, &e.WaitAt, &e.WaitProvider,
-		&e.CreatedAt}, extra...)...)
+		&e.WaitQuestion, &e.CreatedAt}, extra...)...)
 	return e, err
 }
 
@@ -338,10 +344,10 @@ func (u *UserStore) UpdatePastExam(ctx context.Context, e PastExam) error {
 }
 
 // WaitPastExam puts one of the user's sets at the end of their line of sets
-// whose questions are to be read, with the key of provider. running tells
-// whether the job that last read it still runs; ErrConflict when it does or
-// when the set waits already.
-func (u *UserStore) WaitPastExam(ctx context.Context, id int64, provider string, running func(tx tenant.DB, jobID int64) (bool, error)) (PastExam, error) {
+// whose questions are to be read, with the key of provider: question alone
+// when it is not 0. running tells whether the job that last read it still
+// runs; ErrConflict when it does or when the set waits already.
+func (u *UserStore) WaitPastExam(ctx context.Context, id int64, provider string, question int64, running func(tx tenant.DB, jobID int64) (bool, error)) (PastExam, error) {
 	var out PastExam
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
 		e, err := pastExam(ctx, tx, id)
@@ -360,7 +366,8 @@ func (u *UserStore) WaitPastExam(ctx context.Context, id int64, provider string,
 				return ErrConflict
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE past_exams SET wait_at = ?3, wait_provider = ?4 WHERE user_id = ?1 AND id = ?2`, id, now(), provider); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE past_exams SET wait_at = ?3, wait_provider = ?4, wait_question = ?5 WHERE user_id = ?1 AND id = ?2`,
+			id, now(), provider, question); err != nil {
 			return err
 		}
 		out, err = pastExam(ctx, tx, id)
@@ -378,7 +385,7 @@ func (u *UserStore) StopPastWait(ctx context.Context, id int64) (PastExam, error
 		if out, err = pastExam(ctx, tx, id); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE past_exams SET wait_at = 0, wait_provider = '' WHERE user_id = ?1 AND id = ?2`, id)
+		_, err = tx.Exec(ctx, `UPDATE past_exams SET wait_at = 0, wait_provider = '', wait_question = 0 WHERE user_id = ?1 AND id = ?2`, id)
 		return err
 	})
 	return out, err
@@ -441,8 +448,8 @@ func (u *UserStore) StartPastExamJob(ctx context.Context, id int64, running func
 		if e.JobID, err = enqueue(tx); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE past_exams SET job_id = ?3, wait_at = 0, wait_provider = '' WHERE user_id = ?1 AND id = ?2`, id, e.JobID)
-		e.WaitAt, e.WaitProvider, e.Waiting = 0, "", 0
+		_, err = tx.Exec(ctx, `UPDATE past_exams SET job_id = ?3, wait_at = 0, wait_provider = '', wait_question = 0 WHERE user_id = ?1 AND id = ?2`, id, e.JobID)
+		e.WaitAt, e.WaitProvider, e.WaitQuestion, e.Waiting = 0, "", 0, 0
 		out = e
 		return err
 	})
@@ -511,17 +518,17 @@ func (u *UserStore) PastExamFile(ctx context.Context, examID, fileID int64) (Pas
 }
 
 const pastQuestionColumns = `q.id, q.exam_id, q.position, q.number, q.kind, q.topic, q.points, q.body, q.choices, q.answer, q.explanation, q.est_answer,
-	q.regions, q.line_from, q.line_to, q.edited, q.created_at, q.updated_at`
+	q.regions, q.figures, q.line_from, q.line_to, q.edited, q.created_at, q.updated_at`
 
 func scanPastQuestion(row interface{ Scan(...any) error }, extra ...any) (PastQuestion, error) {
 	var q PastQuestion
-	var choices, regions string
+	var choices, regions, figures string
 	err := row.Scan(append([]any{&q.ID, &q.ExamID, &q.Position, &q.Number, &q.Kind, &q.Topic, &q.Points, &q.Body, &choices, &q.Answer, &q.Explanation, &q.EstAnswer,
-		&regions, &q.LineFrom, &q.LineTo, &q.Edited, &q.CreatedAt, &q.UpdatedAt}, extra...)...)
+		&regions, &figures, &q.LineFrom, &q.LineTo, &q.Edited, &q.CreatedAt, &q.UpdatedAt}, extra...)...)
 	if err != nil {
 		return PastQuestion{}, err
 	}
-	q.Choices, q.Regions = jsonList[string](choices), jsonList[PastRegion](regions)
+	q.Choices, q.Regions, q.Figures = jsonList[string](choices), jsonList[PastRegion](regions), jsonList[PastRegion](figures)
 	return q, nil
 }
 
@@ -540,31 +547,121 @@ func toJSON(v any) string {
 func insertPastQuestion(ctx context.Context, tx tenant.DB, examID int64, q PastQuestion) (PastQuestion, error) {
 	t := now()
 	return scanPastQuestion(tx.QueryRow(ctx, `INSERT INTO past_questions (user_id, exam_id, position, number, kind, topic, points, body, choices, answer, explanation,
-			est_answer, regions, line_from, line_to, edited, created_at, updated_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?17) RETURNING `+pastQuestionReturned,
+			est_answer, regions, figures, line_from, line_to, edited, created_at, updated_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18) RETURNING `+pastQuestionReturned,
 		examID, q.Position, q.Number, q.Kind, q.Topic, q.Points, q.Body, toJSON(q.Choices), q.Answer, q.Explanation,
-		q.EstAnswer, toJSON(q.Regions), q.LineFrom, q.LineTo, q.Edited, t))
+		q.EstAnswer, toJSON(q.Regions), toJSON(q.Figures), q.LineFrom, q.LineTo, q.Edited, t))
 }
 
-// ReplacePastQuestions puts list in the place of the questions of one of
-// the user's sets, in list's order: what a job read of it. The answers given
-// to the questions it replaces go with them. ErrNotFound when the set is
+// rereadPastQuestion puts what a job read again in the place of what a
+// question said, keeping the question (and the answers given to it): all
+// but its place, as the job read it, not changed by the student.
+func rereadPastQuestion(ctx context.Context, tx tenant.DB, id int64, q PastQuestion) error {
+	_, err := tx.Exec(ctx, `UPDATE past_questions SET number = ?3, kind = ?4, topic = ?5, points = ?6, body = ?7, choices = ?8, answer = ?9,
+			explanation = ?10, est_answer = '', regions = ?11, figures = ?12, line_from = ?13, line_to = ?14, edited = 0, updated_at = ?15
+		WHERE user_id = ?1 AND id = ?2`,
+		id, q.Number, q.Kind, q.Topic, q.Points, q.Body, toJSON(q.Choices), q.Answer, q.Explanation,
+		toJSON(q.Regions), toJSON(q.Figures), q.LineFrom, q.LineTo, now())
+	return err
+}
+
+// ReplacePastQuestions puts list, what a job read of one of the user's sets,
+// in the place of its questions, in list's order. A question the student
+// changed or wrote stays as it is, and list's question of the same number
+// is left out. A question of the same number the student did not change
+// takes what list says and keeps the answers given to it; the others go
+// with their answers. same tells numbers that are the same; a number two
+// questions of the set share matches neither. ErrNotFound when the set is
 // gone.
-func (u *UserStore) ReplacePastQuestions(ctx context.Context, examID int64, list []PastQuestion) error {
+func (u *UserStore) ReplacePastQuestions(ctx context.Context, examID int64, list []PastQuestion, same func(a, b string) bool) error {
 	return u.db.Tx(ctx, func(tx tenant.DB) error {
 		if _, err := pastExam(ctx, tx, examID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM past_questions WHERE user_id = ?1 AND exam_id = ?2`, examID); err != nil {
+		had, err := pastQuestions(ctx, tx, examID)
+		if err != nil {
 			return err
 		}
-		for i, q := range list {
-			q.Position = i + 1
-			if _, err := insertPastQuestion(ctx, tx, examID, q); err != nil {
+		match := func(number string) int {
+			at := -1
+			for i, q := range had {
+				if same(q.Number, number) {
+					if at >= 0 {
+						return -1
+					}
+					at = i
+				}
+			}
+			return at
+		}
+		used := make([]bool, len(had))
+		var order []int64 // the questions in their new order; 0 for one of list to add
+		var added []PastQuestion
+		for _, q := range list {
+			at := match(q.Number)
+			if at >= 0 && used[at] {
+				at = -1
+			}
+			switch {
+			case at >= 0 && had[at].Edited:
+				used[at] = true
+				order = append(order, had[at].ID)
+			case at >= 0:
+				used[at] = true
+				if err := rereadPastQuestion(ctx, tx, had[at].ID, q); err != nil {
+					return err
+				}
+				order = append(order, had[at].ID)
+			default:
+				order = append(order, 0)
+				added = append(added, q)
+			}
+		}
+		for i, q := range had {
+			switch {
+			case used[i]:
+			case q.Edited:
+				order = append(order, q.ID)
+			default:
+				if _, err := tx.Exec(ctx, `DELETE FROM past_questions WHERE user_id = ?1 AND id = ?2`, q.ID); err != nil {
+					return err
+				}
+			}
+		}
+		// Places past any the set has, so that none is taken twice on the way.
+		base := len(had) + len(list) + 1
+		for i, id := range order {
+			if id == 0 {
+				q := added[0]
+				added = added[1:]
+				q.Position = base + i
+				if _, err := insertPastQuestion(ctx, tx, examID, q); err != nil {
+					return err
+				}
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE past_questions SET position = ?3 WHERE user_id = ?1 AND id = ?2`, id, base+i); err != nil {
 				return err
 			}
 		}
-		return nil
+		_, err = tx.Exec(ctx, `UPDATE past_questions SET position = position - ?3 WHERE user_id = ?1 AND exam_id = ?2`, examID, base-1)
+		return err
+	})
+}
+
+// RereadPastQuestion puts what a job read again of one of the user's
+// questions in its place, keeping its place in its set and the answers given
+// to it. ErrNotFound when it is gone.
+func (u *UserStore) RereadPastQuestion(ctx context.Context, id int64, q PastQuestion) error {
+	return u.db.Tx(ctx, func(tx tenant.DB) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM past_questions WHERE user_id = ?1 AND id = ?2)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNotFound
+		}
+		return rereadPastQuestion(ctx, tx, id, q)
 	})
 }
 
@@ -593,7 +690,11 @@ func (u *UserStore) AddPastQuestion(ctx context.Context, examID int64, q PastQue
 
 // PastQuestions lists the questions of one of the user's sets in order.
 func (u *UserStore) PastQuestions(ctx context.Context, examID int64) ([]PastQuestion, error) {
-	rows, err := u.db.Query(ctx, `SELECT `+pastQuestionColumns+` FROM past_questions q WHERE q.user_id = ?1 AND q.exam_id = ?2 ORDER BY q.position, q.id`, examID)
+	return pastQuestions(ctx, u.db, examID)
+}
+
+func pastQuestions(ctx context.Context, db tenant.DB, examID int64) ([]PastQuestion, error) {
+	rows, err := db.Query(ctx, `SELECT `+pastQuestionColumns+` FROM past_questions q WHERE q.user_id = ?1 AND q.exam_id = ?2 ORDER BY q.position, q.id`, examID)
 	if err != nil {
 		return nil, err
 	}
@@ -628,9 +729,10 @@ func (u *UserStore) PastQuestion(ctx context.Context, id int64) (PastQuestion, P
 func (u *UserStore) UpdatePastQuestion(ctx context.Context, q PastQuestion) (PastQuestion, error) {
 	out, err := scanPastQuestion(u.db.QueryRow(ctx, `UPDATE past_questions SET number = ?3, kind = ?4, topic = ?5, points = ?6,
 			est_answer = CASE WHEN answer = ?9 AND body = ?7 THEN est_answer ELSE '' END, body = ?7, choices = ?8, answer = ?9, explanation = ?10,
-			regions = ?11, line_from = ?12, line_to = ?13, edited = 1, updated_at = ?14
+			regions = ?11, figures = ?15, line_from = ?12, line_to = ?13, edited = 1, updated_at = ?14
 		WHERE user_id = ?1 AND id = ?2 RETURNING `+pastQuestionReturned,
-		q.ID, q.Number, q.Kind, q.Topic, q.Points, q.Body, toJSON(q.Choices), q.Answer, q.Explanation, toJSON(q.Regions), q.LineFrom, q.LineTo, now()))
+		q.ID, q.Number, q.Kind, q.Topic, q.Points, q.Body, toJSON(q.Choices), q.Answer, q.Explanation, toJSON(q.Regions), q.LineFrom, q.LineTo, now(),
+		toJSON(q.Figures)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return PastQuestion{}, ErrNotFound
 	}

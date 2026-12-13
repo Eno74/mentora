@@ -17,7 +17,7 @@ import {
   type StoredKey,
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
-import { PastRegions } from '../lib/PastSource.tsx';
+import { figuresOf, PastRegions } from '../lib/PastSource.tsx';
 import {
   accuracyText,
   answerText,
@@ -138,7 +138,15 @@ function QuestionBody({ question }: { question: PastSolveQuestion }) {
         {question.topic && <span className="badge badge-note_rule">{question.topic}</span>}{' '}
         {question.points > 0 && <span className="muted">{question.points}점</span>}
       </p>
-      <Notes markdown={question.body} />
+      <Notes
+        markdown={question.body}
+        figure={figuresOf(
+          question.exam_id,
+          question.files,
+          question.figures,
+          question.number || String(question.position),
+        )}
+      />
       {question.regions.length > 0 && (
         <details
           className="past-original"

@@ -60,6 +60,8 @@ type pastJobView struct {
 	ID     int64     `json:"id"`
 	Status string    `json:"status"`
 	Error  *jobError `json:"error,omitempty"`
+	// QuestionID is the question it reads again alone; 0: the whole set.
+	QuestionID int64 `json:"question_id"`
 	// What a finished one found and took: for the student to see the cost.
 	Questions    int    `json:"questions"`
 	Model        string `json:"model,omitempty"`
@@ -83,8 +85,10 @@ type pastExamView struct {
 	// Pictures: the set can only be read by a model that reads pictures.
 	Pictures bool `json:"pictures"`
 	// Waiting is its place in the student's line of sets whose questions are
-	// to be read, 1 for the next; 0 when it does not wait.
-	Waiting int `json:"waiting"`
+	// to be read, 1 for the next; 0 when it does not wait. WaitQuestion is
+	// the question it waits to read again alone (0: the whole set).
+	Waiting      int   `json:"waiting"`
+	WaitQuestion int64 `json:"wait_question"`
 	// Questions counts its questions; Answered, Correct and Wrong those by
 	// the last answer the student gave to each.
 	Questions int          `json:"questions"`
@@ -97,7 +101,7 @@ type pastExamView struct {
 func viewPastExam(e store.PastExam) pastExamView {
 	v := pastExamView{ID: e.ID, CourseID: e.CourseID, Name: e.Name, Label: study.PastLabel(e), Year: e.Year, Term: e.Term, Kind: e.Kind,
 		Origin: e.Origin, Credit: e.Credit, CreatedAt: e.CreatedAt, Files: make([]pastFileView, len(e.Files)), Questions: e.Questions,
-		Pictures: study.PastNeedsPictures(e), Waiting: e.Waiting}
+		Pictures: study.PastNeedsPictures(e), Waiting: e.Waiting, WaitQuestion: e.WaitQuestion}
 	for i, f := range e.Files {
 		v.Files[i] = pastFileView{f.ID, f.Name, f.Kind, f.MediaType, f.Pages, f.Size}
 	}
@@ -118,6 +122,10 @@ func viewPastJob(ctx context.Context, q *queue.UserQueue, jobID int64) (*pastJob
 		return nil, err
 	}
 	v := &pastJobView{ID: job.ID, Status: string(job.Status)}
+	var in study.JobInput
+	if json.Unmarshal(job.Payload, &in) == nil {
+		v.QuestionID = in.QuestionID
+	}
 	if job.Status == queue.Failed {
 		v.Error = &jobError{job.ErrorCode, job.ErrorMessage}
 	}
@@ -144,6 +152,7 @@ type pastQuestionView struct {
 	Body     string           `json:"body"`
 	Choices  []string         `json:"choices"`
 	Regions  []pastRegionView `json:"regions"`
+	Figures  []pastRegionView `json:"figures"`
 	LineFrom int              `json:"line_from"`
 	LineTo   int              `json:"line_to"`
 	Edited   bool             `json:"edited"`
@@ -159,13 +168,16 @@ type pastQuestionView struct {
 
 func viewPastQuestion(q store.PastQuestion, reveal bool) pastQuestionView {
 	v := pastQuestionView{ID: q.ID, ExamID: q.ExamID, Position: q.Position, Number: q.Number, Kind: q.Kind, Topic: q.Topic, Points: q.Points,
-		Body: q.Body, Choices: q.Choices, Regions: q.Regions, LineFrom: q.LineFrom, LineTo: q.LineTo, Edited: q.Edited,
+		Body: q.Body, Choices: q.Choices, Regions: q.Regions, Figures: q.Figures, LineFrom: q.LineFrom, LineTo: q.LineTo, Edited: q.Edited,
 		HasAnswer: strings.TrimSpace(q.Answer) != "", Instant: study.PastInstant(q), Revealed: reveal}
 	if v.Choices == nil {
 		v.Choices = []string{}
 	}
 	if v.Regions == nil {
 		v.Regions = []pastRegionView{}
+	}
+	if v.Figures == nil {
+		v.Figures = []pastRegionView{}
 	}
 	if reveal {
 		v.Answer, v.Explanation, v.EstAnswer = q.Answer, q.Explanation, q.EstAnswer
@@ -508,11 +520,13 @@ func (s *Server) extractPastExam(w http.ResponseWriter, r *http.Request, a accou
 	}
 	var in struct {
 		Provider string `json:"provider"`
+		// QuestionID asks for that question of the set alone to be read again.
+		QuestionID int64 `json:"question_id"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	exam, err := s.svc.StartPastExtract(r.Context(), a.us, id, in.Provider)
+	exam, err := s.svc.StartPastExtract(r.Context(), a.us, id, in.Provider, in.QuestionID)
 	if err != nil {
 		fail(w, "start reading a past exam", err)
 		return
@@ -558,13 +572,14 @@ type pastQuestionInput struct {
 	Answer      string           `json:"answer"`
 	Explanation string           `json:"explanation"`
 	Regions     []pastRegionView `json:"regions"`
+	Figures     []pastRegionView `json:"figures"`
 	LineFrom    int              `json:"line_from"`
 	LineTo      int              `json:"line_to"`
 }
 
 func (in pastQuestionInput) question() store.PastQuestion {
 	return store.PastQuestion{Number: in.Number, Kind: in.Kind, Topic: in.Topic, Points: in.Points, Body: in.Body, Choices: in.Choices,
-		Answer: in.Answer, Explanation: in.Explanation, Regions: in.Regions, LineFrom: in.LineFrom, LineTo: in.LineTo}
+		Answer: in.Answer, Explanation: in.Explanation, Regions: in.Regions, Figures: in.Figures, LineFrom: in.LineFrom, LineTo: in.LineTo}
 }
 
 func (s *Server) addPastQuestion(w http.ResponseWriter, r *http.Request, a account) {

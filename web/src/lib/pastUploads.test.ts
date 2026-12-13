@@ -27,6 +27,7 @@ function exam(id: number, over: Partial<PastExam> = {}): PastExam {
     files: [],
     pictures: false,
     waiting: 0,
+    wait_question: 0,
     questions: 0,
     answered: 0,
     correct: 0,
