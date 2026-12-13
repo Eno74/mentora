@@ -568,7 +568,7 @@ button.category-head:hover {
 
   .page-wide {
     height: calc(100dvh - var(--header-h));
-    padding: 0 0.5rem 0.5rem;
+    padding: 0 0.125rem 0.125rem;
   }
 
   /* On a phone the lecture never folds the drawer. */
@@ -613,7 +613,7 @@ button.category-head:hover {
 
   .page-wide {
     height: 100dvh;
-    padding: 0 0.625rem 0.625rem;
+    padding: 0 0.125rem 0.125rem;
   }
 
   /* The lecture keeps the whole window: the rail and the channels are folded away, and the button in the lecture's
