@@ -29,9 +29,9 @@ export function pageLabel(block: NoteBlock): string {
 
 /**
  * How far down the note pane, as a fraction of its height, the line is that says which block is being read while the
- * note leads side by side (the PDF shows that block's page).
+ * note leads side by side (the PDF shows that block's page): a fifth of the way down, where the eye reads.
  */
-export const NOTE_READ_LINE = 0.75;
+export const NOTE_READ_LINE = 0.2;
 
 /**
  * Where the reading line of a scrolling pane is, in the pane's scroll coordinates: `at` of the pane's height below its

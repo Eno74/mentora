@@ -167,11 +167,14 @@ describe('the block being read in the note', () => {
     return seen;
   };
 
-  it('takes the block three quarters down the pane, away from the ends', () => {
+  it('takes the block a fifth of the way down the pane, away from the ends', () => {
     const tops = [0, 500, 1000, 1500, 2000];
     expect(read(tops, 2500, 1000)).toBe(2);
-    // Block 2 still fills the top of the pane; block 3 has reached the line.
-    expect(read(tops, 2500, 1250)).toBe(3);
+    // Block 3 is on screen below the line, but block 2 still holds the line.
+    expect(read(tops, 2500, 1250)).toBe(2);
+    // The line is 80px (a fifth of 400) below the top: block 3 takes it as its top reaches the line.
+    expect(read(tops, 2500, 1419)).toBe(2);
+    expect(read(tops, 2500, 1420)).toBe(3);
   });
 
   it('reads the first block at the top even when it is shorter than the pane', () => {
