@@ -65,7 +65,7 @@ func readLecture(data []byte, limits LectureLimits) (out lectureOutput) {
 		return lectureOutput{Error: "unreadable"}
 	}
 	w := &pageWalk{maxPages: limits.MaxPages}
-	w.visit(doc.Trailer().Key("Root").Key("Pages"), pdf.Value{}, 0)
+	w.visit(doc.Trailer().Key("Root").Key("Pages"), inherited{}, 0)
 	if len(w.pages) == 0 {
 		return lectureOutput{Error: "unreadable"}
 	}
@@ -246,6 +246,7 @@ type piece struct {
 	text  string
 	bold  bool
 	x, y  float64 // the middle of a glyph, in default user space
+	w, h  float64 // how wide the glyph is and how tall its font, there
 	seq   int     // paint order of a glyph
 	under bool    // something painted later hides it
 }
@@ -255,7 +256,7 @@ func lecturePage(p page, budget int, pics *pictures) LecturePage {
 	var pieces []piece
 	var covers []cover
 	var shown []shownImage
-	interpretPage(p, &pieces, &covers, &shown)
+	interpretPage(p, &pieces, &covers, &shown, nil)
 
 	out := LecturePage{}
 	for _, a := range coveringAnnotations(p.node.Key("Annots")) {
@@ -396,8 +397,9 @@ type shownImage struct {
 
 // interpretPage runs the page's content stream, collecting the text as pieces,
 // what covers it, and the images shown. It tracks the graphics and text state
-// far enough to place each glyph; it does not draw anything.
-func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage) {
+// far enough to place each glyph; it does not draw anything. drawn, when not
+// nil, gets the area of every path the page paints (lines, boxes, curves).
+func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage, drawn *[]rect) {
 	contents := p.node.Key("Contents")
 	if contents.Kind() != pdf.Stream && contents.Kind() != pdf.Array {
 		return
@@ -439,9 +441,11 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 			if strings.TrimSpace(text) == "" {
 				emit('s')
 			} else {
-				x, y := trm().apply(w/2, 0.35)
+				m := trm()
+				x, y := m.apply(w/2, 0.35)
 				seq++
-				*pieces = append(*pieces, piece{kind: 'g', text: text, bold: font.bold || mode == 2 || mode == 6, x: x, y: y, seq: seq})
+				*pieces = append(*pieces, piece{kind: 'g', text: text, bold: font.bold || mode == 2 || mode == 6, x: x, y: y,
+					w: w * math.Hypot(m[0], m[1]), h: math.Hypot(m[2], m[3]), seq: seq})
 			}
 			advance := w*size + charSpace
 			if step == 1 && code == ' ' {
@@ -453,6 +457,17 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 	paint := func(area rect) {
 		seq++
 		*covers = append(*covers, cover{area: area, seq: seq})
+	}
+	draw := func(path [][2]float64) {
+		if drawn == nil || len(path) < 2 || len(*drawn) >= 2000 {
+			return
+		}
+		points := make([][2]float64, len(path))
+		for i, pt := range path {
+			x, y := ctm.apply(pt[0], pt[1])
+			points[i] = [2]float64{x, y}
+		}
+		*drawn = append(*drawn, bounds(points))
 	}
 
 	pdf.Interpret(contents, func(stk *pdf.Stack, op string) {
@@ -566,6 +581,11 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 			}
 		case "c", "v", "y":
 			curved = true
+			// The end of the curve, so the area of what is drawn is about right;
+			// a path with a curve is never taken for a rectangle.
+			if n := len(args); n >= 2 {
+				path = append(path, [2]float64{args[n-2].Float64(), args[n-1].Float64()})
+			}
 		case "re":
 			if len(args) == 4 {
 				x, y, w, h := args[0].Float64(), args[1].Float64(), args[2].Float64(), args[3].Float64()
@@ -575,8 +595,12 @@ func interpretPage(p page, pieces *[]piece, covers *[]cover, shown *[]shownImage
 			if area, ok := filledRect(path, curved, ctm); ok {
 				paint(area)
 			}
+			draw(path)
 			path, curved = nil, false
-		case "S", "s", "n":
+		case "S", "s":
+			draw(path)
+			path, curved = nil, false
+		case "n":
 			path, curved = nil, false
 		case "Do":
 			if len(args) != 1 {

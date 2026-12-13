@@ -204,6 +204,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/jobs/{id}/cancel", s.authed(s.cancelJob))
 
 	s.lmsRoutes(mux)
+	s.pastExamRoutes(mux)
 
 	mux.HandleFunc("GET /api/tokens", s.authed(s.listTokens))
 	mux.HandleFunc("POST /api/tokens", s.authed(s.createToken))

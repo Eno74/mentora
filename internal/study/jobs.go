@@ -36,6 +36,8 @@ type JobInput struct {
 	TranscriptID int64 `json:"transcript_id,omitempty"`
 	// InboxIDs are the waiting uploads an InboxSort job asks about.
 	InboxIDs []int64 `json:"inbox_ids,omitempty"`
+	// ExamID is the past exam a PastExam job reads the questions of.
+	ExamID int64 `json:"exam_id,omitempty"`
 }
 
 // JobOutput is the stored result of a finished job.
@@ -53,6 +55,8 @@ type JobOutput struct {
 	// Syllabus is what a syllabus job read, for the student to check before
 	// anything is saved.
 	Syllabus *store.Syllabus `json:"syllabus,omitempty"`
+	// Questions counts the questions a PastExam job read.
+	Questions int `json:"questions,omitempty"`
 }
 
 // jobTokenLimit caps what one job may spend over all its runs, whatever the
@@ -118,6 +122,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	handlers[TranscriptMap.Name] = s.runTranscriptMap
 	s.lmsHandlers(handlers)
 	handlers[InboxSort.Name] = s.runInboxSort
+	handlers[PastExam.Name] = s.runPastExam
 	for name, h := range handlers {
 		handlers[name] = s.watchKey(s.startsWaiting(h))
 	}

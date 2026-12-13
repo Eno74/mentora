@@ -41,6 +41,9 @@ func workerMain(args []string) int {
 	if len(args) > 0 && args[0] == lectureMode {
 		return lectureMain(args[1:])
 	}
+	if len(args) > 0 && args[0] == examMode {
+		return examMain(args[1:])
+	}
 	parse := readPDF
 	switch {
 	case len(args) > 0 && args[0] == officeMode:
@@ -115,7 +118,7 @@ func readPDF(data []byte, maxPages int, text *textWriter) workerOutput {
 		return workerOutput{Error: "unreadable"}
 	}
 	w := &pageWalk{maxPages: maxPages}
-	w.visit(doc.Trailer().Key("Root").Key("Pages"), pdf.Value{}, 0)
+	w.visit(doc.Trailer().Key("Root").Key("Pages"), inherited{}, 0)
 	if len(w.pages) == 0 {
 		return workerOutput{Error: "unreadable"}
 	}
@@ -141,14 +144,22 @@ func readPDFPages(data []byte, maxPages int, _ *textWriter) workerOutput {
 		return workerOutput{Error: "unreadable"}
 	}
 	w := &pageWalk{maxPages: maxPages}
-	w.visit(doc.Trailer().Key("Root").Key("Pages"), pdf.Value{}, 0)
+	w.visit(doc.Trailer().Key("Root").Key("Pages"), inherited{}, 0)
 	return workerOutput{Pages: len(w.pages)}
 }
 
-// page is a leaf of the page tree with the resources it inherits.
+// page is a leaf of the page tree with what it inherits: its resources, and
+// its boxes and rotation, which say where on the shown page a point is.
 type page struct {
 	node      pdf.Value
 	resources pdf.Value
+	inherited
+}
+
+// inherited is what a page takes from the nodes above it when it does not
+// say it itself.
+type inherited struct {
+	resources, mediaBox, cropBox, rotate pdf.Value
 }
 
 // pageWalk collects the pages in order. It walks the tree itself, top down,
@@ -160,17 +171,26 @@ type pageWalk struct {
 	pages    []page
 }
 
-func (w *pageWalk) visit(node, inherited pdf.Value, depth int) {
+func (w *pageWalk) visit(node pdf.Value, in inherited, depth int) {
 	w.nodes++
 	if depth > 64 || w.nodes > 4*w.maxPages+64 {
 		panic(errTooManyPages)
 	}
 	if res := node.Key("Resources"); res.Kind() == pdf.Dict {
-		inherited = res
+		in.resources = res
+	}
+	if box := node.Key("MediaBox"); box.Kind() == pdf.Array {
+		in.mediaBox = box
+	}
+	if box := node.Key("CropBox"); box.Kind() == pdf.Array {
+		in.cropBox = box
+	}
+	if r := node.Key("Rotate"); r.Kind() == pdf.Integer {
+		in.rotate = r
 	}
 	if kids := node.Key("Kids"); kids.Kind() == pdf.Array {
 		for i := range kids.Len() {
-			w.visit(kids.Index(i), inherited, depth+1)
+			w.visit(kids.Index(i), in, depth+1)
 		}
 		return
 	}
@@ -180,7 +200,7 @@ func (w *pageWalk) visit(node, inherited pdf.Value, depth int) {
 	if len(w.pages) == w.maxPages {
 		panic(errTooManyPages)
 	}
-	w.pages = append(w.pages, page{node: node, resources: inherited})
+	w.pages = append(w.pages, page{node: node, resources: in.resources, inherited: in})
 }
 
 // textWriter builds the text, keeping line and word breaks tidy, and stops the

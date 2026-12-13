@@ -1,0 +1,218 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	"harness/internal/tenant"
+)
+
+func pastExamOf(t *testing.T, u *UserStore, courseID int64, name string) PastExam {
+	t.Helper()
+	e, err := u.CreatePastExam(context.Background(), courseID, PastExam{Name: name, Year: 2023, Term: "2", Kind: "midterm", Origin: PastUpload},
+		[]PastExamFile{{Name: name + ".pdf", Kind: "pdf", File: "file-of-" + name, Size: 1000, Pages: 2, Text: "--- page 1 ---\n1. one"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// Past exams, their questions, sittings and answers belong to one user: to
+// another they do not exist, whichever way they are named.
+func TestPastExamsBelongToTheirUser(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	alice, bob := account(t, s, "alice@example.com"), account(t, s, "bob@example.com")
+	ac, _ := alice.CreateCourse(ctx, "OS")
+	bc, _ := bob.CreateCourse(ctx, "DB")
+	exam := pastExamOf(t, alice, ac.ID, "alice")
+	if len(exam.Files) != 1 || !exam.Files[0].HasText || exam.Files[0].Text != "" {
+		t.Fatalf("created: %+v", exam)
+	}
+	if err := alice.ReplacePastQuestions(ctx, exam.ID, []PastQuestion{
+		{Number: "1", Kind: "short", Body: "one", Answer: "1", Choices: []string{}, Regions: []PastRegion{{Page: 1, X: 0.1, Y: 0.1, W: 0.5, H: 0.2}}},
+		{Number: "2", Kind: "choice", Body: "two", Choices: []string{"a", "b"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	questions, err := alice.PastQuestions(ctx, exam.ID)
+	if err != nil || len(questions) != 2 || questions[0].Position != 1 || len(questions[0].Regions) != 1 || len(questions[1].Choices) != 2 {
+		t.Fatalf("questions: %+v, %v", questions, err)
+	}
+	run, err := alice.CreatePastRun(ctx, ac.ID, PastRun{Mode: "set", ExamID: exam.ID, Title: "t", Questions: []int64{questions[0].ID, questions[1].ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := alice.AddPastAttempt(ctx, PastAttempt{RunID: run.ID, QuestionID: questions[0].ID, Answer: "2", Result: "wrong", GradedBy: "exact"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobRun, err := bob.CreatePastRun(ctx, bc.ID, PastRun{Mode: "mix", Title: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	notFound := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v, want ErrNotFound", what, err)
+		}
+	}
+	_, err = bob.PastExam(ctx, exam.ID)
+	notFound("read the exam", err)
+	_, err = bob.PastExamSources(ctx, exam.ID)
+	notFound("read its sources", err)
+	_, err = bob.PastExamFile(ctx, exam.ID, exam.Files[0].ID)
+	notFound("read its file", err)
+	notFound("change it", bob.UpdatePastExam(ctx, PastExam{ID: exam.ID, Name: "bob's", Kind: "other"}))
+	_, err = bob.DeletePastExam(ctx, exam.ID)
+	notFound("delete it", err)
+	notFound("replace its questions", bob.ReplacePastQuestions(ctx, exam.ID, nil))
+	_, err = bob.AddPastQuestion(ctx, exam.ID, PastQuestion{Kind: "short", Body: "planted"})
+	notFound("add a question", err)
+	_, err = bob.AddPastExamPictures(ctx, exam.ID, []PastExamFile{{Name: "p", Kind: "image", File: "bobs-picture", Size: 1, Pages: 1}})
+	notFound("add a picture", err)
+	_, err = bob.StartPastExamJob(ctx, exam.ID, func(tenant.DB, int64) (bool, error) { return false, nil }, func(tenant.DB) (int64, error) { return 7, nil })
+	notFound("start its job", err)
+	_, _, err = bob.PastQuestion(ctx, questions[0].ID)
+	notFound("read a question", err)
+	_, err = bob.UpdatePastQuestion(ctx, PastQuestion{ID: questions[0].ID, Kind: "short", Body: "changed"})
+	notFound("change a question", err)
+	notFound("delete a question", bob.DeletePastQuestion(ctx, questions[0].ID))
+	_, err = bob.PastRun(ctx, run.ID)
+	notFound("read a sitting", err)
+	_, err = bob.RemarkPastAttempt(ctx, attempt.ID, "correct", 100)
+	notFound("mark an answer again", err)
+	_, err = bob.CreatePastExam(ctx, ac.ID, PastExam{Name: "planted", Kind: "other", Origin: PastUpload}, nil)
+	notFound("add an exam to the course", err)
+	_, err = bob.CreatePastRun(ctx, ac.ID, PastRun{Mode: "mix", Title: "t"})
+	notFound("start a sitting in the course", err)
+	// The database itself refuses an answer that joins one user's sitting
+	// with another's question.
+	if _, err := bob.AddPastAttempt(ctx, PastAttempt{RunID: bobRun.ID, QuestionID: questions[0].ID, Answer: "x", Result: "correct", GradedBy: "self"}); err == nil {
+		t.Errorf("bob answered alice's question in his sitting")
+	}
+	if _, err := bob.AddPastAttempt(ctx, PastAttempt{RunID: run.ID, QuestionID: questions[0].ID, Answer: "x", Result: "correct", GradedBy: "self"}); err == nil {
+		t.Errorf("bob answered in alice's sitting")
+	}
+	if err := bob.SetPastEstimate(ctx, questions[1].ID, "bob's guess"); err != nil {
+		t.Fatal(err)
+	}
+	for what, list := range map[string]func() (int, error){
+		"exams":     func() (int, error) { l, err := bob.PastExams(ctx, ac.ID); return len(l), err },
+		"standings": func() (int, error) { l, err := bob.PastStandings(ctx, ac.ID); return len(l), err },
+		"sittings":  func() (int, error) { l, err := bob.PastRuns(ctx, ac.ID, 10); return len(l), err },
+		"questions": func() (int, error) { l, err := bob.PastQuestions(ctx, exam.ID); return len(l), err },
+		"answers":   func() (int, error) { l, err := bob.PastAttempts(ctx, run.ID); return len(l), err },
+		"last":      func() (int, error) { l, err := bob.LastPastAttempts(ctx, ac.ID); return len(l), err },
+	} {
+		if n, err := list(); err != nil || n != 0 {
+			t.Errorf("bob lists %d of alice's %s (%v)", n, what, err)
+		}
+	}
+
+	// Alice's are as she left them.
+	standings, err := alice.PastStandings(ctx, ac.ID)
+	if err != nil || len(standings) != 2 || standings[0].Tries != 1 || standings[0].Last != "wrong" || standings[1].Tries != 0 || standings[1].EstAnswer != "" ||
+		standings[0].Body != "one" || standings[0].Exam.Name != "alice" {
+		t.Errorf("alice's standings: %+v, %v", standings, err)
+	}
+	if runs, err := alice.PastRuns(ctx, ac.ID, 10); err != nil || len(runs) != 1 || runs[0].Answered != 1 || runs[0].Correct != 0 {
+		t.Errorf("alice's sittings: %+v, %v", runs, err)
+	}
+}
+
+// The files of past exams count toward what one account may keep, and a
+// deleted course gives them back to be removed.
+func TestPastExamFilesCountAndAreGivenBack(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	u := account(t, s, "alice@example.com")
+	c, _ := u.CreateCourse(ctx, "OS")
+	exam := pastExamOf(t, u, c.ID, "first")
+	_, err := u.CreatePastExam(ctx, c.ID, PastExam{Name: "huge", Kind: "other", Origin: PastUpload},
+		[]PastExamFile{{Name: "huge.pdf", Kind: "pdf", File: "huge", Size: MaxAccountBytes, Pages: 1}})
+	if !errors.Is(err, ErrFull) {
+		t.Errorf("an exam past the account's room: %v", err)
+	}
+	// The room past exams take counts against a material too.
+	if _, err := u.AddMaterial(ctx, c.ID, NewMaterial{Name: "m", Kind: "text", File: "m", Size: MaxAccountBytes - 500, Text: "x"}); !errors.Is(err, ErrFull) {
+		t.Errorf("a material beside past exams past the account's room: %v", err)
+	}
+	pictures, err := u.CreatePastExam(ctx, c.ID, PastExam{Name: "pictures", Kind: "quiz", Origin: PastUpload},
+		[]PastExamFile{{Name: "1.png", Kind: "image", File: "pic-1", Size: 10, Pages: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.AddPastExamPictures(ctx, exam.ID, []PastExamFile{{Name: "2.png", Kind: "image", File: "pic-x", Size: 10, Pages: 1}}); !errors.Is(err, ErrConflict) {
+		t.Errorf("a picture added to a document: %v", err)
+	}
+	more, err := u.AddPastExamPictures(ctx, pictures.ID, []PastExamFile{{Name: "2.png", Kind: "image", File: "pic-2", Size: 10, Pages: 1}})
+	if err != nil || len(more.Files) != 2 || more.Files[1].Position != 2 {
+		t.Fatalf("a second picture: %+v, %v", more, err)
+	}
+	// A converted document has two files: both go when its exam goes.
+	converted, err := u.CreatePastExam(ctx, c.ID, PastExam{Name: "hwp", Kind: "final", Origin: PastUpload},
+		[]PastExamFile{{Name: "exam.hwp", Kind: "pdf", File: "hwp-pdf", SourceFile: "hwp-original", Size: 10, SourceSize: 10, Pages: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files, err := u.DeletePastExam(ctx, converted.ID); err != nil || len(files) != 2 {
+		t.Errorf("files of a deleted exam: %v, %v", files, err)
+	}
+	files, err := u.DeleteCourse(ctx, c.ID)
+	if err != nil || len(files) != 3 {
+		t.Errorf("files of a deleted course: %v, %v", files, err)
+	}
+}
+
+// The rollback of 027 leaves a database a build before it runs on: no past
+// exam tables, and quotes of past exam questions as quotes of the
+// conversation. Applying 027 again starts with empty tables.
+func TestPastExamMigrationAndRollback(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	u := account(t, s, "alice@example.com")
+	c, _ := u.CreateCourse(ctx, "OS")
+	pastExamOf(t, u, c.ID, "exam")
+	m := add(t, u, c.ID, "lecture", "--- page 1 ---\nprocesses")
+	session, err := u.CreateChatSession(ctx, m.ID, 1, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.AddChatMessage(ctx, session.ID, ChatMessage{Role: "user", Text: "why?", Page: 1,
+		Attachments: []ChatAttachment{{Kind: "text", Source: "exam", Text: "[2023 중간 1번] one"}}}, ""); err != nil {
+		t.Fatalf("a quote of a past exam question: %v", err)
+	}
+	rollback, err := os.ReadFile("rollback/027_past_exams.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(string(rollback)); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	var tables, applied int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM sqlite_master WHERE name LIKE 'past_%'), (SELECT count(*) FROM schema_migrations WHERE name = '027_past_exams.sql')`).
+		Scan(&tables, &applied); err != nil || tables != 0 || applied != 0 {
+		t.Errorf("after the rollback: %d past tables and indexes, applied %d (%v)", tables, applied, err)
+	}
+	var source string
+	if err := s.db.QueryRow(`SELECT source FROM chat_attachments`).Scan(&source); err != nil || source != "chat" {
+		t.Errorf("the quote after the rollback: %q (%v)", source, err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO chat_attachments (user_id, message_id, kind, source) SELECT user_id, message_id, 'text', 'exam' FROM chat_attachments`); err == nil {
+		t.Errorf("the table of a build before 027 took a quote of a past exam")
+	}
+	if err := migrate(s.db); err != nil {
+		t.Fatalf("migrate again: %v", err)
+	}
+	if list, err := u.PastExams(ctx, c.ID); err != nil || len(list) != 0 {
+		t.Errorf("past exams after applying 027 again: %+v, %v", list, err)
+	}
+	pastExamOf(t, u, c.ID, "again")
+	if _, messages, _, err := u.ChatContext(ctx, session.ID, false); err != nil || len(messages)+0 > 1 {
+		t.Errorf("the conversation after applying 027 again: %v", err)
+	}
+}
