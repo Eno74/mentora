@@ -15,6 +15,8 @@ import {
   paged,
   type StoredKey,
 } from '../lib/model.ts';
+import { Notes } from '../lib/Notes.tsx';
+import { PastRegions } from '../lib/PastSource.tsx';
 import {
   accuracyText,
   answerText,
@@ -24,7 +26,6 @@ import {
   resultText,
   tutorQuote,
 } from '../lib/pastExams.ts';
-import { PastRegions, PastText } from '../lib/PastSource.tsx';
 import { Glyph } from '../lib/shell.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { AnswerBlock } from './PastExamReviewPage.tsx';
@@ -129,7 +130,7 @@ function QuestionBody({ question }: { question: PastSolveQuestion }) {
         {question.topic && <span className="badge badge-note_rule">{question.topic}</span>}{' '}
         {question.points > 0 && <span className="muted">{question.points}점</span>}
       </p>
-      <PastText markdown={question.body} />
+      <Notes markdown={question.body} />
       {question.regions.length > 0 && (
         <details className="past-original" open>
           <summary>원본 보기</summary>
@@ -185,7 +186,7 @@ function ResultPanel({ question, attempt }: { question: PastQuestion; attempt: P
       {attempt.feedback && (
         <div className="past-answer">
           <p className="past-answer-label">피드백</p>
-          <PastText markdown={attempt.feedback} />
+          <Notes markdown={attempt.feedback} />
         </div>
       )}
     </div>

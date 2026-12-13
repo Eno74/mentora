@@ -16,6 +16,7 @@ import {
 import { loadChatSession, saveChatSession } from './chatDraft.ts';
 import { copyText } from './clipboard.ts';
 import { SuggestionCard } from './Memory.tsx';
+import { Menu, type MenuItem } from './Menu.tsx';
 import { failureText, modelText, problemText } from './messages.ts';
 import type {
   ChatDetail,
@@ -27,12 +28,12 @@ import type {
   MemorySuggestion,
   StoredKey,
 } from './model.ts';
-import { Menu, type MenuItem } from './Menu.tsx';
 import { Notes } from './Notes.tsx';
 import { Dialog } from './popup.tsx';
 import { SessionTree } from './SessionTree.tsx';
 import { PanelBody } from './SidePanel.tsx';
 import { Glyph, type GlyphName } from './shell.tsx';
+import { readableText } from './textPick.ts';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
 
@@ -704,11 +705,18 @@ function Message({
 }) {
   const turn = last ? 'chat-turn chat-turn-last' : 'chat-turn';
   const root = useRef<HTMLDivElement>(null);
-  // An answer is quoted as it reads, like text selected in it: without Markdown's marks, citations as "(5쪽)".
+  // An answer is quoted as it reads, like text selected in it: without Markdown's marks, citations as "(5쪽)",
+  // formulas as their TeX.
   const quote = () => {
     const notes = root.current?.querySelector<HTMLElement>('.notes');
+    if (!notes) {
+      onReply(message.text);
+      return;
+    }
+    const range = document.createRange();
+    range.selectNodeContents(notes);
     // biome-ignore lint/performance/useDomNodeTextContent: the rendered text keeps the breaks between paragraphs and items, which textContent runs together
-    onReply(notes ? (notes.innerText ?? notes.textContent ?? '') : message.text);
+    onReply(readableText(range) ?? notes.innerText ?? notes.textContent ?? '');
   };
   const actions = (
     <MessageActions copy={message.text} onReply={quote}>

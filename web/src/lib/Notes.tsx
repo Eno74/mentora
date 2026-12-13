@@ -1,6 +1,8 @@
-import { createContext, type ReactNode, useContext, useState } from 'react';
+import { createContext, lazy, type ReactNode, Suspense, useContext, useState } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
+import { prepareMath } from './markdownMath.ts';
 
 /**
  * A link target is kept only when it is an absolute http(s) address. Everything else a model could
@@ -41,6 +43,24 @@ export function remarkHighlight() {
       if (last < child.value.length) out.push({ type: 'text', value: child.value.slice(last) });
       return out;
     });
+  };
+  return (tree: MdNode) => visit(tree);
+}
+
+/**
+ * Turns a line break written as `<br>` (as models do inside a table cell, where Markdown has no other) into a line
+ * break. Any other HTML stays text.
+ */
+export function remarkBreakTags() {
+  const visit = (node: MdNode) => {
+    for (const child of node.children ?? []) {
+      if (child.type === 'html' && /^<br\s*\/?>$/i.test(child.value ?? '')) {
+        child.type = 'break';
+        delete child.value;
+      } else {
+        visit(child);
+      }
+    }
   };
   return (tree: MdNode) => visit(tree);
 }
@@ -169,6 +189,24 @@ function firstText(node: HastNode | undefined): string {
   return '';
 }
 
+/** KaTeX and highlight.js are large: each is loaded with the first formula or code block to show. */
+const Formula = lazy(() => import('./Formula.tsx'));
+const Highlight = lazy(() => import('./Highlight.tsx'));
+
+/** A formula: as written, between its `$` signs, until the typesetter has loaded. */
+function TeX({ tex, display }: { tex: string; display: boolean }) {
+  const written = (
+    <span className={display ? 'math-display math-raw' : 'math-inline math-raw'}>
+      {display ? `$$${tex}$$` : `$${tex}$`}
+    </span>
+  );
+  return (
+    <Suspense fallback={written}>
+      <Formula tex={tex} display={display} />
+    </Suspense>
+  );
+}
+
 const base: Components = {
   a: ({ href, children }) =>
     href ? (
@@ -179,6 +217,28 @@ const base: Components = {
       <span>{children}</span>
     ),
   img: ({ alt }) => <span className="notes-image">[그림: {alt || '설명 없음'}]</span>,
+  // remark-math writes a formula in a line as code of class math-inline, and one standing apart (or a ```math
+  // block) as code of class language-math in a <pre>. A code block of a language (```cpp) is code of class
+  // language-cpp, highlighted once highlight.js has loaded.
+  code: ({ className, children }) => {
+    if (className?.split(' ').includes('math-inline')) return <TeX tex={String(children)} display={false} />;
+    const plain = <code className={className}>{children}</code>;
+    const language = /(?:^|\s)language-(\S+)/.exec(className ?? '')?.[1];
+    if (!language || typeof children !== 'string') return plain;
+    return (
+      <Suspense fallback={plain}>
+        <Highlight code={children} language={language} />
+      </Suspense>
+    );
+  },
+  pre: ({ node, children }) => {
+    const code = node?.children[0];
+    const classes = code?.type === 'element' ? code.properties.className : undefined;
+    if (code?.type !== 'element' || !Array.isArray(classes) || !classes.includes('language-math')) {
+      return <pre>{children}</pre>;
+    }
+    return <TeX tex={code.children.map((c) => (c.type === 'text' ? c.value : '')).join('')} display />;
+  },
 };
 
 /**
@@ -232,12 +292,13 @@ const lecture: Components = {
 
 /** GFM, with strikethrough only between double tildes: notes write ranges as 00~23. */
 const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
-const plainPlugins = [gfm, remarkHighlight];
-const lecturePlugins = [gfm, remarkHighlight, remarkNoteMarks];
+const plainPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags];
+const lecturePlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkNoteMarks];
 
 /**
- * Renders notes written by a model as Markdown. With `onPage` they are a lecture note: its page chips open the page
- * of the original (onPage) and its answers are folded.
+ * Renders notes written by a model as Markdown (GitHub's: tables, task lists, strikethrough), with formulas between
+ * `$` signs (or `\(…\)`, `\[…\]`) typeset by KaTeX; see prepareMath for how they are told from the rest. With
+ * `onPage` they are a lecture note: its page chips open the page of the original (onPage) and its answers are folded.
  *
  * The text is untrusted. It is turned into React elements, never into an HTML string: tags written in
  * the notes show up as the characters they are. Images are not loaded at all, because an image address
@@ -250,7 +311,7 @@ export function Notes({ markdown, onPage }: { markdown: string; onPage?: (page: 
       urlTransform={safeUrl}
       components={onPage ? lecture : base}
     >
-      {markdown}
+      {prepareMath(markdown)}
     </Markdown>
   );
   return (
