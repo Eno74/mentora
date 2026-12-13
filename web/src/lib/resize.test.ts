@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BAR_WIDTH,
   CHAT_DEFAULT,
   CHAT_KEY,
   CHAT_MIN,
@@ -29,7 +30,7 @@ function memory() {
 
 describe('PDF and note widths', () => {
   it('never drags a column below its least width', () => {
-    // A 1200 room: 1184 between the two; the bar dragged far to either side stops at 360.
+    // A 1200 room, less the bar, between the two; the bar dragged far to either side stops at 360.
     const left = clampSplit(1200, splitAt(1200, 10));
     const right = clampSplit(1200, splitAt(1200, 1190));
     expect(paneWidths(1200, left)[0]).toBeCloseTo(PANE_MIN);
@@ -39,7 +40,7 @@ describe('PDF and note widths', () => {
 
   it('puts the middle of the bar where it is dragged to', () => {
     const share = splitAt(1216, 700);
-    expect(paneWidths(1216, share)[0]).toBeCloseTo(692);
+    expect(paneWidths(1216, share)[0]).toBeCloseTo(700 - BAR_WIDTH / 2);
   });
 
   it('keeps the dragged proportion when the room changes, as far as the least widths allow', () => {

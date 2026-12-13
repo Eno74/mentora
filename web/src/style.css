@@ -61,6 +61,9 @@
   --rail-w: 72px;
   --channels-w: 240px;
   --header-h: 48px;
+  /* The lecture's one gap: between its columns, to the rail or the window's edge, under the tab row and at the bottom.
+     The bars that resize the columns stand in it (BAR_WIDTH in resize.ts). */
+  --lecture-gap: 2px;
 
   /* Type */
   font-family:
@@ -568,7 +571,7 @@ button.category-head:hover {
 
   .page-wide {
     height: calc(100dvh - var(--header-h));
-    padding: 0 0.125rem 0.125rem;
+    padding: 0 var(--lecture-gap) var(--lecture-gap);
   }
 
   /* On a phone the lecture never folds the drawer. */
@@ -613,7 +616,7 @@ button.category-head:hover {
 
   .page-wide {
     height: 100dvh;
-    padding: 0 0.125rem 0.125rem;
+    padding: 0 var(--lecture-gap) var(--lecture-gap);
   }
 
   /* The lecture keeps the whole window: the rail and the channels are folded away, and the button in the lecture's
@@ -642,12 +645,12 @@ button.category-head:hover {
   }
 }
 
-/* The lecture takes the width it is given, up to a very wide screen, and the height of the window (under the phone's
-   top bar): the page does not scroll, the PDF, the note and the panel each scroll inside themselves. */
+/* The lecture takes the whole width it is given, however wide the screen, and the height of the window (under the
+   phone's top bar): the page does not scroll, the PDF, the note and the panel each scroll inside themselves. */
 .page-wide {
   display: flex;
   flex-direction: column;
-  max-width: 96rem;
+  max-width: none;
 }
 
 /* The lecture's top row, like a viewer's tabs: back to the course, and the material open as a tab. */
@@ -3215,7 +3218,7 @@ a.row-title:hover {
     padding: 0.2rem 0.375rem;
   }
 
-  .lecture-side > .lecture-side-head {
+  .lecture-side-top > .lecture-side-head {
     padding: 0;
     column-gap: 0.5rem;
   }
@@ -3263,8 +3266,8 @@ a.row-title:hover {
 .lecture-split-view {
   display: grid;
   grid-template-columns:
-    clamp(360px, calc((100% - 16px) * var(--split, 0.5)), calc(100% - 376px))
-    16px
+    clamp(360px, calc((100% - var(--lecture-gap)) * var(--split, 0.5)), calc(100% - 360px - var(--lecture-gap)))
+    var(--lecture-gap)
     minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
@@ -3275,49 +3278,47 @@ a.row-title:hover {
   grid-row: 1 / -1;
 }
 
-/* A bar between two columns: a thin line in the gap, with a grip, that can be dragged or moved by the arrow keys. */
+/* A bar between two columns that can be dragged or moved by the arrow keys: the gap between them, with a short grip in
+   it, the whole of it lit when pointed at, focused or dragged. It is taken in a wider strip over the columns' edges,
+   mostly over the right one: the left one's scrollbar runs along its edge. */
 .splitter {
   position: relative;
+  z-index: 1;
   flex: none;
-  width: 16px;
+  width: var(--lecture-gap);
   cursor: col-resize;
   touch-action: none;
+  transition: background 0.12s;
 }
 
 .splitter::before {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 7px;
-  width: 2px;
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 2.5rem;
+  margin-top: -1.25rem;
   border-radius: 1px;
-  background: transparent;
+  background: var(--border-strong);
   transition: background 0.12s;
 }
 
 .splitter::after {
   content: "";
   position: absolute;
-  top: 50%;
-  left: 5px;
-  width: 6px;
-  height: 2.5rem;
-  margin-top: -1.25rem;
-  border-radius: 3px;
-  background: var(--border-strong);
-  transition: background 0.12s;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  right: -8px;
 }
 
+.splitter:hover,
+.splitter:focus-visible,
+.splitter:active,
 .splitter:hover::before,
 .splitter:focus-visible::before,
 .splitter:active::before {
-  background: var(--accent);
-}
-
-.splitter:hover::after,
-.splitter:focus-visible::after,
-.splitter:active::after {
   background: var(--accent);
 }
 
@@ -3325,10 +3326,11 @@ a.row-title:hover {
   outline: none;
 }
 
-/* The bar beside the docked chat is fixed with it, as tall as the window. */
+/* The bar beside the docked chat is fixed with it, as tall as the window, and over it: it is taken over the panel's
+   edge too. */
 .splitter-chat {
   position: fixed;
-  z-index: 10;
+  z-index: 11;
   top: 0;
   bottom: 0;
   right: var(--chat-w);
@@ -3348,7 +3350,6 @@ html.resizing * {
 }
 
 .lecture-side {
-  container: side / inline-size;
   min-width: 0;
 }
 
@@ -3373,16 +3374,22 @@ html.resizing * {
   margin: 0;
 }
 
-/* What a side is and the tools, in one line above it, as tall on both sides whatever tools it has. */
+/* What a side is and the tools, in one line at its top, as tall on both sides whatever tools it has. The line's box is
+   the container its tools fold by: not the side itself, which side by side is a subgrid (a container is not). */
+.lecture-side-top {
+  container: side / inline-size;
+  flex: none;
+  min-width: 0;
+  margin-bottom: 0.5rem;
+}
+
 .lecture-side-head {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem 0.625rem;
   min-width: 0;
   min-height: 2.25rem;
-  margin-bottom: 0.5rem;
   padding: 0 0.25rem;
   white-space: nowrap;
 }
@@ -3534,6 +3541,11 @@ html.resizing * {
   margin: 0.5rem 0;
 }
 
+/* A note with no page written yet: what is happening, where its pages will be. */
+.note-empty {
+  margin: 0.25rem 0.25rem 0.75rem;
+}
+
 /* The professor's words from class transcripts, in the lecture's panel and in a course's collection: a marker in the
    margin, like a highlighter, so they read apart from the material. */
 .remark {
@@ -3571,7 +3583,6 @@ html.resizing * {
 
 /* The lecture's panel (요약 · AI 튜터 · 녹취) beside the lecture, or over it as a sheet on a narrow screen. */
 .page-wide:has(.chat-docked) {
-  max-width: none;
   padding-right: 0;
 }
 
@@ -3591,12 +3602,13 @@ html.resizing * {
 
 .lecture-main > .lecture {
   flex: 1;
+  margin-top: var(--lecture-gap);
 }
 
 /* The docked chat is fixed to the right edge of the window, from its top to its bottom, whatever the header above
-   the lecture; the lecture leaves room for it and for the bar beside it. */
+   the lecture; the lecture leaves room for it and for the bar in the gap beside it. */
 .chat-docked > .lecture-main {
-  margin-right: calc(var(--chat-w) + 16px);
+  margin-right: calc(var(--chat-w) + var(--lecture-gap));
 }
 
 .chat-panel {

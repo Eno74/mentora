@@ -4,8 +4,8 @@
  * changes size. When a column cannot have its least width, the lecture falls back to tabs and the chat to a sheet.
  */
 
-/** The bar between two columns, which is dragged; it stands in the gap between them. */
-export const BAR_WIDTH = 16;
+/** The bar between two columns, which is dragged; it is the gap between them (--lecture-gap in style.css). */
+export const BAR_WIDTH = 2;
 /** Least width of the PDF and of the note side by side. */
 export const PANE_MIN = 360;
 /** The PDF's share of the room for the two (less the bar) until it is dragged. */
