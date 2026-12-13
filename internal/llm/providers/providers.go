@@ -40,6 +40,9 @@ type Info struct {
 	// images names the models whose documentation says they take image input.
 	// A model that is not named gets text only.
 	images map[string]bool
+	// light is the provider's small, cheap model that every key of it may
+	// use, for short side tasks; "" when none is known.
+	light string
 }
 
 // unknownWindow is assumed for a model ID that is not in a provider's table. It
@@ -65,7 +68,7 @@ const unknownOutput = 32_000
 // harnesses sets 32,768 for DeepSeek-V4.1-Flash-1017, and GLM-5.3-Flash is
 // left at unknownOutput.
 var list = []Info{
-	{Name: "deepseek", Label: "DeepSeek", DefaultModel: "deepseek-flash", windows: map[string]int{
+	{Name: "deepseek", Label: "DeepSeek", DefaultModel: "deepseek-flash", light: "deepseek-flash", windows: map[string]int{
 		"deepseek-flash":  1_000_000,
 		"deepseek-v4-pro": 1_000_000,
 	}, outputs: map[string]int{
@@ -81,7 +84,7 @@ var list = []Info{
 		"deepseek-ai/deepseek-v4.1-flash-1017": true,
 		"zai-org/glm-5.3-flash":                true,
 	}},
-	{Name: anthropic.Name, Label: "Anthropic", DefaultModel: "claude-sonnet-5-5", windows: map[string]int{
+	{Name: anthropic.Name, Label: "Anthropic", DefaultModel: "claude-sonnet-5-5", light: "claude-haiku-5-5", windows: map[string]int{
 		"claude-fable-5-2":  1_000_000,
 		"claude-opus-5-5":   1_000_000,
 		"claude-sonnet-5-5": 1_000_000,
@@ -173,6 +176,15 @@ func (i Info) MaxOutput(model string) int {
 		return n
 	}
 	return unknownOutput
+}
+
+// LightModel is the model for a short side task of a key set to model: the
+// provider's small model when one is known, else model itself.
+func (i Info) LightModel(model string) string {
+	if i.light != "" {
+		return i.light
+	}
+	return model
 }
 
 // Images reports whether model takes image input on this provider.

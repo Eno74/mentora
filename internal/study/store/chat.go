@@ -424,6 +424,20 @@ func (u *UserStore) RenameChatSession(ctx context.Context, id int64, title strin
 	return u.updateSession(ctx, `UPDATE chat_sessions SET title = ?3, named = 1 WHERE user_id = ?1 AND id = ?2 AND deleted_at = 0`, id, title)
 }
 
+// TitleChatSession gives one of the user's sessions a title made from its
+// conversation, unless the student has named it: a name the student gave is
+// never overwritten, even one given while the title was being made. It
+// reports whether the title was set; it does not count as the student naming
+// the session.
+func (u *UserStore) TitleChatSession(ctx context.Context, id int64, title string) (bool, error) {
+	res, err := u.db.Exec(ctx, `UPDATE chat_sessions SET title = ?3 WHERE user_id = ?1 AND id = ?2 AND deleted_at = 0 AND named = 0`, id, title)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // CollapseChatSession folds or unfolds the branches below one of the user's
 // sessions in the tree.
 func (u *UserStore) CollapseChatSession(ctx context.Context, id int64, collapsed bool) error {

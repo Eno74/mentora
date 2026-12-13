@@ -242,3 +242,42 @@ describe('the tutor draft', () => {
     expect(box().value).toBe('새로 묻기');
   });
 });
+
+describe('the session title', () => {
+  it('turns to the title made after the first answer, and the next question need not wait for it', async () => {
+    vi.spyOn(api, 'createChat').mockResolvedValue({ ...session(5, '새 대화'), named: false, messages: 0 });
+    const title = Promise.withResolvers<void>();
+    const ask = vi
+      .spyOn(api, 'ask')
+      .mockImplementationOnce(async (_id, _body, onEvent) => {
+        onEvent({ type: 'question', message: message(20, 'user', '극한이 뭐야') });
+        onEvent({ type: 'answer', message: message(21, 'assistant', '다가가는 값이다.') });
+        // The stream stays open while the title is made.
+        await title.promise;
+        onEvent({ type: 'title', session: { ...session(5, '극한의 정의'), named: false } });
+      })
+      .mockImplementationOnce(async (_id, _body, onEvent) => {
+        onEvent({ type: 'text', text: '두 번째 답을 쓰는 중' });
+        await Promise.withResolvers<void>().promise;
+      });
+    render(<Lecture materialId={7} />);
+    type('극한이 뭐야');
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: 'Enter' });
+    });
+    expect(screen.getByText('다가가는 값이다.')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: '새 대화' })).not.toBeNull();
+
+    type('예를 들면?');
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: 'Enter' });
+    });
+    expect(ask).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      title.resolve();
+    });
+    expect(screen.getByRole('heading', { name: '극한의 정의' })).not.toBeNull();
+    // The first request ending does not end the answer still being written.
+    expect(screen.getByText('두 번째 답을 쓰는 중')).not.toBeNull();
+  });
+});
