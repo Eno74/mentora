@@ -19,7 +19,8 @@ import (
 )
 
 // noteModel plays a model writing a lecture note the way the instructions say:
-// one block per page of the run, the page's text as it is. It also does what a
+// a plan of one section per page with an overview and a last page, then one
+// block per page of the run, the page's text as it is. It also does what a
 // careless model does: it bolds a word the original does not.
 type noteModel struct {
 	mu    sync.Mutex
@@ -43,6 +44,15 @@ func (m *noteModel) provider(string, string) (llm.Provider, error) {
 	return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
 		task := req.Messages[0].Text
 		pages := pageText.FindAllStringSubmatch(task, -1)
+		if strings.HasPrefix(req.System, "You plan the study note") {
+			var sections []map[string]any
+			for _, p := range pages {
+				n, _ := strconv.Atoi(p[1])
+				sections = append(sections, map[string]any{"from": n, "to": n, "title": "Page " + p[1]})
+			}
+			return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Processes", "sections": sections,
+				"overview": "Overview [p.1]", "closing": "Remember [p.1]", "memory": ""})), nil
+		}
 		m.mu.Lock()
 		if len(req.Messages) == 1 {
 			m.tasks = append(m.tasks, task)
@@ -124,22 +134,28 @@ func TestLectureNoteFromPDFToPageMappedBlocks(t *testing.T) {
 		t.Fatalf("started note: %+v", first)
 	}
 	note := alice.awaitNote(first.ID)
-	if note.Status != "done" || note.PagesDone != 3 || note.Title != "Processes" || note.Model != "claude-sonnet-5-5" || len(note.Blocks) != 3 {
+	if note.Status != "done" || note.PagesDone != 3 || note.Title != "Processes" || note.Model != "claude-sonnet-5-5" || note.Format != 2 || len(note.Blocks) != 5 {
 		t.Fatalf("finished note: %+v", note)
 	}
-	for i, b := range note.Blocks {
+	// The plan's overview is the first block, at page 1, and its last page
+	// the last block, at the last page; the sections are in between.
+	if o, c := note.Blocks[0], note.Blocks[4]; o.From != 1 || o.Markdown != "### 이 강의 한눈에\n\nOverview [p.1]" || c.From != 3 || c.Markdown != "### 시험 직전 한 장\n\nRemember [p.1]" {
+		t.Fatalf("overview %+v, last page %+v", o, c)
+	}
+	sections := note.Blocks[1:4]
+	for i, b := range sections {
 		if b.From != i+1 || b.To != i+1 {
 			t.Errorf("block %d has pages %d to %d", i, b.From, b.To)
 		}
 	}
 	// The bold the model added ("**Threads**") is gone; the original's stays.
-	if want := "## Page\n\nA process is **a program in execution**. Threads share its memory."; note.Blocks[0].Markdown != want {
-		t.Fatalf("block 1: %q, want %q", note.Blocks[0].Markdown, want)
+	if want := "## Page\n\nA process is **a program in execution**. Threads share its memory."; sections[0].Markdown != want {
+		t.Fatalf("block 1: %q, want %q", sections[0].Markdown, want)
 	}
 	// The covered answers are restored as plain text, with no marks left.
-	if !strings.Contains(note.Blocks[1].Markdown, "next process to run") || !strings.Contains(note.Blocks[2].Markdown, "saves the registers") ||
-		strings.Contains(note.Blocks[1].Markdown+note.Blocks[2].Markdown, "[[") {
-		t.Fatalf("restored answers: %q %q", note.Blocks[1].Markdown, note.Blocks[2].Markdown)
+	if !strings.Contains(sections[1].Markdown, "next process to run") || !strings.Contains(sections[2].Markdown, "saves the registers") ||
+		strings.Contains(sections[1].Markdown+sections[2].Markdown, "[[") {
+		t.Fatalf("restored answers: %q %q", sections[1].Markdown, sections[2].Markdown)
 	}
 	// The model was told what was covered and what the course asks for.
 	task := model.runs()[0]
@@ -177,6 +193,9 @@ func TestLectureNoteKeepsOnlyTheOriginalsBold(t *testing.T) {
 	e := newEnv(t, func(o *options) {
 		o.provider = func(string, string) (llm.Provider, error) {
 			return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
+				if strings.HasPrefix(req.System, "You plan the study note") {
+					return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "T", "sections": []any{map[string]any{"from": 1, "to": 3, "title": "S"}}, "overview": "O", "closing": "C"})), nil
+				}
 				md := "A process is **a program in execution**. **Threads** share its **memory**."
 				return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "T", "blocks": []any{map[string]any{"from": 1, "to": 3, "markdown": md}}, "skipped": []any{}})), nil
 			}), nil
@@ -187,7 +206,7 @@ func TestLectureNoteKeepsOnlyTheOriginalsBold(t *testing.T) {
 	material := alice.pdf(course, "week1.pdf", handout())
 	alice.key("anthropic", testKey("alice"))
 	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
-	if len(note.Blocks) != 1 || note.Blocks[0].Markdown != "A process is **a program in execution**. Threads share its memory." {
+	if len(note.Blocks) != 3 || note.Blocks[1].Markdown != "A process is **a program in execution**. Threads share its memory." {
 		t.Fatalf("blocks: %+v", note.Blocks)
 	}
 }
@@ -201,7 +220,7 @@ func TestLectureNoteRefusesAMissingPage(t *testing.T) {
 	material := alice.pdf(course, "week1.pdf", handout())
 	alice.key("anthropic", testKey("alice"))
 	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
-	if note.Status != "done" || len(note.Blocks) != 3 {
+	if note.Status != "done" || len(note.Blocks) != 5 {
 		t.Fatalf("note: %+v", note)
 	}
 	if len(model.rejected) != 1 || !strings.Contains(model.rejected[0], "pages 3 are in no block") {
@@ -224,7 +243,8 @@ func TestLectureNoteResumesAfterTheLastWrittenPart(t *testing.T) {
 	alice.key("anthropic", testKey("alice"))
 
 	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
-	if note.Status != "failed" || note.Error.Code != "provider_unavailable" || note.PagesDone != 10 || len(note.Blocks) != 10 {
+	// The overview and the pages written before the failure are kept.
+	if note.Status != "failed" || note.Error.Code != "provider_unavailable" || note.PagesDone != 10 || len(note.Blocks) != 11 {
 		t.Fatalf("failed note: %+v", note)
 	}
 	model.mu.Lock()
@@ -232,7 +252,7 @@ func TestLectureNoteResumesAfterTheLastWrittenPart(t *testing.T) {
 	model.mu.Unlock()
 	resumed := expect[noteView](t, alice.do(http.MethodPost, fmt.Sprintf("/api/notes/%d/resume", note.ID), map[string]string{"provider": "anthropic"}), http.StatusOK)
 	note = alice.awaitNote(resumed.ID)
-	if note.Status != "done" || note.PagesDone != 12 || len(note.Blocks) != 12 || note.Blocks[11].From != 12 {
+	if note.Status != "done" || note.PagesDone != 12 || len(note.Blocks) != 14 || note.Blocks[12].From != 12 || note.Blocks[13].Markdown != "### 시험 직전 한 장\n\nRemember [p.1]" {
 		t.Fatalf("resumed note: %+v", note)
 	}
 	runs := model.runs()

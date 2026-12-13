@@ -80,7 +80,7 @@ func TestHWPMaterialHasPagesForNotesAndTranscripts(t *testing.T) {
 
 	alice.key("anthropic", testKey("alice"))
 	note := alice.awaitNote(alice.startNote(m.ID, "anthropic").ID)
-	if note.Status != "done" || note.Pages != 4 || len(note.Blocks) != 4 || !strings.Contains(note.Blocks[2].Markdown, "응답 시간과 처리량") {
+	if note.Status != "done" || note.Pages != 4 || len(note.Blocks) != 6 || !strings.Contains(note.Blocks[3].Markdown, "응답 시간과 처리량") {
 		t.Fatalf("note: %+v", note)
 	}
 	if task := model.runs()[0]; !strings.Contains(task, "pages 1 to 4 of 4") || !strings.Contains(task, "RR | 예 | 시간 할당량마다 교대") {
