@@ -337,7 +337,16 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // The lecture area decides between tabs and side by side by its own width. It exists once the material is loaded.
   const loaded = material !== null;
 
-  // An address with a page (from the course's collection of remarks) opens that page of the PDF.
+  // Side by side the note follows the PDF as the PDF is scrolled or a page is opened; it is brought to the PDF's page
+  // also as it is read in (after the material, so after the PDF went to the page asked for), as it is written further,
+  // and as the sides come side by side. Only while the PDF leads: a reader who moved the note leads with it.
+  const noteBlocks = blocks.length;
+  useEffect(() => {
+    if (split && noteBlocks > 0) dispatch({ type: 'follow' });
+  }, [split, noteBlocks]);
+
+  // An address with a page (a source in the tutor's answer, the course's collection of remarks) opens that page of the
+  // PDF; side by side the note goes along, once it is read.
   useEffect(() => {
     if (loaded && at !== undefined) dispatch({ type: 'open-page', page: at });
   }, [loaded, at]);
@@ -346,7 +355,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // its note are read, the PDF goes back to its page and how far down it, the note to its paragraph. It opens on the
   // side kept for every lecture, or the PDF if it has no note.
   const restored = useRef(false);
-  const restoredWithin = useRef(0);
   // The PDF's position as last scrolled: the page at the top of its pane and how far down it.
   const pdfTop = useRef({ page: 1, within: 0 });
   const noteReady = noteId === null || note !== null;
@@ -361,10 +369,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       return;
     }
     pdfTop.current = { page: kept.page, within: kept.within };
-    restoredWithin.current = kept.within;
     dispatch({
       type: 'restore',
       page: kept.page,
+      within: kept.within,
       place: kept.block >= 0 ? { block: kept.block, paragraph: kept.paragraph } : null,
       view,
     });
@@ -988,7 +996,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                   materialId={material.id}
                   pages={material.pages}
                   page={state.page}
-                  within={state.scroll?.pane === 'both' ? restoredWithin.current : 0}
+                  within={state.scroll?.within ?? 0}
                   scroll={scrollsPane(state, 'pdf') ? (state.scroll?.seq ?? 0) : 0}
                   onPage={(page, top) => {
                     pdfTop.current = top;
@@ -1102,7 +1110,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                     <button
                       type="button"
                       className="button button-quiet note-page"
-                      onClick={() => dispatch({ type: 'open-page', page: block.from })}
+                      onClick={() => dispatch({ type: 'open-page', page: block.from, inNote: true })}
                     >
                       원문 {pageLabel(block)}
                     </button>

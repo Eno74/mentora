@@ -237,9 +237,42 @@ describe('side by side', () => {
   });
 
   it('does not move the other side while it is not following', () => {
-    const state = run(false, { type: 'pdf-scrolled', page: 6 });
+    const state = run(false, { type: 'pdf-scrolled', page: 6 }, { type: 'follow' });
     expect(state.place).toBeNull();
     expect(state.scroll).toBeNull();
+  });
+
+  it("takes the note along to a page opened, from its top, but not to one opened from the note's own label", () => {
+    let state = run(true, { type: 'open-page', page: 4 });
+    expect(state).toMatchObject({ view: 'pdf', page: 4, place: { block: 2, paragraph: 0 }, scroll: { pane: 'both' } });
+    state = lectureReducer(blocks, true, state, { type: 'open-page', page: 6, inNote: true });
+    expect(state).toMatchObject({ page: 6, place: { block: 2, paragraph: 0 }, scroll: { pane: 'pdf' } });
+  });
+
+  it("brings a note read in after the PDF went to a page to that page's part, once", () => {
+    // The address's page is opened as the material is read; its note comes after.
+    let state = lectureReducer([], true, initialLecture(), { type: 'open-page', page: 5 });
+    expect(state.place).toBeNull();
+    state = lectureReducer(blocks, true, state, { type: 'follow' });
+    expect(state).toMatchObject({ page: 5, place: { block: 3, paragraph: 0 }, scroll: { pane: 'note' } });
+    expect(lectureReducer(blocks, true, state, { type: 'follow' })).toBe(state);
+  });
+
+  it('keeps the paragraph read on the PDF page, and the note where the reader moved it', () => {
+    const reading = run(
+      true,
+      { type: 'pdf-scrolled', page: 5 },
+      { type: 'note-scrolled', place: { block: 4, paragraph: 2 }, reading: 4 },
+    );
+    expect(lectureReducer(blocks, true, reading, { type: 'follow' })).toBe(reading);
+    // The note leads: its top paragraph is in block 2, the PDF at the page of block 4 on its reading line.
+    const leading = run(
+      true,
+      { type: 'lead', view: 'note' },
+      { type: 'note-scrolled', place: { block: 2, paragraph: 1 }, reading: 4 },
+    );
+    expect(leading.page).toBe(5);
+    expect(lectureReducer(blocks, true, leading, { type: 'follow' })).toBe(leading);
   });
 });
 
@@ -291,18 +324,27 @@ describe('the block being read in the note', () => {
 
 describe('opening where the lecture was left', () => {
   it('moves both sides to the kept page and paragraph, in the kept view', () => {
-    const state = run(true, { type: 'restore', page: 5, place: { block: 4, paragraph: 2 }, view: 'note' });
-    expect(state).toMatchObject({ view: 'note', page: 5, place: { block: 4, paragraph: 2 }, scroll: { pane: 'both' } });
+    const state = run(true, { type: 'restore', page: 5, within: 0.4, place: { block: 4, paragraph: 2 }, view: 'note' });
+    expect(state).toMatchObject({
+      view: 'note',
+      page: 5,
+      place: { block: 4, paragraph: 2 },
+      scroll: { pane: 'both', within: 0.4 },
+    });
   });
 
   it("falls back to the page's own paragraph when the kept one is not in the note any more", () => {
-    expect(run(false, { type: 'restore', page: 4, place: { block: 9, paragraph: 0 }, view: 'pdf' }).place).toEqual({
-      block: 2,
-      paragraph: 0,
-    });
-    expect(run(false, { type: 'restore', page: 6, place: null, view: 'pdf' }).place).toEqual({
-      block: 5,
-      paragraph: 0,
-    });
+    const at = (page: number, place: { block: number; paragraph: number } | null) =>
+      run(false, { type: 'restore', page, within: 0, place, view: 'pdf' }).place;
+    expect(at(4, { block: 9, paragraph: 0 })).toEqual({ block: 2, paragraph: 0 });
+    expect(at(6, null)).toEqual({ block: 5, paragraph: 0 });
+  });
+
+  it("opens the note at the PDF's page while the PDF leads side by side", () => {
+    const at = (place: { block: number; paragraph: number }) =>
+      run(true, { type: 'restore', page: 5, within: 0, place, view: 'pdf' }).place;
+    // Kept while the note was left at its top with the PDF further on.
+    expect(at({ block: 0, paragraph: 0 })).toEqual({ block: 3, paragraph: 0 });
+    expect(at({ block: 4, paragraph: 2 })).toEqual({ block: 4, paragraph: 2 });
   });
 });
