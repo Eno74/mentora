@@ -263,6 +263,9 @@ export function PastTabPage({
   const questions = sitting?.questions ?? [];
   const at = Math.min(tab.at, Math.max(0, questions.length - 1));
   const question = tab.done ? undefined : questions[at];
+  // A figure of the question on screen asked for by its link ("그림: 원문 p.N"): marked in the original until the
+  // question changes.
+  const [figure, setFigure] = useState<{ question: number; region: PastRegion } | null>(null);
   // The question on screen is brought into the original when it changes (not as the tab opens again: it opens where
   // the student left the original).
   const followed = useRef(0);
@@ -435,7 +438,14 @@ export function PastTabPage({
     setView(to);
     localStorage.setItem(VIEW_KEY, to);
   };
-  const mark = question?.regions[0] ? regionMark(question.regions[0]) : null;
+  const shownFigure = figure && figure.question === question?.id ? figure.region : null;
+  const mark = shownFigure ? regionMark(shownFigure) : question?.regions[0] ? regionMark(question.regions[0]) : null;
+  const showFigure = (region: PastRegion) => {
+    if (!question) return;
+    setFigure({ question: question.id, region });
+    setGoal((g) => ({ page: region.page, within: Math.max(0, region.y - 0.03), seq: g.seq + 1 }));
+    if (!split) switchTo('pdf');
+  };
 
   const tools = (
     <LectureTools
@@ -665,6 +675,7 @@ export function PastTabPage({
                     drafts={tab.drafts}
                     onDraft={(id, value) => setTab((t) => withDraft(t, id, value))}
                     beside
+                    onFigure={showFigure}
                   />
                 )}
               </div>

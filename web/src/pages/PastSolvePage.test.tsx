@@ -250,6 +250,19 @@ describe('a sitting', () => {
     expect(answer).not.toHaveBeenCalled();
   });
 
+  it('shows no figure cut out of the original, but a link to the question in the original', async () => {
+    const withFigure = question({
+      body: '출력은?\n\n⟦그림 1⟧',
+      figures: [{ page: 2, x: 0.1, y: 0.4, w: 0.5, h: 0.2 }],
+      files: [{ id: 1, name: 'os.pdf', kind: 'pdf', pages: 3, size: 10 }],
+    });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(sitting([withFigure]));
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    const link = await screen.findByRole('link', { name: '그림: 원문 p.2' });
+    expect(link.getAttribute('href')).toBe('#/past/5/q/1');
+    expect(screen.queryByRole('img', { name: /그림 1/ })).toBeNull();
+  });
+
   it('says why a marking by a model failed, in the words of the provider failure', async () => {
     const essay = question({ kind: 'essay', body: '설명하시오.', choices: [], instant: false });
     vi.spyOn(api, 'pastRun').mockResolvedValue(sitting([essay]));

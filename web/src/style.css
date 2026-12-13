@@ -6191,3 +6191,22 @@ details.past-original > summary {
   padding: 0.15rem 0.6rem;
   font-size: 0.8125rem;
 }
+
+/* Where a past exam question shows a figure: a link that shows it in the original, not the figure cut out. */
+.past-figure-link {
+  display: inline-block;
+  margin: 0.25rem 0;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.past-figure-link:hover {
+  border-color: var(--accent);
+}

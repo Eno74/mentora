@@ -10,6 +10,7 @@ import {
   type DraftAttachment,
   type PastAttempt,
   type PastQuestion,
+  type PastRegion,
   type PastResult,
   type PastSitting,
   type PastSolveQuestion,
@@ -18,7 +19,7 @@ import {
   type StoredKey,
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
-import { figuresOf, PastRegions } from '../lib/PastSource.tsx';
+import { PastRegions } from '../lib/PastSource.tsx';
 import {
   accuracyText,
   answerText,
@@ -38,6 +39,9 @@ import { ProviderPick, usePastProvider } from './PastExams.tsx';
  * one, the lecture of the material opens on its tutor.
  */
 export type AskTutor = (materialId: number, quote: DraftAttachment) => void;
+
+/** Shows a figure of the question on screen in the original beside it: its page, and the figure marked. */
+export type ShowFigure = (figure: PastRegion) => void;
 
 /** The material the AI tutor is opened on for a question: the page of the course it is about, else where the student read last. */
 export function tutorTarget(refs: ChatRef[], course: CourseHomeDetail): { materialId: number; href: string } | null {
@@ -162,8 +166,32 @@ const ORIGINAL_KEY = 'mentora.past.original';
  * The question as it is asked: what set it is of, its text, and the area of the original it was read from (not where
  * the original is shown `beside` it).
  */
-function QuestionBody({ question, beside }: { question: PastSolveQuestion; beside: boolean }) {
+function QuestionBody({
+  question,
+  beside,
+  onFigure,
+}: {
+  question: PastSolveQuestion;
+  beside: boolean;
+  onFigure?: ShowFigure;
+}) {
   const [original, setOriginal] = useState(() => localStorage.getItem(ORIGINAL_KEY) === '1');
+  // A figure is not cut out here: a link in its place shows it in the original, beside the question (onFigure) or in
+  // the exam's tab at the question.
+  const figure = (n: number) => {
+    const f = question.figures[n - 1];
+    if (!f) return null;
+    const label = `그림: 원문 p.${f.page}`;
+    return onFigure ? (
+      <button type="button" className="past-figure-link" onClick={() => onFigure(f)}>
+        {label}
+      </button>
+    ) : (
+      <a className="past-figure-link" href={`#/past/${question.exam_id}/q/${question.id}`}>
+        {label}
+      </a>
+    );
+  };
   return (
     <>
       <p className="past-question-meta">
@@ -173,15 +201,7 @@ function QuestionBody({ question, beside }: { question: PastSolveQuestion; besid
         {question.topic && <span className="badge badge-note_rule">{question.topic}</span>}{' '}
         {question.points > 0 && <span className="muted">{question.points}점</span>}
       </p>
-      <Notes
-        markdown={question.body}
-        figure={figuresOf(
-          question.exam_id,
-          question.files,
-          question.figures,
-          question.number || String(question.position),
-        )}
-      />
+      <Notes markdown={question.body} figure={figure} />
       {!beside && question.regions.length > 0 && (
         <details
           className="past-original"
@@ -446,6 +466,7 @@ export function Sitting({
   onDraft,
   beside = false,
   onAsk,
+  onFigure,
 }: {
   courseId: number;
   sitting: PastSitting;
@@ -461,6 +482,7 @@ export function Sitting({
   onDraft?: (questionId: number, value: string) => void;
   beside?: boolean;
   onAsk?: AskTutor;
+  onFigure?: ShowFigure;
 }) {
   const answered = useCallback(
     (attempt: PastAttempt, question: PastQuestion) => onSitting((s) => withAnswer(s, attempt, question)),
@@ -560,6 +582,7 @@ export function Sitting({
           onDraft={onDraft ? (value) => onDraft(question.id, value) : undefined}
           beside={beside}
           onAsk={onAsk}
+          onFigure={onFigure}
         />
       )}
     </>
@@ -581,6 +604,7 @@ function QuestionCard({
   onDraft,
   beside,
   onAsk,
+  onFigure,
 }: {
   question: PastSolveQuestion;
   runId: number;
@@ -596,6 +620,7 @@ function QuestionCard({
   onDraft?: (value: string) => void;
   beside: boolean;
   onAsk?: AskTutor;
+  onFigure?: ShowFigure;
 }) {
   const [value, setDraftValue] = useState(draft);
   const setValue = (next: string) => {
@@ -644,7 +669,7 @@ function QuestionCard({
 
   return (
     <section className="card past-question" aria-label={`${question.number || question.position}번 문항`}>
-      <QuestionBody question={question} beside={beside} />
+      <QuestionBody question={question} beside={beside} onFigure={onFigure} />
       {marked && attempt ? (
         <>
           <ResultPanel question={question} attempt={attempt} />
@@ -745,11 +770,7 @@ function QuestionCard({
                 label="채점 모델"
               />
             )}
-            <button
-              type="submit"
-              className="button button-primary"
-              disabled={busy || value.trim() === '' || !markable}
-            >
+            <button type="submit" className="button button-primary" disabled={busy || value.trim() === '' || !markable}>
               {busy ? '채점 중…' : '채점'}
             </button>
           </div>
