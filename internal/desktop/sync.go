@@ -79,15 +79,17 @@ INSERT OR IGNORE INTO desktop_sync (id) VALUES (1);
 var syncedTables = []string{"courses", "materials", "jobs",
 	"course_info", "course_weeks", "course_events", "course_changes", "blocked_times", "planner_settings", "plan_items",
 	"lecture_notes", "lecture_note_blocks", "transcripts", "transcript_materials", "transcript_paragraphs",
-	"chat_sessions", "chat_messages", "chat_attachments", "memories", "memory_suggestions"}
+	"chat_sessions", "chat_messages", "chat_attachments", "memories"}
 
 // migratedTables are the synced tables of store/migrations (002_planner.sql,
 // 003_lecture_notes.sql, 005_transcripts.sql, 006_chat.sql, 007_memory.sql,
 // 012_transcript_materials.sql, and the columns
 // later migrations added to them) in the order a pull inserts them (a row
 // before the rows that refer to it), with their columns besides user_id.
-// Uploads waiting to be read (course_imports) or sorted (inbox_items), and the undo of the last
-// automatic sorting (organize_undo) and of the last importance change (plan_undo), stay on the device.
+// Uploads waiting to be read (course_imports) or sorted (inbox_items), the undo of the last
+// automatic sorting (organize_undo) and of the last importance change (plan_undo), and how the AI
+// keeps the memory (memory_state, memory_log: what it has read is of this device's past exam
+// answers, which do not travel), stay on the device.
 var migratedTables = []struct{ name, columns string }{
 	{"course_info", "course_id, code, professor, overview, textbook, importance, grading, meetings, updated_at"},
 	{"course_weeks", "course_id, week, date, topic, question, material_ids"},
@@ -104,8 +106,7 @@ var migratedTables = []struct{ name, columns string }{
 	{"chat_sessions", "id, course_id, material_id, page, title, named, parent_id, branch_message_id, collapsed, deleted_at, created_at, updated_at"},
 	{"chat_messages", "id, session_id, role, text, page, status, error, read_pages, cites, provider, model, input_tokens, output_tokens, created_at"},
 	{"chat_attachments", "id, message_id, kind, source, page, text, media_type, data, size"},
-	{"memories", "id, course_id, kind, text, source, enabled, created_at, updated_at"},
-	{"memory_suggestions", "id, course_id, kind, text, source, origin, created_at"},
+	{"memories", "id, course_id, kind, concept, level, text, evidence, source, locked, enabled, created_at, updated_at"},
 }
 
 // oldNoteSettings turns the course settings of a copy made before memories
@@ -118,10 +119,10 @@ const oldNoteSettings = `WITH RECURSIVE lines (course_id, kind, line, rest, at) 
     SELECT course_id, kind, substr(rest, 1, instr(rest, char(10)) - 1), substr(rest, instr(rest, char(10)) + 1), at
     FROM lines WHERE rest != ''
 )
-INSERT INTO memories (user_id, course_id, kind, text, source, created_at, updated_at)
+INSERT INTO memories (user_id, course_id, kind, text, source, locked, created_at, updated_at)
 SELECT ?1, course_id, kind,
        CASE WHEN substr(trim(line), 1, 2) IN ('- ', '* ', '• ') THEN trim(substr(trim(line), 3)) ELSE trim(line) END,
-       'user', at, at
+       'user', 1, at, at
 FROM lines WHERE trim(line) NOT IN ('', '-', '*', '•')`
 
 // PrepareSync adds the sync's state and triggers to the app's database. It
@@ -859,14 +860,26 @@ func (s *Syncer) importData(ctx context.Context, path string, expectRev int64, s
 			}
 			continue
 		}
-		for _, stmt := range []string{
+		stmts := []string{
 			`DELETE FROM ` + t.name + ` WHERE user_id = ?1`,
 			`INSERT INTO ` + t.name + ` (user_id, ` + columns + `) SELECT ?1, ` + columns + ` FROM remote.` + t.name,
-		} {
+		}
+		if t.name == "memories" && !strings.Contains(columns, "locked") {
+			// A copy from before the AI kept the memory: the student wrote or
+			// accepted every memory in it, which locks them, as 032_memory_auto.sql does.
+			stmts = append(stmts, `UPDATE memories SET locked = 1 WHERE user_id = ?1`)
+		}
+		for _, stmt := range stmts {
 			if _, err := tx.ExecContext(ctx, stmt, s.UserID); err != nil {
 				return fmt.Errorf("desktop: import the Drive copy: %w", err)
 			}
 		}
+	}
+	// The conversations came from the copy: the AI keeping the memory goes on
+	// from them, without reading them again.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO memory_state (user_id, chat_seen) VALUES (?1, (SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE user_id = ?1))
+		ON CONFLICT (user_id) DO UPDATE SET chat_seen = excluded.chat_seen`, s.UserID); err != nil {
+		return fmt.Errorf("desktop: import the Drive copy: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE desktop_sync SET base_rev = rev, base_md5 = ?, changed_at = ?, synced_at = ? WHERE id = 1`,
 		sum, remoteChangedAt, time.Now().UnixMilli()); err != nil {

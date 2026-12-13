@@ -346,7 +346,7 @@ func (w *noteWriter) outline(ctx context.Context, budget int) error {
 		}
 		w.plan = notePlan{Sections: r.Sections, Closing: closingHeading + "\n\n" + cleanNote(r.Closing, w.pages)}
 		first = []store.NoteBlock{{PageFrom: 1, PageTo: 1, Markdown: overviewHeading + "\n\n" + cleanNote(r.Overview, w.pages)}}
-		w.suggest(ctx, r.Memory)
+		w.notice(ctx, r.Memory)
 	}
 	return w.keepPlan(ctx, r.Title, first)
 }

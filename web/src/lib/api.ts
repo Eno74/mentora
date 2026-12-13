@@ -53,6 +53,7 @@ import type {
   TranscriptLinks,
   MaterialDetail,
   Memory,
+  MemoryChange,
   MemoryInput,
   ModelList,
   MemoryList,
@@ -397,15 +398,15 @@ export const api = {
   /** Asks the model about the files the rules could not place, in one job. */
   sortInbox: (provider: string) => json<Job>('POST', '/api/inbox/sort', { provider }),
 
-  /** The memories and suggestions of a course, or those for every course. */
+  /** The memories of a course, or those for every course, with the AI's latest changes to them. */
   memories: (courseId?: number) => send<MemoryList>('GET', `/api/memories${courseId ? `?course=${courseId}` : ''}`),
   addMemory: (memory: MemoryInput) => json<Memory>('POST', '/api/memories', memory),
   updateMemory: (id: number, memory: MemoryInput) => json<Memory>('PUT', `/api/memories/${id}`, memory),
   deleteMemory: (id: number) => send<void>('DELETE', `/api/memories/${id}`),
-  /** Keeps a suggestion as a memory, with the course, kind and text the student settled on. */
-  acceptSuggestion: (id: number, memory: Omit<MemoryInput, 'enabled'>) =>
-    json<Memory>('POST', `/api/memory-suggestions/${id}/accept`, memory),
-  dismissSuggestion: (id: number) => send<void>('DELETE', `/api/memory-suggestions/${id}`),
+  /** Turns the AI's keeping of the memory on or off; a request in a chat to remember or forget is done either way. */
+  setMemoryAuto: (auto: boolean) => json<{ auto: boolean }>('PUT', '/api/memory-settings', { auto }),
+  /** What the AI changed of the memory from one conversation. */
+  chatMemory: (sessionId: number) => send<MemoryChange[]>('GET', `/api/chats/${sessionId}/memory`),
 
   saveCourseInfo: (id: number, syllabus: Syllabus) => json<void>('PUT', `/api/courses/${id}/info`, syllabus),
   /** Records the importance of courses; with a plan saved, the plan is made again at once (undoable once). */

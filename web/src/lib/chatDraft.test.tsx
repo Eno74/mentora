@@ -180,6 +180,7 @@ describe('the tutor draft', () => {
       session: session(id, id === 1 ? '예전 대화' : '최근 대화'),
       inherited: [],
       messages: [],
+      memory: [],
     }));
     const first = render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
@@ -200,6 +201,7 @@ describe('the tutor draft', () => {
       session: session(id, id === 1 ? '예전 대화' : '최근 대화'),
       inherited: [],
       messages: [],
+      memory: [],
     }));
     render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
@@ -239,6 +241,7 @@ describe('the tutor draft', () => {
     vi.spyOn(api, 'chat').mockResolvedValue({
       session: session(2, '최근 대화'),
       inherited: [],
+      memory: [],
       messages: [
         message(10, 'assistant', '극한은 다가가는 값이다.'),
         {
@@ -261,7 +264,7 @@ describe('the tutor draft', () => {
 
   it('stays in the box when a new session is started, which comes back after a reload', async () => {
     vi.mocked(api.chats).mockResolvedValue([session(2, '최근 대화')]);
-    vi.spyOn(api, 'chat').mockResolvedValue({ session: session(2, '최근 대화'), inherited: [], messages: [] });
+    vi.spyOn(api, 'chat').mockResolvedValue({ session: session(2, '최근 대화'), inherited: [], messages: [], memory: [] });
     const first = render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
     type('새로 묻기');
@@ -320,6 +323,7 @@ describe('과목 전체 참고', () => {
       session: session(2, '스택'),
       inherited: [],
       messages: [message(20, 'user', '스택이 뭐야'), answer],
+      memory: [],
     });
     render(<Lecture materialId={7} />);
     await act(async () => {});

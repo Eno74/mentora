@@ -119,6 +119,7 @@ func run() error {
 	go svc.RunConversions(ctx)
 	go svc.RunSearchIndex(ctx)
 	go svc.RunPastExtracts(ctx)
+	go svc.RunMemory(ctx)
 
 	// An upload may take minutes on a slow link, and its answer waits for the
 	// text extraction; the header timeout still stops idle connections.

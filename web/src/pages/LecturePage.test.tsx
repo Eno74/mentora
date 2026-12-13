@@ -327,6 +327,7 @@ describe("a source chip under the tutor's answer", () => {
     vi.spyOn(api, 'chat').mockResolvedValue({
       session: chat,
       inherited: [],
+      memory: [],
       messages: [message(20, 'user', '스택이 뭐야'), message(21, 'assistant', '지난주에 나왔다 [#12 p.5]', refs)],
     });
     const onCourse = vi.fn();

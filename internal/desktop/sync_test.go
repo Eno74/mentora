@@ -559,8 +559,8 @@ func TestSyncCarriesCourseInformationAndThePlan(t *testing.T) {
 	}
 }
 
-// Lecture notes, their versions and page-mapped blocks, and the memories and
-// memory suggestions of the course and of every course travel.
+// Lecture notes, their versions and page-mapped blocks, and the memories of
+// the course and of every course travel, with what the AI keeps of them.
 func TestSyncCarriesLectureNotes(t *testing.T) {
 	g := gdrivetest.New(t)
 	token := connect(t, g)
@@ -569,15 +569,14 @@ func TestSyncCarriesLectureNotes(t *testing.T) {
 	course := a.course("통계학")
 	pdf := a.material(course, "week6.txt", "Standard error and sampling, week 6 of the lecture.")
 	for _, m := range []store.Memory{
-		{CourseID: course, Kind: "note_rule", Text: "용어는 영어 병기", Source: "user", Enabled: true},
+		{CourseID: course, Kind: "note_rule", Text: "용어는 영어 병기", Source: "user", Enabled: true, Locked: true},
 		{Kind: "other", Text: "답은 짧게", Source: "chat", Enabled: false},
+		{CourseID: course, Kind: "concept", Concept: "표준오차", Level: "confused", Text: "표본분포와 헷갈림", Source: "exam", Enabled: true,
+			Evidence: []store.MemoryRef{{Kind: "exam", ID: 3, Exam: 2, Label: "2024 기말 3번", At: 9}}},
 	} {
 		if _, err := a.us.AddMemory(ctx, m); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, added, err := a.us.AddSuggestion(ctx, store.MemorySuggestion{CourseID: course, Kind: "exam", Text: "자료 밖도 출제", Source: "transcript", Origin: "1주차.srt"}); err != nil || !added {
-		t.Fatal(added, err)
 	}
 	note, err := a.us.CreateLectureNote(ctx, pdf.ID, 2, "anthropic", "용어는 영어 병기", store.NoteFormatPages, func(tenant.DB, int64) (int64, error) { return 0, nil })
 	if err != nil {
@@ -603,14 +602,59 @@ func TestSyncCarriesLectureNotes(t *testing.T) {
 	if err != nil || fmt.Sprint(got) != fmt.Sprint(blocks) {
 		t.Fatalf("b's blocks: %+v %v", got, err)
 	}
-	if list, err := b.us.Memories(ctx, course); err != nil || len(list) != 1 || list[0].Text != "용어는 영어 병기" || list[0].Kind != "note_rule" || !list[0].Enabled {
+	list, err := b.us.Memories(ctx, course)
+	if err != nil || len(list) != 2 || list[0].Text != "용어는 영어 병기" || list[0].Kind != "note_rule" || !list[0].Enabled || !list[0].Locked {
 		t.Fatalf("b's course memories: %+v %v", list, err)
 	}
-	if list, err := b.us.Memories(ctx, 0); err != nil || len(list) != 1 || list[0].Text != "답은 짧게" || list[0].Source != "chat" || list[0].Enabled {
+	if c := list[1]; c.Concept != "표준오차" || c.Level != "confused" || c.Source != "exam" || c.Locked || len(c.Evidence) != 1 || c.Evidence[0].Label != "2024 기말 3번" || c.Evidence[0].Exam != 2 {
+		t.Fatalf("b's concept: %+v", c)
+	}
+	if list, err := b.us.Memories(ctx, 0); err != nil || len(list) != 1 || list[0].Text != "답은 짧게" || list[0].Source != "chat" || list[0].Enabled || list[0].Locked {
 		t.Fatalf("b's memories for every course: %+v %v", list, err)
 	}
-	if list, err := b.us.Suggestions(ctx, course); err != nil || len(list) != 1 || list[0].Origin != "1주차.srt" {
-		t.Fatalf("b's suggestions: %+v %v", list, err)
+}
+
+// A copy from before the AI kept the memory brings memories the student
+// wrote or accepted: they come locked. The AI keeping the memory goes on
+// from the conversations that came, without reading them.
+func TestPullOfACopyBeforeTheAIKeptTheMemory(t *testing.T) {
+	g := gdrivetest.New(t)
+	token := connect(t, g)
+	ctx := context.Background()
+	a := newDevice(t, "desk-a")
+	course := a.course("통계학")
+	pdf := a.material(course, "week6.txt", "Standard error and sampling, week 6 of the lecture.")
+	if _, err := a.us.AddMemory(ctx, store.Memory{CourseID: course, Kind: "exam", Text: "자료 밖도 출제", Source: "transcript", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := a.us.CreateChatSession(ctx, pdf.ID, 1, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.us.AddChatMessage(ctx, session.ID, store.ChatMessage{Role: "user", Text: "q"}, "q"); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := a.us.AddChatMessage(ctx, session.ID, store.ChatMessage{Role: "assistant", Text: "a"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, column := range []string{"locked", "evidence", "level", "concept"} {
+		if _, err := a.db.Exec(`ALTER TABLE memories DROP COLUMN ` + column); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := a.run(g, token); out != Uploaded {
+		t.Fatalf("a: %s", out)
+	}
+	b := newDevice(t, "desk-b")
+	if out := b.run(g, token); out != Downloaded {
+		t.Fatalf("b: %s", out)
+	}
+	if list, err := b.us.Memories(ctx, course); err != nil || len(list) != 1 || !list[0].Locked || list[0].Source != "transcript" {
+		t.Fatalf("b's memories: %+v %v", list, err)
+	}
+	if st, err := b.us.MemoryState(ctx); err != nil || !st.Auto || st.ChatSeen != answer.ID {
+		t.Fatalf("b's memory state: %+v %v", st, err)
 	}
 }
 
@@ -690,7 +734,7 @@ func TestPullOfACopyWithCourseSettings(t *testing.T) {
 	course := a.course("통계학")
 	other := a.course("운영체제")
 	for _, stmt := range []string{
-		`DROP TABLE memories`, `DROP TABLE memory_suggestions`,
+		`DROP TABLE memories`,
 		`CREATE TABLE course_settings (user_id INTEGER NOT NULL, course_id INTEGER NOT NULL, note_rules TEXT NOT NULL DEFAULT '',
 			updated_at INTEGER NOT NULL, off_material TEXT NOT NULL DEFAULT '', PRIMARY KEY (user_id, course_id))`,
 	} {
@@ -717,7 +761,7 @@ func TestPullOfACopyWithCourseSettings(t *testing.T) {
 	var got []string
 	for _, m := range list {
 		got = append(got, m.Kind+": "+m.Text)
-		if m.Source != "user" || !m.Enabled || m.UpdatedAt != 5 {
+		if m.Source != "user" || !m.Enabled || !m.Locked || m.UpdatedAt != 5 {
 			t.Errorf("memory: %+v", m)
 		}
 	}

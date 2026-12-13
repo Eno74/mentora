@@ -49,6 +49,7 @@ const conversation: ChatDetail = {
     message(12, 'user', '예를 들면?'),
     message(13, 'assistant', answer),
   ],
+  memory: [],
 };
 
 function Panel() {
@@ -158,6 +159,7 @@ describe('the buttons under a message', () => {
             session: session(5, '예를 들어 줘', 2, 11),
             inherited: conversation.messages.slice(0, 2),
             messages: [message(20, 'user', '예를 들어 줘', 5)],
+            memory: [],
           }
         : conversation,
     );
@@ -204,7 +206,12 @@ describe('the buttons under a message', () => {
     const reask = vi.spyOn(api, 'reaskChat').mockResolvedValue(session(6, '예를 들면?', 2, 11));
     vi.mocked(api.chat).mockImplementation(async (id) =>
       id === 6
-        ? { session: session(6, '예를 들면?', 2, 11), inherited: [], messages: [message(30, 'user', '예를 들면?', 6)] }
+        ? {
+            session: session(6, '예를 들면?', 2, 11),
+            inherited: [],
+            messages: [message(30, 'user', '예를 들면?', 6)],
+            memory: [],
+          }
         : conversation,
     );
     const retry = vi.spyOn(api, 'retryChat').mockImplementation(async (_id, _provider, _page, _course, onEvent) => {

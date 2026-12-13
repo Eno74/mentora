@@ -226,8 +226,8 @@ func (s *Service) AddTranscript(ctx context.Context, us *store.UserStore, materi
 	for i, p := range paragraphs {
 		said[i] = p.Text
 	}
-	for _, remark := range offMaterialRemarks(said, transcriptSuggestion) {
-		s.suggest(ctx, us, store.MemorySuggestion{CourseID: t.CourseID, Kind: "exam", Text: remark, Source: "transcript", Origin: t.Name})
+	for _, remark := range offMaterialRemarks(said, transcriptRemarks) {
+		s.noticeMemory(ctx, us, t.CourseID, "transcript", remark)
 	}
 	return t, nil
 }
@@ -366,7 +366,7 @@ func (s *Service) loadTranscriptWork(ctx context.Context, us *store.UserStore, i
 	}
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "materials": listed, "pages": len(w.pages)})
 	w.heading = string(heading)
-	if w.memory, err = s.memory(ctx, us, t.CourseID, "exam"); err != nil {
+	if w.memory, err = s.memory(ctx, us, t.CourseID, "", memoryPromptChars, "exam"); err != nil {
 		return transcriptWork{}, err
 	}
 	if w.memory != "" {
@@ -459,7 +459,7 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 	}
 	out.Model = m.model
 	deadline, timed := ctx.Deadline()
-	suggested := false
+	noticed := false
 	// spent is what the runs since the last save cost; the next save counts
 	// it, so a run whose answer was too long is in the transcript's tokens too.
 	var spent llm.Usage
@@ -507,9 +507,9 @@ func (s *Service) runTranscriptMap(ctx context.Context, job queue.Job) (json.Raw
 			for _, p := range result.Placed {
 				part.Placed = append(part.Placed, store.Placed{Seq: p.Paragraph, Page: p.Page, Kind: p.Kind})
 			}
-			if !suggested && strings.TrimSpace(result.Memory) != "" {
-				suggested = true
-				s.suggest(ctx, us, store.MemorySuggestion{CourseID: w.t.CourseID, Kind: "exam", Text: result.Memory, Source: "transcript", Origin: w.t.Name})
+			if !noticed && strings.TrimSpace(result.Memory) != "" {
+				noticed = true
+				s.noticeMemory(ctx, us, w.t.CourseID, "transcript", result.Memory)
 			}
 		}
 		part.InputTokens, part.OutputTokens = spent.InputTokens, spent.OutputTokens

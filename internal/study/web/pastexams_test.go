@@ -30,7 +30,10 @@ type pastModel struct {
 	// that marks an answer.
 	read  func(task string) any
 	grade func(task string) any
-	other reader
+	// memory answers the AI keeping the memory: the changes it submits (none
+	// when nil).
+	memory func(task string) []map[string]any
+	other  reader
 }
 
 func (m *pastModel) provider(name, key string) (llm.Provider, error) {
@@ -42,6 +45,12 @@ func (m *pastModel) provider(name, key string) (llm.Provider, error) {
 			result = m.read(req.Messages[0].Text)
 		case strings.Contains(req.System, "You mark a university student's answer"):
 			result = m.grade(req.Messages[0].Text)
+		case strings.HasPrefix(req.System, "You keep the memory"):
+			changes := []map[string]any{}
+			if m.memory != nil {
+				changes = m.memory(req.Messages[0].Text)
+			}
+			result = map[string]any{"changes": changes}
 		default:
 			return fallback.Complete(ctx, req)
 		}

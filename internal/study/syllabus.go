@@ -217,7 +217,7 @@ func (s *Service) runSyllabus(ctx context.Context, job queue.Job) (json.RawMessa
 		return nil, &queue.Failure{Code: "context_overflow", Message: "The content does not fit the model's context window."}
 	}
 	heading, _ := json.Marshal(map[string]string{"course": course.Name, "today": in.Today, "file": im.Name})
-	memory, err := s.memory(ctx, us, in.CourseID, "exam", "other")
+	memory, err := s.memory(ctx, us, in.CourseID, "", memoryPromptChars, "exam", "other")
 	if err != nil {
 		return nil, err
 	}
