@@ -7,10 +7,60 @@ import {
   type LectureAction,
   type LectureState,
   lectureReducer,
+  loadLook,
+  openingView,
   pageLabel,
   readingLine,
+  saveSplit,
+  saveView,
 } from './lecture.ts';
 import type { NoteBlock } from './model.ts';
+
+function memoryStore() {
+  const kept = new Map<string, string>();
+  return {
+    kept,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+}
+
+describe('the look kept for every lecture', () => {
+  it('opens on the PDF side by side until something is kept', () => {
+    expect(loadLook(memoryStore())).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('keeps the side and side by side alike for every material', () => {
+    const store = memoryStore();
+    saveView('note', store);
+    saveSplit(false, store);
+    expect(loadLook(store)).toEqual({ view: 'note', split: false });
+    expect(store.kept.size).toBe(2);
+    saveSplit(true, store);
+    saveView('pdf', store);
+    expect(loadLook(store)).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('reads what is not understood as the default', () => {
+    const store = memoryStore();
+    store.setItem('mentora.lecture.view', 'split');
+    store.setItem('mentora.lecture.split', 'yes');
+    expect(loadLook(store)).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('opens a material without a note on the PDF, keeping the note side for the next one', () => {
+    const store = memoryStore();
+    saveView('note', store);
+    expect(openingView(loadLook(store), false)).toBe('pdf');
+    expect(openingView(loadLook(store), true)).toBe('note');
+    expect(loadLook(store).view).toBe('note');
+  });
+
+  it('starts the lecture on the kept side', () => {
+    expect(initialLecture('note').view).toBe('note');
+    expect(initialLecture().view).toBe('pdf');
+  });
+});
 
 // Pages 1 (cover, skipped), 2, 3–4 in one block, 5 in two blocks, 6.
 const blocks: NoteBlock[] = [

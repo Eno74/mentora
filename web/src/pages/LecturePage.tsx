@@ -20,9 +20,13 @@ import {
   type LectureAction,
   type LectureState,
   lectureReducer,
+  loadLook,
   type NotePlace,
+  openingView,
   pageLabel,
   readingLine,
+  saveSplit,
+  saveView,
   scrollsPane,
   type View,
 } from '../lib/lecture.ts';
@@ -162,7 +166,9 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const [provider, setProvider] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [splitWanted, setSplitWanted] = useState(true);
+  // How lectures are shown, the same for every material (see LectureLook): read once as this one opens.
+  const [look] = useState(loadLook);
+  const [splitWanted, setSplitWanted] = useState(look.split);
   const [wide, setWide] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const pdfSide = useRef<HTMLElement>(null);
@@ -213,7 +219,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const split = wide && splitWanted;
   const [state, dispatch] = useReducer(
     (s: LectureState, a: LectureAction) => lectureReducer(blocks, split, s, a),
-    undefined,
+    look.view,
     initialLecture,
   );
 
@@ -313,7 +319,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   }, [loaded, at]);
 
   // Without one, the lecture opens where it was left (kept on the server, so on any device): once the material and
-  // its note are read, the PDF goes back to its page and how far down it, the note to its paragraph.
+  // its note are read, the PDF goes back to its page and how far down it, the note to its paragraph. It opens on the
+  // side kept for every lecture, or the PDF if it has no note.
   const restored = useRef(false);
   const restoredWithin = useRef(0);
   // The PDF's position as last scrolled: the page at the top of its pane and how far down it.
@@ -322,18 +329,26 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   useEffect(() => {
     if (!material || !noteReady || restored.current) return;
     restored.current = true;
+    if (at !== undefined) return;
+    const view = openingView(look, material.notes.length > 0);
     const kept = material.place;
-    if (at !== undefined || !kept) return;
+    if (!kept) {
+      dispatch({ type: 'lead', view });
+      return;
+    }
     pdfTop.current = { page: kept.page, within: kept.within };
     restoredWithin.current = kept.within;
-    if (kept.view === 'split') setSplitWanted(true);
     dispatch({
       type: 'restore',
       page: kept.page,
       place: kept.block >= 0 ? { block: kept.block, paragraph: kept.paragraph } : null,
-      view: kept.view === 'note' ? 'note' : 'pdf',
+      view,
     });
-  }, [material, noteReady, at]);
+  }, [material, noteReady, at, look]);
+
+  // The side kept for every lecture is chosen by the tabs and Tab (see switchTo), and by turning side by side off on
+  // the side that leads; not by a page label or a link opening the PDF. A material without a note keeps nothing.
+  const hasNote = (material?.notes.length ?? 0) > 0;
 
   // The place is kept a few seconds after the reader stops, and at once as the page is hidden or left.
   const reading = useRef({ page: 1, within: 0, block: -1, paragraph: 0, view: 'pdf' as PlaceView });
@@ -414,9 +429,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     (to: View) => {
       if (!split) keepToolFocus();
       dispatch({ type: 'switch', to });
+      if (hasNote) saveView(to);
       if (split) (to === 'pdf' ? pdfSide : noteSide).current?.focus({ preventScroll: true });
     },
-    [split, keepToolFocus],
+    [split, hasNote, keepToolFocus],
   );
 
   // The shortcut. Shift+Tab is left alone, so the focus can still be moved by keyboard; so is Tab in a text field.
@@ -806,6 +822,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onChange={(e) => {
               keepToolFocus();
               setSplitWanted(e.target.checked);
+              saveSplit(e.target.checked);
+              if (!e.target.checked && hasNote) saveView(state.view);
             }}
           />
           <span className="tool-label">나란히 보기</span>
