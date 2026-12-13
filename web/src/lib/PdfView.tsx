@@ -159,8 +159,9 @@ export function PdfView({
   // The page asked for stays at the top until the reader scrolls: the pages change size while the screen settles
   // (side by side or not, the real page shape once the file is read), and the page must not slip meanwhile.
   const pinned = useRef<{ page: number; within: number } | null>(null);
-  // Otherwise the point the reader is at (a page, and how far down it the pane's top is) is kept when pages resize.
-  const anchor = useRef<{ page: number; within: number } | null>(null);
+  // Otherwise the point the reader is at (a page, and how far down it the pane's top is) is kept when pages resize, as
+  // a zoom keeps its point; `height` is the page's height when the point was read.
+  const anchor = useRef<{ page: number; within: number; height: number } | null>(null);
   const place = useCallback(() => {
     const at = pinned.current;
     const target = at && pane.current?.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
@@ -176,9 +177,34 @@ export function PdfView({
     }
     anchor.current =
       top && top.offsetHeight > 0
-        ? { page: Number(top.dataset.page), within: (box.scrollTop - top.offsetTop) / top.offsetHeight }
+        ? {
+            page: Number(top.dataset.page),
+            within: (box.scrollTop - top.offsetTop) / top.offsetHeight,
+            height: top.offsetHeight,
+          }
         : null;
   }, []);
+  // Whether the pages changed size since the reader's point was read.
+  const resized = useCallback(() => {
+    const at = anchor.current;
+    const target = at && pane.current?.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
+    return !!at && !!target && target.offsetHeight !== at.height;
+  }, []);
+  // Puts the place back after the pages changed size (the pane's width, the file's page shape): the page asked for
+  // while it is pinned, else the reader's point.
+  const keep = useCallback(() => {
+    if (pinned.current !== null) {
+      place();
+      readTop();
+      return;
+    }
+    const box = pane.current;
+    const at = anchor.current;
+    const target = at && box?.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
+    if (!box || !at || !target || target.offsetHeight === 0) return; // hidden behind the other tab
+    box.scrollTop = target.offsetTop + at.within * target.offsetHeight;
+    at.height = target.offsetHeight;
+  }, [place, readTop]);
 
   // The zoom on screen, which a gesture changes before the page hears of it; and the scale that fits the pane.
   const shown = useRef<Zoom | undefined>(undefined);
@@ -224,11 +250,12 @@ export function PdfView({
       if (focus && at) {
         box.scrollLeft = col.offsetLeft + focus.across * col.offsetWidth - at.x;
         box.scrollTop = focus.page.offsetTop + focus.within * focus.page.offsetHeight - at.y;
+        readTop();
+      } else {
+        keep();
       }
-      // The pages' own resizing keeps the top where it now is.
-      readTop();
     },
-    [base, focusAt, readTop],
+    [base, focusAt, readTop, keep],
   );
 
   // A zoom asked for from outside (the buttons, the keys) keeps the middle of the pane in place, and lets go of a
@@ -340,15 +367,7 @@ export function PdfView({
     const box = pane.current;
     const first = box?.querySelector('[data-page]');
     if (!box || !first) return;
-    const observer = new ResizeObserver(() => {
-      if (pinned.current !== null) {
-        place();
-        return;
-      }
-      const at = anchor.current;
-      const target = at && box.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
-      if (at && target) box.scrollTop = target.offsetTop + at.within * target.offsetHeight;
-    });
+    const observer = new ResizeObserver(keep);
     observer.observe(first);
     // The reader scrolling (wheel, touch, scrollbar, keys) lets go of the page.
     const release = () => {
@@ -360,17 +379,20 @@ export function PdfView({
       observer.disconnect();
       for (const name of events) box.removeEventListener(name, release);
     };
-  }, [place]);
+  }, [keep]);
 
   const onScroll = () => {
     const box = pane.current;
     if (!box) return;
+    // The browser scrolls the pane itself as its pages change size (keeping the scroll in range as they shrink, or
+    // anchoring it), and that scroll can come before the resize is observed: the place is put back, not read from it.
+    if (pinned.current === null && resized()) keep();
+    else readTop();
     const line = box.scrollTop + box.clientHeight * READ_LINE;
     let current = 1;
     for (const el of box.querySelectorAll<HTMLElement>('[data-page]')) {
       if (el.offsetTop <= line) current = Number(el.dataset.page);
     }
-    readTop();
     const at = anchor.current ?? { page: current, within: 0 };
     onPage(current, { page: at.page, within: Math.min(1, Math.max(0, at.within)) });
   };
