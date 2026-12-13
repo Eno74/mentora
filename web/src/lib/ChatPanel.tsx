@@ -763,15 +763,15 @@ function Message({
               근거 · 원문 {p}쪽
             </button>
           ))}
-          {/* Another material of the course: opened on that page in a new tab, so this lecture stays as it is. */}
+          {/* Another material of the course, opened on that page as a tab of the lecture screen (its own tab if open,
+              of its course's lecture if it moved course). The lecture left keeps its draft and place, kept as any
+              tab switch keeps them. A plain link: Ctrl/⌘-click and a middle click still open a browser tab. */}
           {message.ref_cites.map((r) => (
             <a
               key={`${r.material_id}/${r.page}`}
               className="button chat-ref"
               href={refHref(r)}
-              target="_blank"
-              rel="noopener"
-              title={`${refTitle(r)} · 새 탭에서 열기`}
+              title={`${refTitle(r)} · 자료 탭으로 열기`}
             >
               <Glyph name="file" size={14} />
               <span>{refLabel(r)}</span>

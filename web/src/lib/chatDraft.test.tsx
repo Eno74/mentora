@@ -307,7 +307,7 @@ describe('과목 전체 참고', () => {
     expect(ask).toHaveBeenCalledWith(5, expect.objectContaining({ course: false }), expect.any(Function));
   });
 
-  it('shows the excerpts an answer cites as chips that open the material on that page in a new tab', async () => {
+  it('shows the excerpts an answer cites as chips that open the material on that page in this browser tab', async () => {
     const ref = { material_id: 12, name: '3주차 스택.pdf', page: 5, source: 'note' as const };
     const answer: ChatMessage = {
       ...message(21, 'assistant', `LIFO다 [p.1]. 지난주에도 나왔다 [#12 p.5]. [#99 p.2]`),
@@ -326,7 +326,7 @@ describe('과목 전체 참고', () => {
 
     const chip = screen.getByRole('link', { name: '3주차 스택 p.5' });
     expect(chip.getAttribute('href')).toBe('#/materials/12/5');
-    expect(chip.getAttribute('target')).toBe('_blank');
+    expect(chip.getAttribute('target')).toBeNull();
     expect(chip.getAttribute('title')).toContain('정리 노트 5쪽');
     expect(screen.queryByRole('link', { name: '3주차 스택 p.6' })).toBeNull();
     expect(screen.getByText(/지난주에도 나왔다 \(3주차 스택 p\.5\)\. \(다른 자료 p\.2\)/)).not.toBeNull();
