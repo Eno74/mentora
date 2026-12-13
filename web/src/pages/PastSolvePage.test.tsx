@@ -237,22 +237,17 @@ describe('a sitting', () => {
     expect(quote?.text).toBe('[기출 2023 2학기 중간 1번]\n문맥 교환을 설명하시오.\n\n내 답: 레지스터를 저장한다.');
   });
 
-  it('lets the student mark an essay themselves when there is no key', async () => {
+  it('marks only by comparing or by a model: without a key an essay waits for one, no answer to mark it by', async () => {
     const essay = question({ kind: 'essay', body: '문맥 교환을 설명하시오.', choices: [], instant: false });
     vi.spyOn(api, 'keys').mockResolvedValue([]);
     vi.spyOn(api, 'pastRun').mockResolvedValue(sitting([essay]));
-    vi.spyOn(api, 'pastQuestion').mockResolvedValue(revealed(essay, { answer: '상태를 저장하고 불러온다.' }));
-    const answer = vi.spyOn(api, 'answerPast').mockResolvedValue({
-      attempt: attempt({ answer: '저장', result: 'partial', score: 50, graded_by: 'self' }),
-      question: revealed(essay, { answer: '상태를 저장하고 불러온다.' }),
-    });
+    const answer = vi.spyOn(api, 'answerPast');
     render(<PastRunPage id={2} runId={3} providers={providers} />);
     fireEvent.change(await screen.findByRole('textbox', { name: '답' }), { target: { value: '저장' } });
-    fireEvent.click(screen.getByRole('button', { name: '정답 보기' }));
-    await screen.findByText('상태를 저장하고 불러온다.');
-    fireEvent.click(screen.getByRole('button', { name: '부분 정답' }));
-    await screen.findByText('직접 채점');
-    expect(answer).toHaveBeenCalledWith(1, { run_id: 3, answer: '저장', provider: undefined, self: 'partial' });
+    expect(screen.getByText(/API 키가 있어야 합니다/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '채점' }).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: /직접 채점|정답 보기/ })).toBeNull();
+    expect(answer).not.toHaveBeenCalled();
   });
 
   it('says why a marking by a model failed, in the words of the provider failure', async () => {

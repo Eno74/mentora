@@ -598,10 +598,15 @@ func TestPastExamAnsweringMarkingAndRecord(t *testing.T) {
 	if last := calls[len(calls)-1]; last.MaxTokens <= 0 || last.MaxTokens > 6_000 {
 		t.Errorf("a marking may write %d tokens", last.MaxTokens)
 	}
-	// Without a model the student marks it themselves.
-	if self := answer(4, map[string]any{"answer": "State is saved and loaded.", "self": "correct"}); self.Attempt.Result != "correct" || self.Attempt.GradedBy != "self" {
-		t.Errorf("self-marked: %+v", self.Attempt)
+	// The student says the model's mark is wrong: theirs is kept.
+	if self := expect[pastAttemptView](t, p.alice.do(http.MethodPatch, fmt.Sprintf("/api/past-attempts/%d", essay.Attempt.ID), map[string]string{"result": "correct"}),
+		http.StatusOK); self.Result != "correct" || self.GradedBy != "self" {
+		t.Errorf("marked again by the student: %+v", self)
 	}
+	// An answer is only marked by comparing or by a model: a mark the
+	// student gives with it is refused.
+	refused(t, "an essay marked by the student with the answer", p.alice.pastAnswer(questions[4].ID, map[string]any{"run_id": run.ID, "answer": "x", "self": "correct"}),
+		http.StatusBadRequest, "invalid_request")
 
 	// The exam gives no answer for the first question: the model gets the
 	// pages of the course a search finds, writes the answer, and it is kept.
@@ -626,7 +631,7 @@ func TestPastExamAnsweringMarkingAndRecord(t *testing.T) {
 	if again := answer(0, map[string]any{"answer": "nothing", "provider": "deepseek"}); again.Attempt.Result != "correct" || !again.Attempt.Estimated {
 		t.Errorf("marked against the estimate: %+v", again.Attempt)
 	}
-	refused(t, "an answer that is too long", p.alice.pastAnswer(questions[4].ID, map[string]any{"run_id": run.ID, "answer": strings.Repeat("a", 6_001), "self": "wrong"}),
+	refused(t, "an answer that is too long", p.alice.pastAnswer(questions[4].ID, map[string]any{"run_id": run.ID, "answer": strings.Repeat("a", 6_001), "provider": "deepseek"}),
 		http.StatusBadRequest, "answer_too_long")
 
 	// The pages of the course a question is about, without a model.
@@ -647,7 +652,8 @@ func TestPastExamAnsweringMarkingAndRecord(t *testing.T) {
 	}
 	// A wrong answer puts a question among the wrong ones, with that answer.
 	answer(1, map[string]any{"answer": "X"})
-	answer(4, map[string]any{"answer": "No idea.", "self": "partial"})
+	p.model.grade = func(string) any { return graded{"partial", 40, "Half of it.", ""} }
+	answer(4, map[string]any{"answer": "No idea.", "provider": "deepseek"})
 	wrongOnes := expect[struct {
 		Items []struct {
 			Question pastSolveQuestion `json:"question"`
@@ -848,8 +854,8 @@ func TestIsolationPastExams(t *testing.T) {
 		{"change alice's question", http.MethodPut, fmt.Sprintf("/api/past-questions/%d", q), map[string]any{"kind": "short", "body": "changed"}},
 		{"delete alice's question", http.MethodDelete, fmt.Sprintf("/api/past-questions/%d", q), nil},
 		{"find pages for alice's question", http.MethodGet, fmt.Sprintf("/api/past-questions/%d/refs", q), nil},
-		{"answer alice's question in her sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", q), map[string]any{"run_id": run.ID, "answer": "x", "self": "correct"}},
-		{"answer alice's question in his sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", q), map[string]any{"run_id": bobRun.ID, "answer": "x", "self": "correct"}},
+		{"answer alice's question in her sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", q), map[string]any{"run_id": run.ID, "answer": "x", "provider": "deepseek"}},
+		{"answer alice's question in his sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", q), map[string]any{"run_id": bobRun.ID, "answer": "x", "provider": "deepseek"}},
 		{"answer his question in alice's sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", bobQuestion.ID), map[string]any{"run_id": run.ID, "answer": "O"}},
 		{"mark alice's answer again", http.MethodPatch, fmt.Sprintf("/api/past-attempts/%d", attempt.ID), map[string]string{"result": "correct"}},
 	}

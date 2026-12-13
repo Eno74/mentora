@@ -604,46 +604,27 @@ function QuestionCard({
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // Answering again a question already answered; and the answer shown to mark one's own answer by.
+  // Answering again a question already answered.
   const [again, setAgain] = useState(false);
-  const [shown, setShown] = useState<PastQuestion | null>(null);
   const [provider, setProvider] = usePastProvider(keys);
   const providerLabel = (name: string) => providers.find((p) => p.name === name)?.label ?? name;
   const marked = attempt !== null && !again;
+  const byModel = !question.instant;
+  // A model marks what cannot be compared: without a key it cannot be marked.
+  const markable = !byModel || provider !== '';
 
-  const send = async (extra: { self?: PastResult; model?: boolean }) => {
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!markable) return;
     setBusy(true);
     setError('');
     try {
-      const out = await api.answerPast(question.id, {
-        run_id: runId,
-        answer: value,
-        provider: extra.self ? undefined : provider || undefined,
-        ...extra,
-      });
+      const out = await api.answerPast(question.id, { run_id: runId, answer: value, provider: provider || undefined });
       onAnswered(out.attempt, out.question);
       onDraft?.('');
       setAgain(false);
-      setShown(null);
     } catch (failure) {
       setError(modelProblemText(failure));
-    } finally {
-      setBusy(false);
-    }
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (question.instant || provider) void send({});
-    else void reveal();
-  };
-  // Without a key, what a model would mark is marked by the student: the answer is shown first.
-  const reveal = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      setShown(await api.pastQuestion(question.id));
-    } catch (failure) {
-      setError(problemText(failure));
     } finally {
       setBusy(false);
     }
@@ -661,7 +642,6 @@ function QuestionCard({
     }
   };
 
-  const byModel = !question.instant;
   return (
     <section className="card past-question" aria-label={`${question.number || question.position}번 문항`}>
       <QuestionBody question={question} beside={beside} />
@@ -740,61 +720,39 @@ function QuestionCard({
           </div>
         </>
       ) : (
-        <form className="past-answer-form" onSubmit={submit}>
-          <AnswerInput question={question} value={value} disabled={busy || shown !== null} onChange={setValue} />
-          {shown !== null ? (
-            <div className="past-result">
-              <AnswerBlock question={shown} />
-              <p className="muted">정답과 견주어 직접 채점하세요.</p>
-              <div className="actions">
-                {(['correct', 'partial', 'wrong'] as const).map((result) => (
-                  <button
-                    key={result}
-                    type="button"
-                    className="button"
-                    disabled={busy}
-                    onClick={() => void send({ self: result })}
-                  >
-                    {resultText(result)}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <>
-              {byModel && keys.length > 0 && (
-                <p className="muted help">
-                  {question.has_answer
-                    ? '이 문항은 AI가 채점합니다(내 API 키, 답 하나에 한 번 호출).'
-                    : '자료에 정답이 없는 문항입니다. AI가 수업자료를 참고해 모범 답안을 쓰고 채점하며, 결과에 ‘추정’으로 표시됩니다.'}
-                </p>
-              )}
-              {byModel && keys.length === 0 && (
-                <p className="muted help">
-                  AI 채점은 API 키가 있어야 합니다. 정답을 보고 직접 채점하거나{' '}
-                  <a href="#/settings">설정에서 키를 저장</a>하세요.
-                </p>
-              )}
-              {error && <p className="error">{error}</p>}
-              <div className="actions past-next">
-                {byModel && keys.length > 1 && (
-                  <ProviderPick
-                    keys={keys}
-                    value={provider}
-                    providerLabel={providerLabel}
-                    onChange={setProvider}
-                    label="채점 모델"
-                  />
-                )}
-                <button type="button" className="button button-quiet" disabled={busy} onClick={() => void reveal()}>
-                  정답 보고 직접 채점
-                </button>
-                <button type="submit" className="button button-primary" disabled={busy || value.trim() === ''}>
-                  {busy ? '채점 중…' : byModel && !provider ? '정답 보기' : '채점'}
-                </button>
-              </div>
-            </>
+        <form className="past-answer-form" onSubmit={(event) => void submit(event)}>
+          <AnswerInput question={question} value={value} disabled={busy} onChange={setValue} />
+          {byModel && keys.length > 0 && (
+            <p className="muted help">
+              {question.has_answer
+                ? '이 문항은 AI가 채점합니다(내 API 키, 답 하나에 한 번 호출).'
+                : '자료에 정답이 없는 문항입니다. AI가 수업자료를 참고해 모범 답안을 쓰고 채점하며, 결과에 ‘추정’으로 표시됩니다.'}
+            </p>
           )}
+          {byModel && keys.length === 0 && (
+            <p className="muted help">
+              이 문항은 AI가 채점해서 API 키가 있어야 합니다. <a href="#/settings">설정에서 키를 저장</a>하세요.
+            </p>
+          )}
+          {error && <p className="error">{error}</p>}
+          <div className="actions past-next">
+            {byModel && keys.length > 1 && (
+              <ProviderPick
+                keys={keys}
+                value={provider}
+                providerLabel={providerLabel}
+                onChange={setProvider}
+                label="채점 모델"
+              />
+            )}
+            <button
+              type="submit"
+              className="button button-primary"
+              disabled={busy || value.trim() === '' || !markable}
+            >
+              {busy ? '채점 중…' : '채점'}
+            </button>
+          </div>
         </form>
       )}
     </section>
