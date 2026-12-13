@@ -137,6 +137,14 @@ const glyphs = {
   ),
   back: <path d="M15.5 10h-11M9 5.5 4.5 10 9 14.5" />,
   menu: <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />,
+  /** More of an item: the menu of what can be done to it. */
+  more: (
+    <g fill="currentColor">
+      <circle cx="4.5" cy="10" r="1" />
+      <circle cx="10" cy="10" r="1" />
+      <circle cx="15.5" cy="10" r="1" />
+    </g>
+  ),
   panelLeft: (
     <>
       <rect x="3" y="4" width="14" height="12" rx="2.5" />

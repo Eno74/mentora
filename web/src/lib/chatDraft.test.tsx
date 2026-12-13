@@ -174,7 +174,6 @@ describe('the tutor draft', () => {
     expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '세션 트리' }));
     fireEvent.click(screen.getByRole('button', { name: '예전 대화' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '세션 열기' }));
     expect(await screen.findByRole('heading', { name: '예전 대화' })).not.toBeNull();
     type('이어서 질문');
     first.unmount();
@@ -182,6 +181,31 @@ describe('the tutor draft', () => {
     render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '예전 대화' })).not.toBeNull();
     expect(box().value).toBe('이어서 질문');
+  });
+
+  it('stays in the box when a node of the session tree opens another session, and the tree closes', async () => {
+    vi.mocked(api.chats).mockResolvedValue([session(2, '최근 대화'), session(1, '예전 대화')]);
+    vi.spyOn(api, 'chat').mockImplementation(async (id) => ({
+      session: session(id, id === 1 ? '예전 대화' : '최근 대화'),
+      inherited: [],
+      messages: [],
+    }));
+    render(<Lecture materialId={7} />);
+    expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
+    type('쓰다 만 질문');
+    fireEvent.click(screen.getByRole('button', { name: '질문하기' }));
+    fireEvent.click(screen.getByRole('button', { name: '세션 트리' }));
+    expect(screen.getByRole('button', { name: '최근 대화' }).getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: '예전 대화' }).getAttribute('aria-current')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '예전 대화' }));
+    expect(await screen.findByRole('heading', { name: '예전 대화' })).not.toBeNull();
+    expect(screen.queryByRole('heading', { name: '세션 트리' })).toBeNull();
+    expect(box().value).toBe('쓰다 만 질문');
+    expect(chip()).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '세션 트리' }));
+    expect(screen.getByRole('button', { name: '예전 대화' }).getAttribute('aria-current')).toBe('true');
   });
 
   it('keeps a reply quote above the box, folded or reloaded, until its × takes it away', async () => {

@@ -596,11 +596,11 @@ function Message({
 }
 
 const COLUMN = 140;
-const ROW = 92;
+const ROW = 132;
 
 /**
- * The session tree of a material, top to bottom; each node opens a menu and shows the page its session was started
- * on, which opens that page.
+ * The session tree of a material, top to bottom. A node (its dot and its title, one button) opens its session; the ⋯
+ * beside it opens a menu (rename, fold, delete), and the page its session was started on opens that page.
  */
 export function SessionTree({
   sessions,
@@ -650,19 +650,11 @@ export function SessionTree({
       ) : (
         <div className="chat-tree" style={{ width, height }}>
           <svg width={width} height={height} aria-hidden="true">
+            {/* The bend runs just above the child's dot, below the titles and pages of the row above. */}
             {layout.edges.map(({ from, to }) => (
               <path
                 key={to.session.id}
-                d={`M${centre(from.x)} ${dot(from.depth)} V${dot(from.depth) + ROW / 2} H${centre(to.x)} V${dot(to.depth)}`}
-              />
-            ))}
-            {layout.nodes.map((n) => (
-              <circle
-                key={n.session.id}
-                cx={centre(n.x)}
-                cy={dot(n.depth)}
-                r={7}
-                className={n.session.id === currentId ? 'chat-tree-current' : undefined}
+                d={`M${centre(from.x)} ${dot(from.depth)} V${dot(to.depth) - 18} H${centre(to.x)} V${dot(to.depth)}`}
               />
             ))}
           </svg>
@@ -672,8 +664,8 @@ export function SessionTree({
             return (
               <div
                 key={s.id}
-                className="chat-node"
-                style={{ left: n.x * COLUMN, top: n.depth * ROW + 24, width: COLUMN }}
+                className={isCurrent ? 'chat-node chat-node-current' : 'chat-node'}
+                style={{ left: n.x * COLUMN, top: n.depth * ROW, width: COLUMN }}
               >
                 {renaming?.id === s.id ? (
                   <form
@@ -684,6 +676,7 @@ export function SessionTree({
                       void act(() => api.updateChat(s.id, { title }));
                     }}
                   >
+                    <span className="chat-node-dot" aria-hidden="true" />
                     <input
                       aria-label="세션 이름"
                       value={renaming.title}
@@ -700,16 +693,19 @@ export function SessionTree({
                     />
                   </form>
                 ) : (
+                  // The dot sits on the lines of the tree (its centre at dot()), so the dot and the title are one target.
                   <button
                     type="button"
-                    className={isCurrent ? 'button button-primary chat-node-label' : 'button chat-node-label'}
-                    aria-haspopup="menu"
-                    aria-expanded={menu === s.id}
+                    className="chat-node-open"
+                    aria-current={isCurrent ? 'true' : undefined}
                     title={s.title}
-                    onClick={() => setMenu(menu === s.id ? null : s.id)}
+                    onClick={() => onOpen(s.id)}
                   >
-                    {s.title}
-                    {n.hidden > 0 && ` +${n.hidden}`}
+                    <span className="chat-node-dot" aria-hidden="true" />
+                    <span className="chat-node-label">
+                      {s.title}
+                      {n.hidden > 0 && ` +${n.hidden}`}
+                    </span>
                   </button>
                 )}
                 <span className="chat-node-meta">
@@ -721,13 +717,25 @@ export function SessionTree({
                   >
                     {`p.${s.start_page}`}
                   </button>
-                  {isCurrent && <span className="chat-node-note">현재 세션</span>}
+                  <button
+                    type="button"
+                    className="chat-node-more"
+                    aria-label={`${s.title} 메뉴`}
+                    title="이름 바꾸기·접기·지우기"
+                    aria-haspopup="menu"
+                    aria-expanded={menu === s.id}
+                    onClick={() => setMenu(menu === s.id ? null : s.id)}
+                  >
+                    <Glyph name="more" size={16} />
+                  </button>
+                  {isCurrent && (
+                    <span className="chat-node-note" title="지금 대화창에 열린 세션">
+                      현재
+                    </span>
+                  )}
                 </span>
                 {menu === s.id && (
                   <div className="chat-menu" role="menu" ref={menuBox}>
-                    <button type="button" role="menuitem" className="button button-quiet" onClick={() => onOpen(s.id)}>
-                      세션 열기
-                    </button>
                     <button
                       type="button"
                       role="menuitem"

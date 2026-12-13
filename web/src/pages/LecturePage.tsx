@@ -438,12 +438,13 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     [split, hasNote, keepToolFocus],
   );
 
-  // The shortcut. Shift+Tab is left alone, so the focus can still be moved by keyboard; so is Tab in a text field.
+  // The shortcut. Shift+Tab is left alone, so the focus can still be moved by keyboard; so is Tab in a text field and
+  // in the side panel's content, where Tab walks its controls (the session tree's nodes, the answers' buttons).
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], .panel-body')) return;
       event.preventDefault();
       switchTo(state.view === 'pdf' ? 'note' : 'pdf');
     };
