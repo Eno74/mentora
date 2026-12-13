@@ -17,12 +17,15 @@ import { loadLook, saveSplit, type View } from '../lib/lecture.ts';
 import { LectureTools } from '../lib/LectureTools.tsx';
 import { MaterialTabs, pastTabName } from '../lib/MaterialTabs.tsx';
 import type { MenuItem } from '../lib/Menu.tsx';
-import { problemText } from '../lib/messages.ts';
+import { failureText, problemText } from '../lib/messages.ts';
+import { predictPlanText } from '../lib/PastPredict.tsx';
+import { usePastProvider } from '../lib/ProviderPick.tsx';
 import type {
   ChatRef,
   Config,
   DraftAttachment,
   MaterialDetail,
+  PastExam,
   PastExamDetail,
   PastFile,
   PastRegion,
@@ -68,6 +71,8 @@ const PANEL_CLOSED_KEY = 'mentora.past.panelClosed';
 const PANEL_TAB_KEY = 'mentora.past.panelTab';
 /** The side open as a tab where they are not side by side. */
 const VIEW_KEY = 'mentora.past.view';
+/** How often a set of expected questions being written is looked at. */
+const WRITING_POLL_MS = 2000;
 
 const windowWidth = () => document.documentElement.clientWidth;
 
@@ -133,6 +138,27 @@ export function PastTabPage({
   useEffect(() => {
     if (courseId !== 0) setShellCourse(courseId);
   }, [courseId, setShellCourse]);
+  // A set of expected questions being written is looked at until it has its questions, with the page open or not.
+  const writing =
+    detail !== null &&
+    detail.questions.length === 0 &&
+    (detail.exam.waiting > 0 || detail.exam.job?.status === 'queued' || detail.exam.job?.status === 'running');
+  useEffect(() => {
+    if (!writing) return;
+    const timer = window.setInterval(() => {
+      api.pastExam(examId).then(setDetail, () => {});
+    }, WRITING_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [writing, examId]);
+  const [provider] = usePastProvider(keys);
+  const writeAgain = async () => {
+    try {
+      await api.extractPastExam(examId, provider);
+      setDetail(await api.pastExam(examId));
+    } catch (failure) {
+      setError(problemText(failure));
+    }
+  };
   const course = shellCourse?.id === courseId ? shellCourse : null;
 
   // The sitting: the one the address names (#/past/5/21), else the tab's own, else a new one of the set. One the tab
@@ -428,11 +454,13 @@ export function PastTabPage({
   }
 
   const { exam } = detail;
+  // A set of expected questions has no original: its questions take the tab.
+  const generated = exam.origin === 'generated';
   const pages = pageCount(exam.files);
   const isPdf = exam.files.length > 0 && exam.files.every((f) => f.kind === 'pdf');
   const isText = exam.files.some((f) => f.kind === 'text');
-  const showOriginal = split || view === 'pdf';
-  const showSolve = split || view === 'note';
+  const showOriginal = !generated && (split || view === 'pdf');
+  const showSolve = generated || split || view === 'note';
   const toolsIn: View = showOriginal ? 'pdf' : 'note';
   const switchTo = (to: View) => {
     setView(to);
@@ -579,7 +607,7 @@ export function PastTabPage({
         )}
         {error && <p className="error">{error}</p>}
         <div
-          className={split ? 'lecture lecture-split-view' : 'lecture'}
+          className={split && !generated ? 'lecture lecture-split-view' : 'lecture'}
           ref={area}
           style={{ '--split': splitShare } as CSSProperties}
         >
@@ -620,13 +648,15 @@ export function PastTabPage({
               />
             </div>
           </section>
-          {split && splitBar}
+          {split && !generated && splitBar}
           <section className="card lecture-side lecture-note" hidden={!showSolve} aria-label="문제 풀이">
             <div className="lecture-side-top">
               <div className="lecture-side-head">
                 <h2>문제 풀이</h2>
-                <span className="muted lecture-side-name">{exam.label}</span>
-                {toolsIn === 'note' ? (
+                <span className="muted lecture-side-name">
+                  {generated && <span className="badge badge-predict">예상</span>} {generated ? exam.name : exam.label}
+                </span>
+                {toolsIn === 'note' && !generated ? (
                   tools
                 ) : (
                   <div className="lecture-tools note-tools">
@@ -653,7 +683,9 @@ export function PastTabPage({
                   setTab((t) => (t.solveTop === top ? t : { ...t, solveTop: top }));
                 }}
               >
-                {questionCount === 0 ? (
+                {questionCount === 0 && generated ? (
+                  <PredictProgress exam={exam} canWrite={keys.length > 0} onWriteAgain={() => void writeAgain()} />
+                ) : questionCount === 0 ? (
                   <p className="muted">
                     아직 문항이 없습니다. <a href={`#/courses/${courseId}/past/${examId}`}>검토 화면</a>에서 문제를
                     추출하세요.
@@ -755,6 +787,37 @@ export function PastTabPage({
             />
           )}
         </SidePanel>
+      )}
+    </div>
+  );
+}
+
+/** Where a set of expected questions is while it has none: waiting, being written, or failed, with "다시 만들기". */
+function PredictProgress({
+  exam,
+  canWrite,
+  onWriteAgain,
+}: {
+  exam: PastExam;
+  canWrite: boolean;
+  onWriteAgain: () => void;
+}) {
+  const job = exam.job;
+  const failed = exam.waiting === 0 && (job?.status === 'failed' || job?.status === 'done');
+  return (
+    <div className="card predict-progress" role="status">
+      {exam.plan && <p className="muted">{predictPlanText(exam.plan)}</p>}
+      {exam.waiting > 0 && <p>예상 문제를 만들 차례를 기다리는 중입니다({exam.waiting}번째).</p>}
+      {exam.waiting === 0 && (job?.status === 'queued' || job?.status === 'running') && (
+        <p>예상 문제를 만드는 중입니다. 기출과 범위 자료를 읽고 문항마다 근거와 모범 답안을 씁니다.</p>
+      )}
+      {!failed && <p className="muted">이 탭을 닫거나 다른 페이지로 가도 서버에서 계속 만듭니다.</p>}
+      {failed && job?.status === 'failed' && <p className="error">만들기 실패: {failureText(job)}</p>}
+      {failed && job?.status === 'done' && <p className="muted">문항을 만들지 못했습니다.</p>}
+      {failed && canWrite && (
+        <button type="button" className="button button-primary" onClick={onWriteAgain}>
+          다시 만들기
+        </button>
       )}
     </div>
   );

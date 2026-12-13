@@ -509,11 +509,15 @@ func (s *Service) DeletePastQuestion(ctx context.Context, us *store.UserStore, i
 // reads the set anew and what it finds takes the place of the questions the
 // set had, but for those the student changed or wrote (ReplacePastQuestions).
 // With question (not 0), only that question of the set is read again, in its
-// place.
+// place. A generated set is written again as it was asked for
+// (pastexam_predict.go), as a whole.
 func (s *Service) StartPastExtract(ctx context.Context, us *store.UserStore, examID int64, provider string, question int64) (store.PastExam, error) {
 	exam, err := us.PastExam(ctx, examID)
 	if err != nil {
 		return store.PastExam{}, storeError(err)
+	}
+	if exam.Origin == store.PastGenerated && question != 0 {
+		return store.PastExam{}, problem(http.StatusBadRequest, "invalid_request", "A written question is not written again alone. Write the set again.")
 	}
 	if question != 0 {
 		_, owner, err := us.PastQuestion(ctx, question)
@@ -564,8 +568,12 @@ func PastNeedsPictures(exam store.PastExam) bool {
 }
 
 // PastLabel is how a set is called where its name alone says too little:
-// "2023 2학기 중간", with its name when it has no year or kind.
+// "2023 2학기 중간", with its name when it has no year or kind; a generated
+// set is its name marked as expected: "예상 기말 · 3~7주".
 func PastLabel(e store.PastExam) string {
+	if e.Origin == store.PastGenerated {
+		return "예상 " + e.Name
+	}
 	var parts []string
 	if e.Year != 0 {
 		parts = append(parts, fmt.Sprint(e.Year))

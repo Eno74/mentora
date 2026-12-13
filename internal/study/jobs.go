@@ -125,6 +125,7 @@ func (s *Service) Handlers() map[string]queue.Handler {
 	s.lmsHandlers(handlers)
 	handlers[InboxSort.Name] = s.runInboxSort
 	handlers[PastExam.Name] = s.runPastExam
+	handlers[PastPredict.Name] = s.runPastPredict
 	for name, h := range handlers {
 		handlers[name] = s.watchKey(s.startsWaiting(h))
 	}

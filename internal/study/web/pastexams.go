@@ -25,6 +25,7 @@ func (s *Server) pastExamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/courses/{id}/past-exams", s.authed(s.listPastExams))
 	mux.HandleFunc("POST /api/courses/{id}/past-exams", s.authed(s.uploadPastExam))
 	mux.HandleFunc("POST /api/courses/{id}/past-exams/text", s.authed(s.pastePastExam))
+	mux.HandleFunc("POST /api/courses/{id}/past-predict", s.authed(s.predictPastExam))
 	mux.HandleFunc("GET /api/courses/{id}/past-wrong", s.authed(s.listPastWrong))
 	mux.HandleFunc("POST /api/courses/{id}/past-runs", s.authed(s.startPastRun))
 	mux.HandleFunc("GET /api/past-runs/{id}", s.authed(s.getPastRun))
@@ -96,12 +97,18 @@ type pastExamView struct {
 	Correct   int          `json:"correct"`
 	Wrong     int          `json:"wrong"`
 	Job       *pastJobView `json:"job"`
+	// Plan is what the student asked of a generated set (study.PredictPlan);
+	// absent for one uploaded or pasted.
+	Plan json.RawMessage `json:"plan,omitempty"`
 }
 
 func viewPastExam(e store.PastExam) pastExamView {
 	v := pastExamView{ID: e.ID, CourseID: e.CourseID, Name: e.Name, Label: study.PastLabel(e), Year: e.Year, Term: e.Term, Kind: e.Kind,
 		Origin: e.Origin, Credit: e.Credit, CreatedAt: e.CreatedAt, Files: make([]pastFileView, len(e.Files)), Questions: e.Questions,
 		Pictures: study.PastNeedsPictures(e), Waiting: e.Waiting, WaitQuestion: e.WaitQuestion}
+	if e.Plan != "" && json.Valid([]byte(e.Plan)) {
+		v.Plan = json.RawMessage(e.Plan)
+	}
 	for i, f := range e.Files {
 		v.Files[i] = pastFileView{f.ID, f.Name, f.Kind, f.MediaType, f.Pages, f.Size}
 	}
@@ -155,7 +162,11 @@ type pastQuestionView struct {
 	Figures  []pastRegionView `json:"figures"`
 	LineFrom int              `json:"line_from"`
 	LineTo   int              `json:"line_to"`
-	Edited   bool             `json:"edited"`
+	// Refs are the pages of the course's materials a written question is
+	// based on, Similar the past questions it is most like.
+	Refs    []chatRefView       `json:"refs"`
+	Similar []store.PastSimilar `json:"similar"`
+	Edited  bool                `json:"edited"`
 	// HasAnswer: the exam gives an answer. Instant: an answer to it is marked
 	// at once by comparing, without a model.
 	HasAnswer   bool   `json:"has_answer"`
@@ -169,7 +180,10 @@ type pastQuestionView struct {
 func viewPastQuestion(q store.PastQuestion, reveal bool) pastQuestionView {
 	v := pastQuestionView{ID: q.ID, ExamID: q.ExamID, Position: q.Position, Number: q.Number, Kind: q.Kind, Topic: q.Topic, Points: q.Points,
 		Body: q.Body, Choices: q.Choices, Regions: q.Regions, Figures: q.Figures, LineFrom: q.LineFrom, LineTo: q.LineTo, Edited: q.Edited,
-		HasAnswer: strings.TrimSpace(q.Answer) != "", Instant: study.PastInstant(q), Revealed: reveal}
+		HasAnswer: strings.TrimSpace(q.Answer) != "", Instant: study.PastInstant(q), Revealed: reveal, Refs: viewChatRefs(q.Refs), Similar: q.Similar}
+	if v.Similar == nil {
+		v.Similar = []store.PastSimilar{}
+	}
 	if v.Choices == nil {
 		v.Choices = []string{}
 	}
@@ -272,6 +286,40 @@ func (s *Server) listPastExams(w http.ResponseWriter, r *http.Request, a account
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// predictPastExam makes a set of expected questions for the coming exam and
+// puts it in the student's line, where it is written with their key: at once
+// when its turn has come, else later (Waiting), with the page open or not.
+func (s *Server) predictPastExam(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Provider    string         `json:"provider"`
+		Kind        string         `json:"kind"`
+		Weeks       []int          `json:"weeks"`
+		MaterialIDs []int64        `json:"material_ids"`
+		Count       int            `json:"count"`
+		Mix         map[string]int `json:"mix"`
+		Difficulty  string         `json:"difficulty"`
+		Weak        bool           `json:"weak"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if ok, wait := s.pastLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
+		tooMany(w, wait)
+		return
+	}
+	exam, err := s.svc.PredictPastExam(r.Context(), a.us, id, study.PredictInput{Provider: in.Provider, Kind: in.Kind, Weeks: in.Weeks,
+		MaterialIDs: in.MaterialIDs, Count: in.Count, Weights: in.Mix, Difficulty: in.Difficulty, Weak: in.Weak})
+	if err != nil {
+		fail(w, "start expected questions", err)
+		return
+	}
+	s.writePastExamJob(w, r, a, http.StatusAccepted, exam)
 }
 
 // pastMeta reads what the student says of a set from form fields or JSON.
@@ -697,6 +745,8 @@ type pastSolveQuestion struct {
 	pastQuestionView
 	ExamLabel string `json:"exam_label"`
 	ExamName  string `json:"exam_name"`
+	// ExamOrigin is how its set came: upload, paste or generated ("예상").
+	ExamOrigin string `json:"exam_origin"`
 	// Files are the sources of its set, for the page to draw its areas from.
 	Files []pastFileView `json:"files"`
 	// Lines are its lines of a text source, as they are in it.
@@ -741,7 +791,8 @@ func (s *Server) getPastRun(w http.ResponseWriter, r *http.Request, a account) {
 }
 
 func solveQuestion(q store.PastQuestion, exam store.PastExam, reveal bool) pastSolveQuestion {
-	v := pastSolveQuestion{pastQuestionView: viewPastQuestion(q, reveal), ExamLabel: study.PastLabel(exam), ExamName: exam.Name, Files: []pastFileView{}}
+	v := pastSolveQuestion{pastQuestionView: viewPastQuestion(q, reveal), ExamLabel: study.PastLabel(exam), ExamName: exam.Name, ExamOrigin: exam.Origin,
+		Files: []pastFileView{}}
 	for _, f := range exam.Files {
 		v.Files = append(v.Files, pastFileView{f.ID, f.Name, f.Kind, f.MediaType, f.Pages, f.Size})
 		if f.Kind == "text" && q.LineFrom > 0 {

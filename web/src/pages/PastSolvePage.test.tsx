@@ -50,6 +50,9 @@ function question(over: Partial<PastSolveQuestion>): PastSolveQuestion {
     est_answer: '',
     exam_label: '2023 2학기 중간',
     exam_name: 'os.pdf',
+    exam_origin: 'upload',
+    refs: [],
+    similar: [],
     files: [],
     lines: '',
     ...over,
@@ -407,7 +410,7 @@ describe('the past exams of the exam page', () => {
     const extract = vi
       .spyOn(api, 'extractPastExam')
       .mockResolvedValue(overview.exams[1] as PastOverview['exams'][number]);
-    render(<PastExamSection courseId={2} keys={[key]} providerLabel={(name) => name} />);
+    render(<PastExamSection courseId={2} course={null} keys={[key]} providerLabel={(name) => name} />);
 
     expect(await screen.findByText('세트 2개 · 문항 12개')).toBeTruthy();
     expect(screen.getByText('정답률 75% (6/8)')).toBeTruthy();
@@ -433,7 +436,7 @@ describe('the past exams of the exam page', () => {
 
   it('asks for a key before a set can be read', async () => {
     vi.spyOn(api, 'pastExams').mockResolvedValue(overview);
-    render(<PastExamSection courseId={2} keys={[]} providerLabel={(name) => name} />);
+    render(<PastExamSection courseId={2} course={null} keys={[]} providerLabel={(name) => name} />);
     expect(await screen.findByRole('link', { name: '설정에서 키 저장하기' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '문제 추출' })).toBeNull();
   });
@@ -464,7 +467,7 @@ describe('the past exams of the exam page', () => {
     vi.spyOn(api, 'pastExams').mockResolvedValue({ ...overview, exams: [...overview.exams, waiting, running, failed] });
     const stop = vi.spyOn(api, 'stopPastExtract').mockResolvedValue({ ...waiting, waiting: 0 });
     const extract = vi.spyOn(api, 'extractPastExam').mockResolvedValue(unread);
-    render(<PastExamSection courseId={2} keys={[key]} providerLabel={(name) => name} />);
+    render(<PastExamSection courseId={2} course={null} keys={[key]} providerLabel={(name) => name} />);
 
     expect(await screen.findByText('추출 대기 2번째')).toBeTruthy();
     expect(screen.getByText('추출 중')).toBeTruthy();
@@ -496,7 +499,7 @@ describe('the past exams of the exam page', () => {
     const extract = vi
       .spyOn(api, 'extractPastExam')
       .mockImplementation(async (id) => ({ ...base, id, waiting: id - 19 }));
-    render(<PastExamSection courseId={2} keys={[key]} providerLabel={(name) => name} />);
+    render(<PastExamSection courseId={2} course={null} keys={[key]} providerLabel={(name) => name} />);
     fireEvent.click(await screen.findByRole('button', { name: '기출 올리기' }));
 
     const files = [

@@ -33,7 +33,9 @@ type pastModel struct {
 	// memory answers the AI keeping the memory: the changes it submits (none
 	// when nil).
 	memory func(task string) []map[string]any
-	other  reader
+	// predict answers a run that writes expected questions.
+	predict func(task string) any
+	other   reader
 }
 
 func (m *pastModel) provider(name, key string) (llm.Provider, error) {
@@ -51,6 +53,8 @@ func (m *pastModel) provider(name, key string) (llm.Provider, error) {
 				changes = m.memory(req.Messages[0].Text)
 			}
 			result = map[string]any{"changes": changes}
+		case strings.Contains(req.System, "You write practice questions"):
+			result = m.predict(req.Messages[0].Text)
 		default:
 			return fallback.Complete(ctx, req)
 		}

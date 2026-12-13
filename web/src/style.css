@@ -5716,6 +5716,11 @@ a.chat-model {
   align-items: start;
 }
 
+/* A question with no original beside it (one written, "예상") takes the width. */
+.past-compare:not(:has(> .past-original)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .past-read,
 .past-original {
   min-width: 0;
@@ -6209,4 +6214,105 @@ details.past-original > summary {
 
 .past-figure-link:hover {
   border-color: var(--accent);
+}
+
+/* Expected questions ("예상 문제"): written by a model for the coming exam, marked apart from past exams wherever they
+   show. */
+.badge-predict {
+  color: var(--accent-ink);
+}
+
+.predict-dialog {
+  width: min(44rem, calc(100vw - 1.5rem));
+}
+
+.predict-scope,
+.predict-mix,
+.predict-difficulty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.predict-scope .chips {
+  margin-bottom: 0.5rem;
+}
+
+.predict-weeks {
+  max-height: min(16rem, 36vh);
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  list-style: none;
+}
+
+.predict-weeks > li + li {
+  margin-top: 0.25rem;
+}
+
+.predict-materials {
+  margin: 0.125rem 0 0 1.5rem;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.predict-materials .check span {
+  overflow-wrap: anywhere;
+}
+
+.past-dialog .predict-scope > p {
+  margin: 0.375rem 0 0;
+}
+
+.predict-row {
+  flex-wrap: wrap;
+}
+
+.predict-weights {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.predict-weights input {
+  width: 100%;
+}
+
+.predict-counts {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+@media (max-width: 40rem) {
+  .predict-weights {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.material-picker-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.predict-progress {
+  margin: 1rem;
+}
+
+.predict-progress > p:first-child {
+  margin-top: 0;
+}
+
+.past-basis .past-refs {
+  margin-bottom: 0.375rem;
+}
+
+.predict-weak {
+  flex: none;
 }

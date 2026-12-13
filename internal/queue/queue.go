@@ -183,12 +183,16 @@ func (u *UserQueue) Get(ctx context.Context, id int64) (Job, error) {
 	return job, err
 }
 
-// Active counts the user's jobs of kind that are queued or running, leaving
-// out the job except (0: none), which its handler is about to end.
-func (u *UserQueue) Active(ctx context.Context, kind string, except int64) (int, error) {
+// Active counts the user's jobs of the kinds that are queued or running,
+// leaving out the job except (0: none), which its handler is about to end.
+func (u *UserQueue) Active(ctx context.Context, except int64, kinds ...string) (int, error) {
+	list, err := json.Marshal(kinds)
+	if err != nil {
+		return 0, err
+	}
 	var n int
-	err := u.db.QueryRow(ctx, `SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND kind = ?2 AND status IN ('queued', 'running') AND id != ?3`,
-		kind, except).Scan(&n)
+	err = u.db.QueryRow(ctx, `SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND kind IN (SELECT value FROM json_each(?2)) AND status IN ('queued', 'running') AND id != ?3`,
+		string(list), except).Scan(&n)
 	return n, err
 }
 

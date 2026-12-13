@@ -46,6 +46,7 @@ import type {
   PastRunRequest,
   PastSitting,
   PastWrongItem,
+  PredictRequest,
   Planner,
   PlannerSettings,
   ReadingPlace,
@@ -491,6 +492,12 @@ export const api = {
   /** Makes a past exam from text typed or pasted in. */
   pastePastExam: (courseId: number, meta: PastMeta, text: string) =>
     json<PastExam>('POST', `/api/courses/${courseId}/past-exams/text`, { ...meta, text }),
+  /**
+   * Has a set of expected questions for the coming exam written with the student's key: it waits in the same line as
+   * the reading of past exams, and is written on the server with the page open or not.
+   */
+  predictPastExam: (courseId: number, request: PredictRequest) =>
+    json<PastExam>('POST', `/api/courses/${courseId}/past-predict`, request),
   pastExam: (id: number) => send<PastExamDetail>('GET', `/api/past-exams/${id}`),
   savePastExam: (id: number, meta: PastMeta) => json<PastExam>('PATCH', `/api/past-exams/${id}`, meta),
   deletePastExam: (id: number) => send<void>('DELETE', `/api/past-exams/${id}`),

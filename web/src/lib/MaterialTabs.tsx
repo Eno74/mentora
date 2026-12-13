@@ -32,6 +32,7 @@ import {
 } from './materialTabs.ts';
 import type { CourseHomeDetail, PastExam } from './model.ts';
 import { materialsByWeek } from './Navigation.tsx';
+import { PredictDialog } from './PastPredict.tsx';
 import { Dialog } from './popup.tsx';
 import { Glyph } from './shell.tsx';
 
@@ -62,6 +63,7 @@ export function MaterialTabs({
 }) {
   const [kept, setKept] = useState(() => loadTabs(courseId));
   const [picking, setPicking] = useState(false);
+  const [predicting, setPredicting] = useState(false);
   const [exams, setExams] = useState<PastExam[] | null>(null);
   // Another tab was asked for: until the address changes and the page goes, the row is left as committed (the tab on
   // screen, just closed, is not opened again).
@@ -283,7 +285,23 @@ export function MaterialTabs({
           openKeys={openKeys}
           current={currentKey}
           onPick={pick}
+          onPredict={() => {
+            setPicking(false);
+            setPredicting(true);
+          }}
           onClose={() => setPicking(false)}
+        />
+      )}
+      {predicting && course && (
+        <PredictDialog
+          course={course}
+          pastQuestions={(exams ?? []).reduce((n, e) => n + (e.origin === 'generated' ? 0 : e.questions), 0)}
+          onClose={() => setPredicting(false)}
+          onStarted={(exam) => {
+            setPredicting(false);
+            setExams((list) => [exam, ...(list ?? [])]);
+            pick({ kind: 'past', id: exam.id, name: pastTabName(exam, courseName) });
+          }}
         />
       )}
     </nav>
@@ -300,6 +318,7 @@ function MaterialPicker({
   openKeys,
   current,
   onPick,
+  onPredict,
   onClose,
 }: {
   course: CourseHomeDetail | null;
@@ -307,6 +326,8 @@ function MaterialPicker({
   openKeys: ReadonlySet<string>;
   current: string;
   onPick: (tab: OpenTab) => void;
+  /** "예상 문제 만들기": the dialog of a set of expected questions. */
+  onPredict: () => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -329,7 +350,7 @@ function MaterialPicker({
           kind: 'past',
           id: e.id,
           name: pastTabName(e, course.name),
-          note: e.questions > 0 ? `${e.questions}문항` : '문항 없음',
+          note: e.questions > 0 ? `${e.questions}문항` : e.origin === 'generated' ? '만드는 중' : '문항 없음',
         }))
         .filter((t) => has(t.name))
     : null;
@@ -391,6 +412,13 @@ function MaterialPicker({
               </ul>
             </section>
           ))}
+        </div>
+      )}
+      {course && (
+        <div className="material-picker-foot">
+          <button type="button" className="button" onClick={onPredict}>
+            <Glyph name="exam" size={16} /> 예상 문제 만들기
+          </button>
         </div>
       )}
     </Dialog>
