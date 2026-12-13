@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"harness/internal/tenant"
 )
@@ -351,70 +352,154 @@ func (u *UserStore) ChatAttachmentData(ctx context.Context, id int64) (ChatAttac
 func (u *UserStore) AddChatMessage(ctx context.Context, sessionID int64, m ChatMessage, title string) (ChatMessage, error) {
 	var out ChatMessage
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
-		var count, questions int
-		var named bool
-		err := tx.QueryRow(ctx, `SELECT s.named,
-			(SELECT COUNT(*) FROM chat_messages m WHERE m.user_id = s.user_id AND m.session_id = s.id),
-			(SELECT COUNT(*) FROM chat_messages m WHERE m.user_id = s.user_id AND m.session_id = s.id AND m.role = 'user')
-			FROM chat_sessions s WHERE s.user_id = ?1 AND s.id = ?2 AND s.deleted_at = 0`, sessionID).Scan(&named, &count, &questions)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+		var err error
+		out, err = addChatMessage(ctx, tx, sessionID, m, title)
+		return err
+	})
+	return out, err
+}
+
+func addChatMessage(ctx context.Context, tx tenant.DB, sessionID int64, m ChatMessage, title string) (ChatMessage, error) {
+	var count, questions int
+	var named bool
+	err := tx.QueryRow(ctx, `SELECT s.named,
+		(SELECT COUNT(*) FROM chat_messages m WHERE m.user_id = s.user_id AND m.session_id = s.id),
+		(SELECT COUNT(*) FROM chat_messages m WHERE m.user_id = s.user_id AND m.session_id = s.id AND m.role = 'user')
+		FROM chat_sessions s WHERE s.user_id = ?1 AND s.id = ?2 AND s.deleted_at = 0`, sessionID).Scan(&named, &count, &questions)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChatMessage{}, ErrNotFound
+	}
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	if count >= MaxChatMessages {
+		return ChatMessage{}, ErrLimit
+	}
+	size := 0
+	for _, a := range m.Attachments {
+		size += len(a.Data)
+	}
+	if size > 0 {
+		var stored int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(size), 0) FROM chat_attachments WHERE user_id = ?1`).Scan(&stored); err != nil {
+			return ChatMessage{}, err
 		}
+		if stored+int64(size) > MaxChatImageBytes {
+			return ChatMessage{}, ErrFull
+		}
+	}
+	read, _ := json.Marshal(nonNil(m.ReadPages))
+	cites, _ := json.Marshal(nonNil(m.Cites))
+	refs, _ := json.Marshal(nonNilRefs(m.Refs))
+	refCites, _ := json.Marshal(nonNilRefs(m.RefCites))
+	status := m.Status
+	if status == "" {
+		status = "done"
+	}
+	t := now()
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO chat_messages (user_id, session_id, role, text, page, status, error, read_pages, cites, refs, ref_cites, provider, model, input_tokens, output_tokens, created_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id`,
+		sessionID, m.Role, m.Text, m.Page, status, m.Error, string(read), string(cites), string(refs), string(refCites), m.Provider, m.Model, m.InputTokens, m.OutputTokens, t).Scan(&id); err != nil {
+		return ChatMessage{}, err
+	}
+	for _, a := range m.Attachments {
+		var data any
+		if a.Kind == "image" {
+			data = a.Data
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO chat_attachments (user_id, message_id, kind, source, page, text, media_type, data, size)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`, id, a.Kind, a.Source, a.Page, a.Text, a.MediaType, data, len(a.Data)); err != nil {
+			return ChatMessage{}, err
+		}
+	}
+	rename := m.Role == "user" && !named && questions == 0 && title != ""
+	if _, err := tx.Exec(ctx, `UPDATE chat_sessions SET updated_at = ?3, title = CASE WHEN ?4 THEN ?5 ELSE title END WHERE user_id = ?1 AND id = ?2`,
+		sessionID, t, rename, title); err != nil {
+		return ChatMessage{}, err
+	}
+	list, err := chatMessages(ctx, tx, sessionID, id, false)
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	return list[len(list)-1], nil
+}
+
+// ReaskChatSession asks the last question of one of the user's sessions
+// again in a new session, leaving the session as it is: the new session's
+// context is the conversation before that question. When an answer of the
+// session comes before the question, the new session is a branch at the last
+// such answer, below the session; when the question is the session's first,
+// the new session goes on from where the session does (its branch reference,
+// none for a new conversation) and hangs where it does, or below it if it is
+// a root, so the versions of a question stay side by side in the tree.
+//
+// The question is saved in the new session, unanswered, with text in place of
+// its own; title names the new session until it is answered. ErrNotFound
+// when the session or the question is not there, ErrConflict when the
+// question is not the session's last, ErrLimit and ErrFull as for
+// BranchChatSession and AddChatMessage.
+func (u *UserStore) ReaskChatSession(ctx context.Context, sessionID, questionID int64, text, title string) (ChatSession, error) {
+	var out ChatSession
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		session, err := liveSession(ctx, tx, sessionID)
 		if err != nil {
 			return err
 		}
-		if count >= MaxChatMessages {
+		own, err := chatMessages(ctx, tx, sessionID, math.MaxInt64, true)
+		if err != nil {
+			return err
+		}
+		at := slices.IndexFunc(own, func(m ChatMessage) bool { return m.ID == questionID })
+		if at < 0 || own[at].Role != "user" {
+			return ErrNotFound
+		}
+		if slices.ContainsFunc(own[at+1:], func(m ChatMessage) bool { return m.Role == "user" }) {
+			return ErrConflict
+		}
+		parent, base := session.ParentID, session.BranchMessageID
+		if parent == 0 {
+			parent = session.ID
+		}
+		// A failed answer is no answer: the conversation it closes is not one
+		// to go on from.
+		for i := at - 1; i >= 0; i-- {
+			if own[i].Role == "assistant" && own[i].Status != "failed" {
+				parent, base = session.ID, own[i].ID
+				break
+			}
+		}
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM chat_sessions WHERE user_id = ?1 AND material_id = ?2 AND deleted_at = 0`, session.MaterialID).Scan(&count); err != nil {
+			return err
+		}
+		if count >= MaxChatSessionsPerMaterial {
 			return ErrLimit
 		}
-		size := 0
-		for _, a := range m.Attachments {
-			size += len(a.Data)
+		depth, err := branchDepth(ctx, tx, base)
+		if err != nil {
+			return err
 		}
-		if size > 0 {
-			var stored int64
-			if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(size), 0) FROM chat_attachments WHERE user_id = ?1`).Scan(&stored); err != nil {
-				return err
-			}
-			if stored+int64(size) > MaxChatImageBytes {
-				return ErrFull
-			}
+		if depth > MaxChatDepth {
+			return ErrLimit
 		}
-		read, _ := json.Marshal(nonNil(m.ReadPages))
-		cites, _ := json.Marshal(nonNil(m.Cites))
-		refs, _ := json.Marshal(nonNilRefs(m.Refs))
-		refCites, _ := json.Marshal(nonNilRefs(m.RefCites))
-		status := m.Status
-		if status == "" {
-			status = "done"
+		var branch any
+		if base != 0 {
+			branch = base
 		}
 		t := now()
 		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO chat_messages (user_id, session_id, role, text, page, status, error, read_pages, cites, refs, ref_cites, provider, model, input_tokens, output_tokens, created_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id`,
-			sessionID, m.Role, m.Text, m.Page, status, m.Error, string(read), string(cites), string(refs), string(refCites), m.Provider, m.Model, m.InputTokens, m.OutputTokens, t).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO chat_sessions (user_id, course_id, material_id, page, title, parent_id, branch_message_id, created_at, updated_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8) RETURNING id`,
+			session.CourseID, session.MaterialID, session.StartPage, title, parent, branch, t).Scan(&id); err != nil {
 			return err
 		}
-		for _, a := range m.Attachments {
-			var data any
-			if a.Kind == "image" {
-				data = a.Data
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO chat_attachments (user_id, message_id, kind, source, page, text, media_type, data, size)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`, id, a.Kind, a.Source, a.Page, a.Text, a.MediaType, data, len(a.Data)); err != nil {
-				return err
-			}
-		}
-		rename := m.Role == "user" && !named && questions == 0 && title != ""
-		if _, err := tx.Exec(ctx, `UPDATE chat_sessions SET updated_at = ?3, title = CASE WHEN ?4 THEN ?5 ELSE title END WHERE user_id = ?1 AND id = ?2`,
-			sessionID, t, rename, title); err != nil {
+		question := ChatMessage{Role: "user", Text: text, Page: own[at].Page, Attachments: own[at].Attachments}
+		if _, err := addChatMessage(ctx, tx, id, question, title); err != nil {
 			return err
 		}
-		list, err := chatMessages(ctx, tx, sessionID, id, false)
-		if err != nil {
-			return err
-		}
-		out = list[len(list)-1]
-		return nil
+		out, err = liveSession(ctx, tx, id)
+		return err
 	})
 	return out, err
 }

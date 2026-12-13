@@ -1,16 +1,19 @@
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api.ts';
 import {
   chipLabel,
   citeMarkdown,
   loadCourseScope,
+  MAX_DRAFTS,
   refHref,
   refLabel,
   refTitle,
+  replyDraft,
   saveCourseScope,
   sourceLabel,
 } from './chat.ts';
 import { loadChatSession, saveChatSession } from './chatDraft.ts';
+import { copyText } from './clipboard.ts';
 import { SuggestionCard } from './Memory.tsx';
 import { failureText, modelText, problemText } from './messages.ts';
 import type {
@@ -28,7 +31,7 @@ import { Notes } from './Notes.tsx';
 import { Dialog } from './popup.tsx';
 import { SessionTree } from './SessionTree.tsx';
 import { PanelBody } from './SidePanel.tsx';
-import { Glyph } from './shell.tsx';
+import { Glyph, type GlyphName } from './shell.tsx';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
 
@@ -93,6 +96,8 @@ export function ChatPanel({
   const [reload, setReload] = useState(0);
   // Memories proposed from the student's questions, until saved or declined.
   const [suggestions, setSuggestions] = useState<MemorySuggestion[]>([]);
+  // The last question being rewritten in its place ("수정").
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -190,6 +195,7 @@ export function ChatPanel({
     setMode('chat');
     setBig(false);
     setError('');
+    setEditing(null);
   };
 
   // Applies one line of an answer's stream to the conversation it belongs to.
@@ -278,8 +284,48 @@ export function ChatPanel({
     }
   };
 
+  /**
+   * Asks the last question again, rewritten (`text`) or as it was, for a new answer. The old question and answer stay
+   * where they are: the question goes to a new session beside them (see api.reaskChat), which opens and is answered.
+   */
+  const reask = async (question: ChatMessage, text?: string) => {
+    if (!key || !detail || streaming) return;
+    const from = detail.session.id;
+    setError('');
+    setEditing(null);
+    const run = ++runs.current;
+    // No session is being answered until the new one is there (the stop button waits for it).
+    setStreaming({ sessionId: 0, text: '', run });
+    let made = false;
+    try {
+      const session = await api.reaskChat(from, question.id, text);
+      made = true;
+      show(await api.chat(session.id));
+      stick.current = true;
+      setStreaming((s) => (s?.run === run ? { ...s, sessionId: session.id } : s));
+      await api.retryChat(session.id, key.provider, page, course, apply(session.id));
+    } catch (failure) {
+      // Refused before the new session was made: the rewritten question is still the student's.
+      if (!made && text !== undefined) setEditing({ id: question.id, text });
+      setError(problemText(failure));
+    } finally {
+      setStreaming((s) => (s?.run === run ? null : s));
+      setReload((n) => n + 1);
+    }
+  };
+
+  /** Quotes a whole message, `text` as it reads, in the next question ("답장"), like a reply to text selected in it. */
+  const reply = (text: string) => {
+    const quote = replyDraft(text);
+    if (!quote) return;
+    if (!drafts.some((d) => d.source === 'chat' && d.text === quote.text)) {
+      onDrafts([...drafts, quote].slice(-MAX_DRAFTS));
+    }
+    input.current?.focus();
+  };
+
   const stop = () => {
-    if (streaming) api.stopChat(streaming.sessionId).catch((failure) => setError(problemText(failure)));
+    if (streaming?.sessionId) api.stopChat(streaming.sessionId).catch((failure) => setError(problemText(failure)));
   };
 
   const branch = async (message: ChatMessage) => {
@@ -296,7 +342,10 @@ export function ChatPanel({
   const current = detail && detail.session.id === sessionId ? detail : null;
   const own = current?.messages ?? [];
   const last = own.at(-1);
+  const lastQuestion = own.findLast((m) => m.role === 'user');
   const answering = streaming !== null && streaming.sessionId === current?.session.id;
+  // A new answer is not asked for while one is being written.
+  const canAsk = key !== undefined && streaming === null;
   const unanswered = !answering && last !== undefined && (last.role === 'user' || last.status === 'failed');
   const visionBlocked = key !== undefined && !key.images && drafts.some((d) => d.kind === 'image');
   const choose = (name: string) => {
@@ -384,21 +433,50 @@ export function ChatPanel({
             {current && current.inherited.length > 0 && (
               <>
                 <div className="chat-inherited">
-                  {current.inherited.map((m) => (
-                    <Message key={m.id} message={m} onCite={onOpenPage} />
+                  {current.inherited.map((m, i) => (
+                    <Message
+                      key={m.id}
+                      message={m}
+                      last={own.length === 0 && i === current.inherited.length - 1}
+                      onCite={onOpenPage}
+                      onReply={reply}
+                    />
                   ))}
                 </div>
                 <p className="chat-branch-mark">↳ 이 답변까지 이어받은 새 세션</p>
               </>
             )}
-            {own.map((m) => (
-              <Message
-                key={m.id}
-                message={m}
-                onCite={onOpenPage}
-                onBranch={m.role === 'assistant' && m.status !== 'failed' && m.text ? () => branch(m) : undefined}
-              />
-            ))}
+            {own.map((m) => {
+              const isLastQuestion = m === lastQuestion;
+              const isLastAnswer = m === last && m.role === 'assistant';
+              return (
+                <Message
+                  key={m.id}
+                  message={m}
+                  last={m === last}
+                  onCite={onOpenPage}
+                  onReply={reply}
+                  onBranch={m.role === 'assistant' && m.status !== 'failed' && m.text ? () => branch(m) : undefined}
+                  onEdit={isLastQuestion ? () => setEditing({ id: m.id, text: m.text }) : undefined}
+                  onRetry={
+                    isLastAnswer && lastQuestion
+                      ? () => (m.status === 'failed' ? retry() : reask(lastQuestion))
+                      : undefined
+                  }
+                  canAsk={canAsk}
+                  edit={
+                    isLastQuestion && editing?.id === m.id
+                      ? {
+                          text: editing.text,
+                          onText: (text) => setEditing({ id: m.id, text }),
+                          onCancel: () => setEditing(null),
+                          onSave: () => void reask(m, editing.text),
+                        }
+                      : undefined
+                  }
+                />
+              );
+            })}
             {answering && (
               <div className="chat-answer">
                 <p className="chat-who">Mentora</p>
@@ -588,43 +666,98 @@ export function ChatPanel({
   );
 }
 
+/** The last question rewritten in its place. */
+interface QuestionEdit {
+  text: string;
+  onText: (text: string) => void;
+  onCancel: () => void;
+  onSave: () => void;
+}
+
 function Message({
   message,
+  last,
   onCite,
+  onReply,
   onBranch,
+  onEdit,
+  onRetry,
+  canAsk = false,
+  edit,
 }: {
   message: ChatMessage;
+  /** The last message of the conversation: its buttons show without the pointer on it. */
+  last: boolean;
   onCite: (page: number) => void;
+  /** Quotes the message, given as it reads on the page. */
+  onReply: (text: string) => void;
   /** Absent for a message a branch inherits, and for a question. */
   onBranch?: () => void;
+  /** Only on the last question. */
+  onEdit?: () => void;
+  /** Only on the last answer. */
+  onRetry?: () => void;
+  /** No answer is being written: a question may be rewritten or answered again. */
+  canAsk?: boolean;
+  /** The question is being rewritten. */
+  edit?: QuestionEdit;
 }) {
+  const turn = last ? 'chat-turn chat-turn-last' : 'chat-turn';
+  const root = useRef<HTMLDivElement>(null);
+  // An answer is quoted as it reads, like text selected in it: without Markdown's marks, citations as "(5쪽)".
+  const quote = () => {
+    const notes = root.current?.querySelector<HTMLElement>('.notes');
+    // biome-ignore lint/performance/useDomNodeTextContent: the rendered text keeps the breaks between paragraphs and items, which textContent runs together
+    onReply(notes ? (notes.innerText ?? notes.textContent ?? '') : message.text);
+  };
+  const actions = (
+    <MessageActions copy={message.text} onReply={quote}>
+      {onEdit && (
+        <ActionButton
+          glyph="pencil"
+          label="수정"
+          title={canAsk ? '질문 수정 · 원래 질문과 답은 세션 트리에 남습니다' : '답을 쓰는 동안에는 고칠 수 없습니다'}
+          disabled={!canAsk}
+          onClick={onEdit}
+        />
+      )}
+      {onRetry && (
+        <ActionButton
+          glyph="retry"
+          label="재시도"
+          title={canAsk ? '같은 질문으로 다시 답 받기 · 이전 답은 세션 트리에 남습니다' : '답을 쓰는 중입니다'}
+          disabled={!canAsk}
+          onClick={onRetry}
+        />
+      )}
+      {onBranch && <ActionButton glyph="fork" label="갈래" title="갈래" onClick={onBranch} />}
+    </MessageActions>
+  );
   // Text selected in a message can be quoted in the next question ("답글", see LecturePage).
   if (message.role === 'user') {
     return (
-      <div className="chat-question" data-ask-source="chat" data-ask-page={0}>
-        {message.attachments.map((a) => (
-          <div key={a.id} className="chat-quote">
-            <p className="muted">{sourceLabel(a)}</p>
-            {a.kind === 'text' ? (
-              <p className="chat-quote-text">{a.text}</p>
-            ) : (
-              <img src={api.attachmentUrl(a.id)} alt={`${sourceLabel(a)}에서 잘라낸 영역`} />
-            )}
+      <div ref={root} className={`${turn} chat-turn-question`}>
+        {edit ? (
+          <QuestionEditor message={message} edit={edit} canAsk={canAsk} />
+        ) : (
+          <div className="chat-question" data-ask-source="chat" data-ask-page={0}>
+            <Attachments message={message} />
+            {message.text && <p className="chat-text">{message.text}</p>}
           </div>
-        ))}
-        {message.text && <p className="chat-text">{message.text}</p>}
+        )}
+        {!edit && actions}
       </div>
     );
   }
   return (
-    <div className="chat-answer" data-ask-source="chat" data-ask-page={0}>
+    <div ref={root} className={`${turn} chat-answer`} data-ask-source="chat" data-ask-page={0}>
       <p className="chat-who">Mentora</p>
       {message.text && <Notes markdown={citeMarkdown(message.text, message.refs)} />}
       {message.status === 'stopped' && <p className="muted">중지한 답입니다.</p>}
       {message.status === 'failed' && (
         <p className="error">{failureText({ error: { code: message.error ?? '', message: '' } })}</p>
       )}
-      {(message.cites.length > 0 || message.ref_cites.length > 0 || onBranch) && (
+      {(message.cites.length > 0 || message.ref_cites.length > 0) && (
         <div className="actions">
           {message.cites.map((p) => (
             <button key={p} type="button" className="button" onClick={() => onCite(p)}>
@@ -645,13 +778,151 @@ function Message({
               <span>{refLabel(r)}</span>
             </a>
           ))}
-          {onBranch && (
-            <button type="button" className="icon-button" aria-label="갈래" title="갈래" onClick={onBranch}>
-              <Glyph name="fork" />
-            </button>
-          )}
         </div>
       )}
+      {actions}
     </div>
+  );
+}
+
+function Attachments({ message }: { message: ChatMessage }) {
+  return message.attachments.map((a) => (
+    <div key={a.id} className="chat-quote">
+      <p className="muted">{sourceLabel(a)}</p>
+      {a.kind === 'text' ? (
+        <p className="chat-quote-text">{a.text}</p>
+      ) : (
+        <img src={api.attachmentUrl(a.id)} alt={`${sourceLabel(a)}에서 잘라낸 영역`} />
+      )}
+    </div>
+  ));
+}
+
+/** The last question in a box of its own: saving asks it again, as written, in a new session (see ChatPanel.reask). */
+function QuestionEditor({ message, edit, canAsk }: { message: ChatMessage; edit: QuestionEdit; canAsk: boolean }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text changes
+  useLayoutEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    b.style.height = 'auto';
+    // The box has a border, which scrollHeight leaves out.
+    b.style.height = `${b.scrollHeight + b.offsetHeight - b.clientHeight}px`;
+  }, [edit.text]);
+  useEffect(() => {
+    const b = box.current;
+    b?.focus();
+    b?.setSelectionRange(b.value.length, b.value.length);
+  }, []);
+  const canSave = canAsk && (edit.text.trim() !== '' || message.attachments.length > 0);
+  return (
+    <form
+      className="chat-question chat-edit"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (canSave) edit.onSave();
+      }}
+    >
+      <Attachments message={message} />
+      <textarea
+        ref={box}
+        rows={1}
+        aria-label="질문 수정"
+        value={edit.text}
+        onChange={(e) => edit.onText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            edit.onCancel();
+          } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (canSave) edit.onSave();
+          }
+        }}
+      />
+      <p className="muted chat-edit-note">
+        저장하면 이 질문부터 새 갈래에서 다시 답합니다. 원래 대화는 세션 트리에 남습니다.
+      </p>
+      <div className="chat-edit-actions">
+        <button type="button" className="button" onClick={edit.onCancel}>
+          취소
+        </button>
+        <button type="submit" className="button button-primary" disabled={!canSave}>
+          저장
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * The small buttons under a message: copy its text, quote it in the next question, then what `children` add (rewrite,
+ * answer again, branch). They show under the pointer or the focus, on the last message always, and on a touch screen
+ * always (style.css).
+ */
+function MessageActions({
+  copy,
+  onReply,
+  children,
+}: {
+  /** The message's text as written (an answer's Markdown, code blocks and all); nothing to copy when empty. */
+  copy: string;
+  onReply: () => void;
+  children?: ReactNode;
+}) {
+  const [copied, setCopied] = useState<'done' | 'failed' | null>(null);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const flash = (state: 'done' | 'failed') => {
+    setCopied(state);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(null), 1500);
+  };
+  const hasText = copy.trim() !== '';
+  return (
+    <div className="chat-actions">
+      {hasText && (
+        <ActionButton
+          glyph={copied === 'done' ? 'check' : copied === 'failed' ? 'close' : 'copy'}
+          label={copied === 'done' ? '복사됨' : copied === 'failed' ? '복사하지 못했습니다' : '복사'}
+          title={copied === 'done' ? '복사됨' : copied === 'failed' ? '복사하지 못했습니다' : '복사'}
+          onClick={() =>
+            copyText(copy).then(
+              () => flash('done'),
+              () => flash('failed'),
+            )
+          }
+        />
+      )}
+      {hasText && <ActionButton glyph="reply" label="답장" title="답장 · 이 메시지를 인용해 묻기" onClick={onReply} />}
+      {children}
+    </div>
+  );
+}
+
+function ActionButton({
+  glyph,
+  label,
+  title,
+  disabled,
+  onClick,
+}: {
+  glyph: GlyphName;
+  label: string;
+  title: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="icon-button chat-action"
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Glyph name={glyph} size={20} />
+    </button>
   );
 }

@@ -129,6 +129,13 @@ func (r *chatRuns) end(session int64) {
 	delete(r.running, session)
 }
 
+func (r *chatRuns) busy(session int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.running[session]
+	return ok
+}
+
 func (r *chatRuns) stop(session int64) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -167,6 +174,49 @@ func (s *Service) BranchChat(ctx context.Context, us *store.UserStore, sessionID
 		return store.ChatSession{}, problem(http.StatusConflict, "not_an_answer", "A branch starts at an answer.")
 	}
 	return session, storeError(err)
+}
+
+// ReaskChat asks the last question of one of the user's sessions again in a
+// new session, keeping the session as it is (see store.ReaskChatSession): text
+// in place of the question's own when it is not nil (the student rewrote the
+// question), else the same question. The new session is returned with the
+// question unanswered; Reanswer answers it.
+func (s *Service) ReaskChat(ctx context.Context, us *store.UserStore, sessionID, messageID int64, text *string) (store.ChatSession, error) {
+	session, _, own, err := us.ChatContext(ctx, sessionID, false)
+	if err != nil {
+		return store.ChatSession{}, storeError(err)
+	}
+	at := slices.IndexFunc(own, func(m store.ChatMessage) bool { return m.ID == messageID && m.Role == "user" })
+	if at < 0 {
+		return store.ChatSession{}, errNotFound
+	}
+	q := own[at]
+	question := q.Text
+	if text != nil {
+		if question = chatText(*text, MaxChatText); utf8.RuneCountInString(question) > MaxChatText {
+			return store.ChatSession{}, problem(http.StatusBadRequest, "question_too_long", "A question may be at most %d characters.", MaxChatText)
+		}
+	}
+	if question == "" && len(q.Attachments) == 0 {
+		return store.ChatSession{}, problem(http.StatusBadRequest, "empty_question", "Write a question.")
+	}
+	// An answer being written may be the one to this question: it is asked
+	// again once that answer is in.
+	if s.chat.busy(sessionID) {
+		return store.ChatSession{}, errChatBusy
+	}
+	title := question
+	if title == "" {
+		title = q.Attachments[0].Text
+	}
+	if title = cleanName(title, maxChatTitle); title == "" {
+		title = cleanName("갈래: "+session.Title, maxChatTitle)
+	}
+	reasked, err := us.ReaskChatSession(ctx, sessionID, messageID, question, title)
+	if errors.Is(err, store.ErrConflict) {
+		return store.ChatSession{}, problem(http.StatusConflict, "not_last_question", "Only the last question can be asked again.")
+	}
+	return reasked, storeError(err)
 }
 
 // RenameChat names one of the user's sessions.

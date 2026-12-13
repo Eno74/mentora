@@ -357,6 +357,72 @@ func TestChatBranchContextSurvivesDeletingItsParent(t *testing.T) {
 	}
 }
 
+// Rewriting the last question, or asking it again for another answer, makes
+// a new session beside the old answer: the old conversation stays as it was.
+func TestChatLastQuestionIsAskedAgainInANewSession(t *testing.T) {
+	c := newChatEnv(t)
+	c.model.answers = []string{"a1", "a2", "a2 again", "a2 third", "solo"}
+	root := c.session(c.alice, 2)
+	first := readStream(t, c.alice.ask(root.ID, map[string]any{"text": "q1"}))
+	q1, a1 := first.question, first.answer
+	q2 := readStream(t, c.alice.ask(root.ID, map[string]any{"text": "q2", "attachments": []any{
+		map[string]any{"kind": "text", "source": "pdf", "page": 2, "text": "standard error"}}})).question
+	reask := func(sessionID int64, body map[string]any) *httptest.ResponseRecorder {
+		return c.alice.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/reask", sessionID), body)
+	}
+	retry := func(sessionID int64) streamed {
+		return readStream(t, c.alice.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/retry", sessionID), map[string]any{"provider": "anthropic", "page": 2}))
+	}
+
+	refused(t, "ask a question that is not the last again", reask(root.ID, map[string]any{"message_id": q1.ID}), http.StatusConflict, "not_last_question")
+	refused(t, "ask an answer", reask(root.ID, map[string]any{"message_id": a1.ID}), http.StatusNotFound, "not_found")
+
+	// Rewritten: a branch at the answer before it, with the question's attachment.
+	edited := expect[chatSessionView](t, reask(root.ID, map[string]any{"message_id": q2.ID, "text": "q2 rewritten"}), http.StatusCreated)
+	if edited.ParentID != root.ID || edited.BranchMessageID != a1.ID || edited.Title != "q2 rewritten" || edited.StartPage != 2 {
+		t.Fatalf("rewritten: %+v", edited)
+	}
+	if got := retry(edited.ID); got.answer == nil || got.answer.Text != "a2 again" {
+		t.Fatalf("rewritten question's answer: %+v", got)
+	}
+	if got := turns(c.model.last()); len(got) != 3 || got[0] != "user: q1" || got[1] != "assistant: a1" || !strings.HasSuffix(got[2], "q2 rewritten") ||
+		!strings.Contains(got[2], "standard error") {
+		t.Fatalf("rewritten question went with %q", got)
+	}
+	if d := c.alice.chat(root.ID); !slices.Equal(texts(d.Messages), []string{"q1", "a1", "q2", "a2"}) {
+		t.Errorf("the old conversation: %q", texts(d.Messages))
+	}
+	d := c.alice.chat(edited.ID)
+	if !slices.Equal(texts(d.Inherited), []string{"q1", "a1"}) || !slices.Equal(texts(d.Messages), []string{"q2 rewritten", "a2 again"}) ||
+		len(d.Messages[0].Attachments) != 1 || d.Messages[0].Attachments[0].Text != "standard error" {
+		t.Fatalf("rewritten session: inherited %q, own %+v", texts(d.Inherited), d.Messages)
+	}
+
+	// The first question of a branch, asked as it was: beside the branch, from the same answer.
+	again := expect[chatSessionView](t, reask(edited.ID, map[string]any{"message_id": d.Messages[0].ID}), http.StatusCreated)
+	if again.ParentID != root.ID || again.BranchMessageID != a1.ID || again.Title != "q2 rewritten" {
+		t.Fatalf("asked again: %+v", again)
+	}
+	if got := retry(again.ID); got.answer == nil || got.answer.Text != "a2 third" {
+		t.Fatalf("answer asked again: %+v", got)
+	}
+	if got := turns(c.model.last()); len(got) != 3 || got[1] != "assistant: a1" || !strings.HasSuffix(got[2], "q2 rewritten") {
+		t.Fatalf("asked again with %q", got)
+	}
+
+	// The first question of a root: a new conversation hanging below it.
+	solo := c.session(c.alice, 3)
+	only := readStream(t, c.alice.ask(solo.ID, map[string]any{"text": "only"})).question
+	refused(t, "rewrite to nothing", reask(solo.ID, map[string]any{"message_id": only.ID, "text": " "}), http.StatusBadRequest, "empty_question")
+	beside := expect[chatSessionView](t, reask(solo.ID, map[string]any{"message_id": only.ID}), http.StatusCreated)
+	if beside.ParentID != solo.ID || beside.BranchMessageID != 0 || beside.StartPage != 3 {
+		t.Fatalf("first question asked again: %+v", beside)
+	}
+	if d := c.alice.chat(beside.ID); len(d.Inherited) != 0 || !slices.Equal(texts(d.Messages), []string{"only"}) {
+		t.Fatalf("first question asked again: inherited %q, own %q", texts(d.Inherited), texts(d.Messages))
+	}
+}
+
 func TestChatStopKeepsWhatWasWritten(t *testing.T) {
 	c := newChatEnv(t)
 	c.model.answers = []string{"first second third"}
@@ -425,6 +491,8 @@ func TestIsolationChats(t *testing.T) {
 		"answer again":          bob.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/retry", id), map[string]any{"provider": "anthropic", "page": 1}),
 		"branch":                bob.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/branch", id), map[string]int64{"message_id": got.answer.ID}),
 		"branch into his own":   bob.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/branch", bobs.ID), map[string]int64{"message_id": got.answer.ID}),
+		"ask hers again":        bob.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/reask", id), map[string]int64{"message_id": got.question.ID}),
+		"ask hers again in his": bob.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/reask", bobs.ID), map[string]int64{"message_id": got.question.ID}),
 		"rename":                bob.do(http.MethodPatch, fmt.Sprintf("/api/chats/%d", id), map[string]any{"title": "x"}),
 		"stop":                  bob.do(http.MethodPost, fmt.Sprintf("/api/chats/%d/stop", id), nil),
 		"delete":                bob.do(http.MethodDelete, fmt.Sprintf("/api/chats/%d", id), nil),
