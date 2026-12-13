@@ -195,7 +195,9 @@ function ResultPanel({ question, attempt }: { question: PastQuestion; attempt: P
         {attempt.answer === '' ? (
           <p className="muted">답하지 않음</p>
         ) : (
-          <pre className="past-given">{answerText(question, attempt.answer)}</pre>
+          <pre className={question.kind === 'code' ? 'past-given past-given-code' : 'past-given'}>
+            {answerText(question, attempt.answer)}
+          </pre>
         )}
       </div>
       <AnswerBlock question={question} />
@@ -277,12 +279,14 @@ function AnswerInput({
       </label>
     );
   }
+  // Code keeps the code face as it is; an output (and why) or a blank is in it with Korean at its own width; an essay is
+  // in the page's face.
   const code = question.kind !== 'essay';
   return (
     <label className="field">
       <span>{question.kind === 'code_output' ? '출력 (컴파일 에러면 그렇게 쓰고 이유를)' : '답'}</span>
       <AutoTextarea
-        className={code ? 'past-code' : undefined}
+        className={question.kind === 'code' ? 'past-code' : code ? 'past-code-text' : undefined}
         rows={4}
         value={value}
         disabled={disabled}

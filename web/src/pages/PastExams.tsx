@@ -127,8 +127,8 @@ export function PastExamSection({
     void refresh();
   }, [refresh]);
 
-  // Each upload that gets in shows in the list.
-  const arrived = uploads.filter((u) => u.state === 'done').length;
+  // Each upload that gets in shows in the list, and again once the reading of its questions is asked for.
+  const arrived = uploads.reduce((n, u) => n + (u.state !== 'done' ? 0 : u.asking ? 1 : 2), 0);
   useEffect(() => {
     if (arrived > 0) void refresh();
   }, [arrived, refresh]);
@@ -474,7 +474,8 @@ function PastUploadPanel({
           let state = '';
           let failed = false;
           if (upload.state === 'done' && exam) {
-            if (exam.waiting > 0) state = `추출 대기 ${exam.waiting}번째`;
+            if (upload.asking) state = '문제 추출 차례에 세우는 중…';
+            else if (exam.waiting > 0) state = `추출 대기 ${exam.waiting}번째`;
             else if (reading(exam)) state = '문제 추출 중…';
             else if (exam.job?.status === 'done') state = `문항 ${exam.questions}개 추출`;
             else if (exam.job?.status === 'failed') {
@@ -708,7 +709,7 @@ function PastUploadDialog({
           onChange={(e) => onChange({ name: e.target.value })}
         />
       </label>
-      <label className="field past-meta-short">
+      <label className="field past-meta-short past-meta-year">
         <span>연도</span>
         <input
           type="number"
@@ -833,7 +834,7 @@ function PastUploadDialog({
                       <span>{selected.length > 0 ? `${selected.length}개 고름` : '모두 고르기'}</span>
                     </label>
                     <div className="inline-form past-meta">
-                      <label className="field past-meta-short">
+                      <label className="field past-meta-short past-meta-year">
                         <span>연도</span>
                         <input
                           type="number"
@@ -982,7 +983,7 @@ function PastUploadDialog({
             {metaFields(meta, (patch) => setMeta({ ...meta, ...patch }), '붙여넣은 기출')}
           </>
         )}
-        <label className="field past-meta-name past-credit">
+        <label className="field past-credit">
           <span>출처 (선택{tab === 'file' && drafts.length > 1 ? ', 모두에' : ''})</span>
           <input
             type="text"

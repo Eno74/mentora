@@ -26,6 +26,28 @@
   unicode-range: U+3000-303F, U+3131-318E, U+AC00-D7A3, U+FF01-FF60;
 }
 
+/* The code face for Korean written as sentences (the output of a program and why, an answer, a past exam pasted in):
+   the same JetBrains Mono, and the same D2Coding Hangul at its own width, not spread over two cells. */
+@font-face {
+  font-family: "Mentora Code Text";
+  src: url("./fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20A9, U+20AC, U+2122, U+2190-22FF,
+    U+2500-25FF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Mentora Code Text";
+  src: url("./fonts/mentora-text-hangul.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3131-318E, U+AC00-D7A3, U+FF01-FF60;
+}
+
 :root {
   color-scheme: light dark;
 
@@ -91,6 +113,7 @@
 
   /* Code highlighting, after the chat app's code blocks: soft colours on its darkest grey, deeper ones on light. */
   --code-font: "Mentora Code", ui-monospace, "Cascadia Mono", Consolas, "D2Coding", monospace;
+  --code-text-font: "Mentora Code Text", ui-monospace, "Cascadia Mono", Consolas, "D2Coding", monospace;
   --code-bg: light-dark(#f2f3f5, #1e1f22);
   --code-text: light-dark(#313338, #dbdee1);
   --code-comment: light-dark(#6d6f78, #80848e);
@@ -5281,11 +5304,22 @@ a.chat-model {
   flex: none;
 }
 
-.past-paste textarea,
-.past-code {
-  font-family: var(--code-font);
+/* Code keeps two cells a Hangul syllable, so a Korean comment keeps the columns; Korean written as sentences in the code
+   face (an output and why, a blank, a question being corrected, a past exam pasted in) takes Hangul at its width. */
+.past-code,
+.past-code-text,
+.past-paste textarea {
   font-size: 0.875rem;
   line-height: 1.5;
+}
+
+.past-code {
+  font-family: var(--code-font);
+}
+
+.past-code-text,
+.past-paste textarea {
+  font-family: var(--code-text-font);
 }
 
 .past-meta {
@@ -5396,7 +5430,8 @@ a.chat-model {
   padding: 0.75rem 1rem;
 }
 
-.past-group {
+.past-group,
+.past-credit {
   flex: none;
 }
 
@@ -5443,9 +5478,6 @@ a.chat-model {
 .past-draft-files {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.875rem;
   font-weight: 600;
 }
@@ -5457,7 +5489,17 @@ a.chat-model {
 
 .past-draft .past-meta-short,
 .past-bulk .past-meta-short {
-  flex: 1 1 5rem;
+  flex: 1 1 6rem;
+}
+
+.past-draft .past-meta-year,
+.past-bulk .past-meta-year {
+  flex: 0 1 4.75rem;
+}
+
+.past-draft select,
+.past-bulk select {
+  padding-inline: 0.5rem 0.25rem;
 }
 
 .past-filter {
@@ -5556,11 +5598,16 @@ details.past-original > summary {
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-m);
   background: var(--surface-2);
-  font-family: var(--code-font);
+  font-family: var(--code-text-font);
   font-size: 0.8125rem;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-x: auto;
+}
+
+/* An answer to a code question as it was written: in the code face, two cells a Hangul syllable. */
+.past-given-code {
+  font-family: var(--code-font);
 }
 
 .past-answer {

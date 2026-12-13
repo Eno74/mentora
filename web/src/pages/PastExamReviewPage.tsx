@@ -495,7 +495,7 @@ function QuestionForm({
         <label className="field">
           <span>문제 (마크다운: 코드는 ``` 블록, 수식은 $…$)</span>
           <AutoTextarea
-            className="past-code"
+            className="past-code-text"
             rows={8}
             value={edit.body}
             required
@@ -517,7 +517,7 @@ function QuestionForm({
                 : '정답 (자료에 없으면 비워 두기)'}
           </span>
           <AutoTextarea
-            className="past-code"
+            className={edit.kind === 'code' ? 'past-code' : 'past-code-text'}
             rows={2}
             value={edit.answer}
             onChange={(e) => setEdit({ ...edit, answer: e.target.value })}

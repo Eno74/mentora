@@ -34,6 +34,8 @@ export interface PastUpload {
   problem?: ApiError;
   /** Why the reading of its questions was not started, though it got in. */
   extractProblem?: ApiError;
+  /** It got in, and the reading of its questions is being asked for. */
+  asking?: boolean;
 }
 
 /** Reasons that sending the same files again cannot change. */
@@ -60,9 +62,9 @@ export function retryable(upload: PastUpload): boolean {
   return upload.state === 'failed' && !FINAL.includes(upload.problem?.code ?? '');
 }
 
-/** Whether an upload is still to arrive. */
+/** Whether an upload is still to arrive, or to have the reading of its questions asked for. */
 export function pending(upload: PastUpload): boolean {
-  return upload.state === 'waiting' || upload.state === 'uploading' || upload.state === 'reading';
+  return upload.state === 'waiting' || upload.state === 'uploading' || upload.state === 'reading' || !!upload.asking;
 }
 
 /** A server that refuses for too many requests at once without saying for how long is asked again after this. */
@@ -232,16 +234,14 @@ export class PastUploadQueue {
       this.running--;
       this.pump();
     }
-    let extractProblem: ApiError | undefined;
     const provider = this.entry(key)?.provider ?? entry.provider;
-    if (provider) {
-      try {
-        exam = await this.api.extractPastExam(exam.id, provider);
-      } catch (failure) {
-        extractProblem = asProblem(failure);
-      }
+    this.update(key, { state: 'done', exam, sent: entry.size, asking: provider !== '' });
+    if (!provider) return;
+    try {
+      this.update(key, { exam: await this.api.extractPastExam(exam.id, provider), asking: false });
+    } catch (failure) {
+      this.update(key, { extractProblem: asProblem(failure), asking: false });
     }
-    this.update(key, { state: 'done', exam, extractProblem, sent: entry.size });
   }
 }
 

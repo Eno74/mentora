@@ -11,6 +11,9 @@
   to stand as tall as JetBrains Mono's large lower case and to leave no wide gaps between syllables. Its line
   metrics are JetBrains Mono's, so a line with Korean is no taller. Being modified, it may not carry D2Coding's
   Reserved Font Name (SIL OFL 1.1, condition 3): it is named "Mentora Code Hangul".
+- The same Hangul at its own width (a tenth larger, 1100 units, nothing added around it), named "Mentora Text
+  Hangul": for boxes in the code face where Korean is written as sentences (the output of a program and why, an
+  answer to a past exam question), where two cells a syllable would spread the words apart.
 
 Both are under the SIL Open Font License 1.1; their licenses are in web/src/fonts. The copyright and license
 records of each font's name table are kept.
@@ -81,7 +84,8 @@ def latin(path: str) -> None:
     font.save(f"{OUT}/jetbrains-mono-latin.woff2")
 
 
-def hangul(path: str, metrics: TTFont) -> None:
+def hangul(path: str, metrics: TTFont, cell: int | None, family: str, out: str) -> None:
+    """The Hangul of D2Coding drawn a tenth larger: centred in `cell` units, or at its own width when it is None."""
     font = TTFont(path)
     s = subset.Subsetter(options(["ccmp", "locl", "ljmo", "vjmo", "tjmo"]))
     s.populate(unicodes=HANGUL)
@@ -104,14 +108,15 @@ def hangul(path: str, metrics: TTFont) -> None:
         width, lsb = hmtx[name]
         if width != full:
             continue
+        advance = cell or round(full * SCALE)
         glyph = glyf[name]
         if glyph.numberOfContours:
             glyph.coordinates.scale((SCALE, SCALE))
-            glyph.coordinates.translate((round((WIDE - full * SCALE) / 2), 0))
+            glyph.coordinates.translate((round((advance - full * SCALE) / 2), 0))
             glyph.coordinates.toInt()
             glyph.recalcBounds(glyf)
             lsb = glyph.xMin
-        hmtx[name] = (WIDE, lsb)
+        hmtx[name] = (advance, lsb)
     # A line with Korean in it is as tall as one without.
     hhea, os2, ref_hhea, ref_os2 = font["hhea"], font["OS/2"], metrics["hhea"], metrics["OS/2"]
     hhea.ascent, hhea.descent, hhea.lineGap = ref_hhea.ascent, ref_hhea.descent, ref_hhea.lineGap
@@ -121,9 +126,9 @@ def hangul(path: str, metrics: TTFont) -> None:
         ref_os2.sTypoLineGap,
     )
     os2.usWinAscent, os2.usWinDescent = ref_os2.usWinAscent, ref_os2.usWinDescent
-    os2.xAvgCharWidth = WIDE
-    rename(font, "Mentora Code Hangul")
-    font.save(f"{OUT}/mentora-code-hangul.woff2")
+    os2.xAvgCharWidth = cell or round(full * SCALE)
+    rename(font, family)
+    font.save(f"{OUT}/{out}")
 
 
 def rename(font: TTFont, family: str) -> None:
@@ -148,4 +153,5 @@ def rename(font: TTFont, family: str) -> None:
 if __name__ == "__main__":
     jetbrains, d2coding = sys.argv[1:3]
     latin(jetbrains)
-    hangul(d2coding, TTFont(jetbrains))
+    hangul(d2coding, TTFont(jetbrains), WIDE, "Mentora Code Hangul", "mentora-code-hangul.woff2")
+    hangul(d2coding, TTFont(jetbrains), None, "Mentora Text Hangul", "mentora-text-hangul.woff2")
