@@ -393,9 +393,9 @@ describe('the past exams of the exam page', () => {
     years: [2023, 2022],
   };
 
-  it('lists the sets with their record, starts a sitting, and has a set without questions read', async () => {
+  it('lists the sets with their record, opens a set as its tab, and has a set without questions read', async () => {
     vi.spyOn(api, 'pastExams').mockResolvedValue(overview);
-    const start = vi.spyOn(api, 'startPastRun').mockResolvedValue({ ...overview.runs[0], id: 9 } as PastSitting['run']);
+    const start = vi.spyOn(api, 'startPastRun');
     const extract = vi
       .spyOn(api, 'extractPastExam')
       .mockResolvedValue(overview.exams[1] as PastOverview['exams'][number]);
@@ -409,16 +409,18 @@ describe('the past exams of the exam page', () => {
       '#/courses/2/past-wrong',
     );
     expect(screen.getByText(/3문항 중 3문항 풂 · 정답 2개 · 부분 정답 1개/)).toBeTruthy();
+    // A sitting of a set opens in the set's tab.
+    expect(screen.getByRole('link', { name: /2023 2학기 기말/ }).getAttribute('href')).toBe('#/past/5/3');
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '문제 추출' }));
     });
     expect(extract).toHaveBeenCalledWith(6, 'deepseek');
 
-    // Starting a sitting leaves for it.
+    // A set is answered in its tab of the study screen, which starts the sitting.
     fireEvent.click(screen.getByRole('button', { name: '풀기' }));
-    await waitFor(() => expect(window.location.hash).toBe('#/courses/2/solve/9'));
-    expect(start).toHaveBeenCalledWith(2, { mode: 'set', exam_id: 5 });
+    expect(window.location.hash).toBe('#/past/5');
+    expect(start).not.toHaveBeenCalled();
   });
 
   it('asks for a key before a set can be read', async () => {

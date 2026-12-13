@@ -74,6 +74,7 @@ interface Focus {
  */
 export function PdfView({
   materialId,
+  load,
   pages,
   page,
   within = 0,
@@ -89,6 +90,11 @@ export function PdfView({
   onBase,
 }: {
   materialId: number;
+  /**
+   * Reads another PDF than the material's (a past exam's): the same for as long as the file is the same, as a new one
+   * reads the file again.
+   */
+  load?: () => Promise<ArrayBuffer>;
   /** Pages of the material, known before the file has loaded, so the column has its length at once. */
   pages: number;
   /** The page to show when `scroll` changes, and how far down it (0 to 1) the top of the pane goes. */
@@ -127,8 +133,7 @@ export function PdfView({
   useEffect(() => {
     let cancelled = false;
     let task: PDFDocumentLoadingTask | null = null;
-    api
-      .materialFile(materialId)
+    (load ? load() : api.materialFile(materialId))
       .then((data) => {
         if (cancelled) throw new Error('closed');
         task = getDocument({
@@ -154,7 +159,7 @@ export function PdfView({
       cancelled = true;
       void task?.destroy();
     };
-  }, [materialId]);
+  }, [materialId, load]);
 
   // The page asked for stays at the top until the reader scrolls: the pages change size while the screen settles
   // (side by side or not, the real page shape once the file is read), and the page must not slip meanwhile.

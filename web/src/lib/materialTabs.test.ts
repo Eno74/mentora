@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { closeTab, keepTabs, loadTabs, moveTab, type OpenTabs, saveTabs, showTab } from './materialTabs.ts';
+import {
+  closeTab,
+  keepTabs,
+  loadTabs,
+  moveTab,
+  type OpenTab,
+  type OpenTabs,
+  saveTabs,
+  showTab,
+  tabHref,
+  tabKey,
+} from './materialTabs.ts';
 
-const tabs = (active: number, ...ids: number[]): OpenTabs => ({
-  tabs: ids.map((id) => ({ id, name: `m${id}` })),
-  active,
-});
-const ids = (open: OpenTabs) => open.tabs.map((t) => t.id);
+const m = (id: number, name = `m${id}`): OpenTab => ({ kind: 'material', id, name });
+const p = (id: number, name = `p${id}`): OpenTab => ({ kind: 'past', id, name });
+const tabs = (active: string, ...list: OpenTab[]): OpenTabs => ({ tabs: list, active });
+const keys = (open: OpenTabs) => open.tabs.map(tabKey);
 
 function memoryStore() {
   const items = new Map<string, string>();
@@ -15,102 +25,102 @@ function memoryStore() {
   };
 }
 
+describe('tab keys and addresses', () => {
+  it('tells a material from a past exam of the same number', () => {
+    expect(tabKey(m(5))).toBe('m5');
+    expect(tabKey(p(5))).toBe('p5');
+    expect(tabHref(m(5))).toBe('#/materials/5');
+    expect(tabHref(p(5))).toBe('#/past/5');
+  });
+});
+
 describe('showTab', () => {
-  it('opens a material not open yet at the end and shows it', () => {
-    const open = showTab(tabs(1, 1, 2), 9, 'm9');
-    expect(ids(open)).toEqual([1, 2, 9]);
-    expect(open.active).toBe(9);
+  it('opens a tab not open yet at the end and shows it, a past exam among materials', () => {
+    const open = showTab(tabs('m1', m(1), m(2)), p(1));
+    expect(keys(open)).toEqual(['m1', 'm2', 'p1']);
+    expect(open.active).toBe('p1');
   });
 
-  it('shows an open material in its place, its name brought up to date', () => {
-    const open = showTab(tabs(1, 1, 2, 3), 2, '새 이름');
-    expect(ids(open)).toEqual([1, 2, 3]);
-    expect(open.active).toBe(2);
-    expect(open.tabs[1]?.name).toBe('새 이름');
+  it('shows an open tab in its place, its name brought up to date', () => {
+    const open = showTab(tabs('m1', m(1), p(2), m(3)), p(2, '2023 기말 운영체제'));
+    expect(keys(open)).toEqual(['m1', 'p2', 'm3']);
+    expect(open.active).toBe('p2');
+    expect(open.tabs[1]?.name).toBe('2023 기말 운영체제');
   });
 
-  it('keeps the name it has while the material is still being read', () => {
-    const before = tabs(2, 1, 2);
-    expect(showTab(before, 2, '')).toBe(before);
+  it('keeps the name it has while what it shows is still being read', () => {
+    const before = tabs('m2', m(1), m(2));
+    expect(showTab(before, m(2, ''))).toBe(before);
   });
 });
 
 describe('closeTab', () => {
   it('closing the tab on screen shows the one to its right, at the end the one to its left', () => {
-    expect(closeTab(tabs(2, 1, 2, 3), 2)).toEqual(tabs(3, 1, 3));
-    expect(closeTab(tabs(3, 1, 2, 3), 3)).toEqual(tabs(2, 1, 2));
+    expect(closeTab(tabs('p2', m(1), p(2), m(3)), 'p2')).toEqual(tabs('m3', m(1), m(3)));
+    expect(closeTab(tabs('m3', m(1), p(2), m(3)), 'm3')).toEqual(tabs('p2', m(1), p(2)));
   });
 
   it('closing the last tab leaves none on screen', () => {
-    expect(closeTab(tabs(5, 5), 5)).toEqual({ tabs: [], active: 0 });
+    expect(closeTab(tabs('m5', m(5)), 'm5')).toEqual({ tabs: [], active: '' });
   });
 
   it('closing another tab keeps the one on screen', () => {
-    expect(closeTab(tabs(3, 1, 2, 3), 1)).toEqual(tabs(3, 2, 3));
+    expect(closeTab(tabs('m3', p(1), m(2), m(3)), 'p1')).toEqual(tabs('m3', m(2), m(3)));
   });
 });
 
 describe('moveTab', () => {
-  it('puts a dragged tab where the tab it is dragged onto stands', () => {
-    expect(ids(moveTab(tabs(1, 1, 2, 3, 4), 1, 3))).toEqual([2, 3, 1, 4]);
-    expect(ids(moveTab(tabs(1, 1, 2, 3, 4), 4, 2))).toEqual([1, 4, 2, 3]);
+  it('puts a dragged tab where the tab it is dragged onto stands, whatever their kinds', () => {
+    expect(keys(moveTab(tabs('m1', m(1), m(2), p(3), m(4)), 'm1', 'p3'))).toEqual(['m2', 'p3', 'm1', 'm4']);
+    expect(keys(moveTab(tabs('m1', m(1), m(2), p(3), m(4)), 'm4', 'm2'))).toEqual(['m1', 'm4', 'm2', 'p3']);
   });
 });
 
 describe('keepTabs', () => {
-  it('drops materials no longer in the course and renames the rest, keeping the one on screen', () => {
-    const names = new Map([
-      [1, '1주차'],
-      [3, 'm3'],
-    ]);
-    const open = keepTabs(tabs(7, 1, 2, 3, 7), names, 7);
-    expect(open.tabs).toEqual([
-      { id: 1, name: '1주차' },
-      { id: 3, name: 'm3' },
-      { id: 7, name: 'm7' },
-    ]);
-    expect(open.active).toBe(7);
+  it('drops what is no longer in the course and renames the rest, keeping the one on screen', () => {
+    const names = {
+      material: new Map([
+        [1, '1주차'],
+        [3, 'm3'],
+      ]),
+      past: new Map([[4, '2024 중간 운영체제']]),
+    };
+    const open = keepTabs(tabs('m7', m(1), m(2), p(4), p(5), m(3), m(7)), names, 'm7');
+    expect(open.tabs).toEqual([m(1, '1주차'), p(4, '2024 중간 운영체제'), m(3), m(7)]);
+    expect(open.active).toBe('m7');
   });
 
-  it('leaves the tabs as they are when nothing changed', () => {
-    const before = tabs(1, 1, 2);
-    expect(
-      keepTabs(
-        before,
-        new Map([
-          [1, 'm1'],
-          [2, 'm2'],
-        ]),
-        1,
-      ),
-    ).toBe(before);
+  it('leaves the tabs of a kind not read yet as they are', () => {
+    const before = tabs('p9', m(1), p(9, '기출'));
+    const open = keepTabs(before, { material: new Map([[1, 'm1']]), past: null }, 'm1');
+    expect(open).toBe(before);
   });
 });
 
 describe('loadTabs and saveTabs', () => {
   it('keeps the tabs of each course apart', () => {
     const store = memoryStore();
-    saveTabs(1, tabs(2, 1, 2), store);
-    saveTabs(4, tabs(8, 8), store);
-    expect(loadTabs(1, store)).toEqual(tabs(2, 1, 2));
-    expect(loadTabs(4, store)).toEqual(tabs(8, 8));
-    expect(loadTabs(5, store)).toEqual({ tabs: [], active: 0 });
+    saveTabs(1, tabs('p2', m(1), p(2)), store);
+    saveTabs(4, tabs('m8', m(8)), store);
+    expect(loadTabs(1, store)).toEqual(tabs('p2', m(1), p(2)));
+    expect(loadTabs(4, store)).toEqual(tabs('m8', m(8)));
+    expect(loadTabs(5, store)).toEqual({ tabs: [], active: '' });
+  });
+
+  it('reads tabs kept before past exams could be open as materials', () => {
+    const store = memoryStore();
+    store.setItem('mentora.lecture.tabs.1', '{"tabs":[{"id":2,"name":"a"},{"id":3,"name":"b"}],"active":3}');
+    expect(loadTabs(1, store)).toEqual(tabs('m3', m(2, 'a'), m(3, 'b')));
   });
 
   it('reads past what it cannot use', () => {
     const store = memoryStore();
     store.setItem(
       'mentora.lecture.tabs.1',
-      '{"tabs":[{"id":2,"name":"a"},{"id":2},{"id":-1},"x",{"id":3}],"active":9}',
+      '{"tabs":[{"id":2,"name":"a"},{"id":2},{"kind":"past","id":2},{"kind":"video","id":4},{"id":-1},"x",{"id":3}],"active":"m9"}',
     );
-    expect(loadTabs(1, store)).toEqual({
-      tabs: [
-        { id: 2, name: 'a' },
-        { id: 3, name: '' },
-      ],
-      active: 0,
-    });
+    expect(loadTabs(1, store)).toEqual({ tabs: [m(2, 'a'), p(2, ''), m(3, '')], active: '' });
     store.setItem('mentora.lecture.tabs.1', 'not json');
-    expect(loadTabs(1, store)).toEqual({ tabs: [], active: 0 });
+    expect(loadTabs(1, store)).toEqual({ tabs: [], active: '' });
   });
 });

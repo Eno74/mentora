@@ -122,7 +122,7 @@ function HomeChannels({ route }: { route: Route }) {
 
 const COURSE_VIEWS: [Route['page'][], string, string, GlyphName][] = [
   [['course', 'course-edit', 'course-import'], '', '홈', 'hash'],
-  [['course-exam', 'course-notices', 'past-exam', 'past-run', 'past-wrong'], '/exam', '시험 대비', 'exam'],
+  [['course-exam', 'course-notices', 'past-exam', 'past-run', 'past-wrong', 'past-tab'], '/exam', '시험 대비', 'exam'],
   [['remarks'], '/remarks', '녹취 모아보기', 'transcript'],
   [['course-progress'], '/progress', '녹취 연결', 'mic'],
   [['course-memory'], '/memory', '메모리', 'memory'],

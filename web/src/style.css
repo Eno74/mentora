@@ -770,13 +770,44 @@ button.category-head:hover {
   text-decoration: none;
 }
 
-/* The materials of the course open as tabs, and + to open another. The tabs narrow down to a least width, then the
-   row scrolls sideways (its scrollbar hidden: a wheel, a swipe, or the tab on screen scrolled into it). */
+/* The materials and past exams of the course open as tabs, and + to open another. Every tab keeps one width; when they
+   do not fit, the row scrolls sideways (its scrollbar hidden: a wheel, a touchpad, a swipe or a drag on the row, or the
+   tab on screen scrolled into it) and fades at an end that hides tabs. */
 .doc-tabs {
+  position: relative;
   display: flex;
   flex: 0 1 auto;
   align-items: flex-end;
   min-width: 0;
+}
+
+/* The fades: over the row's left end, and just left of the +, which stays in sight at the right end. */
+.doc-tabs::before,
+.doc-tab-add-slot::before {
+  position: absolute;
+  top: 0;
+  bottom: 1px;
+  z-index: 1;
+  width: 1.75rem;
+  opacity: 0;
+  pointer-events: none;
+  content: "";
+  transition: opacity 0.15s;
+}
+
+.doc-tabs::before {
+  left: 0;
+  background: linear-gradient(to right, var(--bg), transparent);
+}
+
+.doc-tab-add-slot::before {
+  right: 100%;
+  background: linear-gradient(to left, var(--bg), transparent);
+}
+
+.doc-tabs-more-left::before,
+.doc-tabs-more-right .doc-tab-add-slot::before {
+  opacity: 1;
 }
 
 .doc-tabs-strip {
@@ -799,9 +830,9 @@ button.category-head:hover {
 
 .doc-tab {
   display: flex;
-  flex: 0 1 15rem;
+  flex: 0 0 11rem;
   align-items: center;
-  min-width: 7.5rem;
+  min-width: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-m) var(--radius-m) 0 0;
   color: var(--muted);
@@ -901,8 +932,7 @@ button.category-head:hover {
   }
 
   .doc-tab {
-    flex-basis: 10rem;
-    min-width: 6.5rem;
+    flex-basis: 9rem;
   }
 
   .doc-tab-link {
@@ -5618,6 +5648,80 @@ details.past-original > summary {
   margin: 0;
 }
 
+/* A past exam open as a tab: its pictures one under the other, its text with the question's lines marked, and its
+   questions in the pane beside them. */
+.past-picture {
+  position: relative;
+  max-width: none;
+  margin: 0 auto 0.75rem;
+}
+
+.past-picture-page {
+  position: relative;
+}
+
+.past-picture canvas {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.past-picture figcaption {
+  text-align: center;
+}
+
+.past-text-piece {
+  margin: 0 -0.5rem;
+  padding: 0 0.5rem;
+  border-left: 3px solid transparent;
+}
+
+/* The pieces of a text are one document: no card around each. */
+.past-text-piece .notes {
+  padding: 0.125rem 0.25rem;
+  border: 0;
+  background: none;
+}
+
+.past-text-current {
+  border-left-color: var(--accent);
+  background: var(--accent-soft, var(--hover));
+}
+
+.past-tab-solve .past-question {
+  margin-top: 0.75rem;
+}
+
+.past-tab-questions {
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.past-tab-questions .menu-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: baseline;
+  width: 100%;
+  text-align: left;
+}
+
+.past-tab-questions .menu-item[aria-current="true"] {
+  background: var(--hover);
+}
+
+.past-tab-question-text {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A box the exam printed to fill in: ⟦(A)⟧, in prose and in code. */
 .past-blank {
   display: inline-block;
@@ -5774,6 +5878,11 @@ details.past-original > summary {
   align-items: center;
   gap: 0.5rem;
   margin: 0.75rem 0;
+}
+
+/* In the panel of a past exam's tab, above the tutor. */
+.past-tab-ask .past-help {
+  margin: 0;
 }
 
 .past-refs {

@@ -20,6 +20,7 @@ import { LecturePage } from './pages/LecturePage.tsx';
 import { CourseNoticesPage } from './pages/NoticeExamsPage.tsx';
 import { PastExamPage } from './pages/PastExamReviewPage.tsx';
 import { PastRunPage, PastWrongPage } from './pages/PastSolvePage.tsx';
+import { PastTabPage } from './pages/PastTabPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
@@ -96,7 +97,9 @@ export default function App() {
   }, []);
 
   const courseId = COURSE_ID_PAGES.includes(route.page) && 'id' in route ? (route.id ?? 0) : 0;
-  const shownCourse = route.page === 'material' ? lectureCourse : courseId;
+  // The study screen: a material's lecture or a past exam, open as tabs of the course.
+  const study = route.page === 'material' || route.page === 'past-tab';
+  const shownCourse = study ? lectureCourse : courseId;
   const signedIn = account !== null && account !== undefined;
 
   // The rail's courses: read once signed in, and again on coming to or leaving the course list, where courses are
@@ -126,7 +129,7 @@ export default function App() {
 
   // On the lecture, the channel list opened slides over it (the lecture keeps its width) until Esc, a press beside
   // it, or the fold button in its head closes it.
-  const overlay = route.page === 'material' && sideOpen;
+  const overlay = study && sideOpen;
   const closeNav = useCallback(() => {
     setDrawer(false);
     setSideOpen(false);
@@ -195,10 +198,9 @@ export default function App() {
     return <SignInPage config={config} onSignedIn={loadAccount} />;
   }
 
-  const lecture = route.page === 'material';
+  const lecture = study;
   const folded = lecture && !sideOpen;
-  const pageClass =
-    route.page === 'material' ? 'page page-wide' : BROAD_PAGES.includes(route.page) ? 'page page-broad' : 'page';
+  const pageClass = study ? 'page page-wide' : BROAD_PAGES.includes(route.page) ? 'page page-broad' : 'page';
   const openCourse = shownCourse !== 0 && course?.id === shownCourse ? course : null;
   const courseName = openCourse?.name ?? courses?.find((c) => c.id === shownCourse)?.name ?? '';
   const appClass = ['app', lecture && 'side-overlay', folded && 'side-folded', drawer && 'drawer-open']
@@ -260,6 +262,9 @@ export default function App() {
               {route.page === 'calendar' && <CalendarPage />}
               {route.page === 'time' && <TimePage />}
               {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
+              {route.page === 'past-tab' && (
+                <PastTabPage key={route.id} examId={route.id} runId={route.run} config={config} />
+              )}
               {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
               {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} config={config} />}
               {route.page === 'past-exam' && (

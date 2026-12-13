@@ -155,21 +155,9 @@ export function PastExamPage({
           <h2>문항 {questions.length}개</h2>
           <div className="actions">
             {questions.length > 0 && (
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={busy}
-                onClick={() =>
-                  void api.startPastRun(id, { mode: 'set', exam_id: exam.id }).then(
-                    (run) => {
-                      window.location.hash = `#/courses/${id}/solve/${run.id}`;
-                    },
-                    (failure) => setError(problemText(failure)),
-                  )
-                }
-              >
+              <a className="button button-primary" href={`#/past/${exam.id}`}>
                 이 세트 풀기
-              </button>
+              </a>
             )}
           </div>
         </div>

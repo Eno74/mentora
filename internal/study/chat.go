@@ -411,10 +411,11 @@ func chatQuestion(in ChatAsk, m store.Material) (store.ChatMessage, error) {
 			return bad("An attachment comes from the PDF, the note, a transcript, the conversation or a past exam.")
 		}
 		// A transcript is not paged by the material; 0 says so. A quote of the
-		// conversation or of a past exam question is text, of no page.
+		// conversation is text, of no page; so is a past exam question, and a
+		// part of a past exam's original cut out as a picture.
 		quote := a.Source == "chat" || a.Source == "exam"
-		if quote && (a.Kind != "text" || a.Page != 0) {
-			return bad("A quote of the conversation or of a past exam is text of no page.")
+		if quote && (a.Page != 0 || (a.Source == "chat" && a.Kind != "text")) {
+			return bad("A quote of the conversation is text of no page; a quote of a past exam is of no page.")
 		}
 		if a.Page < 0 || a.Page > pages || (a.Page == 0 && a.Source != "transcript" && !quote) {
 			return bad("The material has no such page.")
