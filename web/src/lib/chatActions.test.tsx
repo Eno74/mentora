@@ -18,6 +18,8 @@ const message = (id: number, role: ChatMessage['role'], text: string, sessionId 
   status: 'done',
   read_pages: [],
   cites: [],
+  refs: [],
+  ref_cites: [],
   attachments: [],
   created_at: id,
 });
@@ -159,7 +161,7 @@ describe('the buttons under a message', () => {
           }
         : conversation,
     );
-    const retry = vi.spyOn(api, 'retryChat').mockImplementation(async (_id, _provider, _page, onEvent) => {
+    const retry = vi.spyOn(api, 'retryChat').mockImplementation(async (_id, _provider, _page, _course, onEvent) => {
       onEvent({ type: 'text', text: '새 답' });
       onEvent({ type: 'answer', message: message(21, 'assistant', '새 답: 수열의 극한', 5) });
       onEvent({ type: 'title', session: session(5, '극한의 예', 2, 11) });
@@ -175,7 +177,7 @@ describe('the buttons under a message', () => {
     });
 
     expect(reask).toHaveBeenCalledWith(2, 12, '예를 들어 줘');
-    expect(retry).toHaveBeenCalledWith(5, 'openai', 1, expect.any(Function));
+    expect(retry).toHaveBeenCalledWith(5, 'openai', 1, true, expect.any(Function));
     expect(screen.getByText('새 답: 수열의 극한')).not.toBeNull();
     expect(screen.getByRole('heading', { name: '극한의 예' })).not.toBeNull();
     expect(screen.getByText('↳ 이 답변까지 이어받은 새 세션')).not.toBeNull();
@@ -205,7 +207,7 @@ describe('the buttons under a message', () => {
         ? { session: session(6, '예를 들면?', 2, 11), inherited: [], messages: [message(30, 'user', '예를 들면?', 6)] }
         : conversation,
     );
-    const retry = vi.spyOn(api, 'retryChat').mockImplementation(async (_id, _provider, _page, onEvent) => {
+    const retry = vi.spyOn(api, 'retryChat').mockImplementation(async (_id, _provider, _page, _course, onEvent) => {
       onEvent({ type: 'answer', message: message(31, 'assistant', '다른 예', 6) });
     });
     await openConversation();
@@ -216,7 +218,7 @@ describe('the buttons under a message', () => {
       fireEvent.click(again);
     });
     expect(reask).toHaveBeenCalledWith(2, 12, undefined);
-    expect(retry).toHaveBeenCalledWith(6, 'openai', 1, expect.any(Function));
+    expect(retry).toHaveBeenCalledWith(6, 'openai', 1, true, expect.any(Function));
     expect(screen.getByText('다른 예')).not.toBeNull();
   });
 

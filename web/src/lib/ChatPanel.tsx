@@ -707,6 +707,7 @@ function Message({
   // An answer is quoted as it reads, like text selected in it: without Markdown's marks, citations as "(5쪽)".
   const quote = () => {
     const notes = root.current?.querySelector<HTMLElement>('.notes');
+    // biome-ignore lint/performance/useDomNodeTextContent: the rendered text keeps the breaks between paragraphs and items, which textContent runs together
     onReply(notes ? (notes.innerText ?? notes.textContent ?? '') : message.text);
   };
   const actions = (
