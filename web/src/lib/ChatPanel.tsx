@@ -314,9 +314,9 @@ export function ChatPanel({
     }
   };
 
-  /** Quotes a whole message in the next question ("답장"), like a reply to text selected in it. */
-  const reply = (message: ChatMessage) => {
-    const quote = replyDraft(message.text);
+  /** Quotes a whole message, `text` as it reads, in the next question ("답장"), like a reply to text selected in it. */
+  const reply = (text: string) => {
+    const quote = replyDraft(text);
     if (!quote) return;
     if (!drafts.some((d) => d.source === 'chat' && d.text === quote.text)) {
       onDrafts([...drafts, quote].slice(-MAX_DRAFTS));
@@ -439,7 +439,7 @@ export function ChatPanel({
                       message={m}
                       last={own.length === 0 && i === current.inherited.length - 1}
                       onCite={onOpenPage}
-                      onReply={() => reply(m)}
+                      onReply={reply}
                     />
                   ))}
                 </div>
@@ -455,7 +455,7 @@ export function ChatPanel({
                   message={m}
                   last={m === last}
                   onCite={onOpenPage}
-                  onReply={() => reply(m)}
+                  onReply={reply}
                   onBranch={m.role === 'assistant' && m.status !== 'failed' && m.text ? () => branch(m) : undefined}
                   onEdit={isLastQuestion ? () => setEditing({ id: m.id, text: m.text }) : undefined}
                   onRetry={
@@ -689,7 +689,8 @@ function Message({
   /** The last message of the conversation: its buttons show without the pointer on it. */
   last: boolean;
   onCite: (page: number) => void;
-  onReply: () => void;
+  /** Quotes the message, given as it reads on the page. */
+  onReply: (text: string) => void;
   /** Absent for a message a branch inherits, and for a question. */
   onBranch?: () => void;
   /** Only on the last question. */
@@ -702,8 +703,14 @@ function Message({
   edit?: QuestionEdit;
 }) {
   const turn = last ? 'chat-turn chat-turn-last' : 'chat-turn';
+  const root = useRef<HTMLDivElement>(null);
+  // An answer is quoted as it reads, like text selected in it: without Markdown's marks, citations as "(5쪽)".
+  const quote = () => {
+    const notes = root.current?.querySelector<HTMLElement>('.notes');
+    onReply(notes ? (notes.innerText ?? notes.textContent ?? '') : message.text);
+  };
   const actions = (
-    <MessageActions copy={message.text} onReply={onReply}>
+    <MessageActions copy={message.text} onReply={quote}>
       {onEdit && (
         <ActionButton
           glyph="pencil"
@@ -728,7 +735,7 @@ function Message({
   // Text selected in a message can be quoted in the next question ("답글", see LecturePage).
   if (message.role === 'user') {
     return (
-      <div className={`${turn} chat-turn-question`}>
+      <div ref={root} className={`${turn} chat-turn-question`}>
         {edit ? (
           <QuestionEditor message={message} edit={edit} canAsk={canAsk} />
         ) : (
@@ -742,7 +749,7 @@ function Message({
     );
   }
   return (
-    <div className={`${turn} chat-answer`} data-ask-source="chat" data-ask-page={0}>
+    <div ref={root} className={`${turn} chat-answer`} data-ask-source="chat" data-ask-page={0}>
       <p className="chat-who">Mentora</p>
       {message.text && <Notes markdown={citeMarkdown(message.text, message.refs)} />}
       {message.status === 'stopped' && <p className="muted">중지한 답입니다.</p>}
@@ -798,7 +805,8 @@ function QuestionEditor({ message, edit, canAsk }: { message: ChatMessage; edit:
     const b = box.current;
     if (!b) return;
     b.style.height = 'auto';
-    b.style.height = `${b.scrollHeight}px`;
+    // The box has a border, which scrollHeight leaves out.
+    b.style.height = `${b.scrollHeight + b.offsetHeight - b.clientHeight}px`;
   }, [edit.text]);
   useEffect(() => {
     const b = box.current;

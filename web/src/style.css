@@ -3905,14 +3905,6 @@ html.resizing * {
   margin-top: 0.2rem;
 }
 
-.chat-answer .chat-actions {
-  margin-left: -0.4rem;
-}
-
-.chat-turn-question .chat-actions {
-  margin-right: -0.4rem;
-}
-
 .icon-button.chat-action {
   width: 1.875rem;
   height: 1.875rem;

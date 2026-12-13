@@ -125,8 +125,8 @@ describe('the buttons under a message', () => {
     expect(answerCopy.getAttribute('aria-label')).toBe('복사');
   });
 
-  it('quote a whole message above the box as a reply, cut short when long, keeping the question being written', async () => {
-    const long = `${'가'.repeat(MAX_QUOTE)}끝`;
+  it('quote a whole message above the box as it reads, cut short when long, keeping the question being written', async () => {
+    const long = `**극한**은 [p.2] ${'가'.repeat(MAX_QUOTE)}끝`;
     vi.mocked(api.chat).mockResolvedValue({
       ...conversation,
       messages: [...conversation.messages.slice(0, 3), message(13, 'assistant', long)],
@@ -139,6 +139,7 @@ describe('the buttons under a message', () => {
 
     fireEvent.click(screen.getAllByRole('button', { name: '답장' }).at(-1) as HTMLElement);
     const cut = quotes()[1] ?? '';
+    expect(cut.startsWith('극한은 (2쪽) 가가')).toBe(true);
     expect(cut.length).toBe(MAX_QUOTE);
     expect(cut.endsWith('가…')).toBe(true);
     // Twice the same message is one quote.
