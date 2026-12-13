@@ -20,8 +20,8 @@ import (
 
 // cutModel plays a model whose answer is cut at its output limit when it is
 // asked for too much at once: more than pages pages, more than one line of
-// page long, or anything of page never. Otherwise it writes every page of the
-// run as it is, one block a page.
+// page long, or anything of page never, and the story of the whole handout
+// always. Otherwise it explains every page of the run by its text as it is.
 type cutModel struct {
 	mu    sync.Mutex
 	pages int
@@ -42,8 +42,8 @@ func (m *cutModel) provider(string, string) (llm.Provider, error) {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		pages := pageText.FindAllStringSubmatch(req.Messages[0].Text, -1)
-		run := cutRun{answered: len(pages) <= m.pages}
-		var blocks []map[string]any
+		run := cutRun{answered: len(pages) <= m.pages && !strings.HasPrefix(req.System, storySystem)}
+		var explained []map[string]any
 		for _, p := range pages {
 			n, _ := strconv.Atoi(p[1])
 			lines := strings.Split(strings.TrimSpace(p[2]), "\n")
@@ -51,14 +51,14 @@ func (m *cutModel) provider(string, string) (llm.Provider, error) {
 			if n == m.never || (n == m.long && len(lines) > 1) {
 				run.answered = false
 			}
-			blocks = append(blocks, map[string]any{"from": n, "to": n, "markdown": p[2]})
+			explained = append(explained, explainedPage(n, p[2]))
 		}
 		m.runs = append(m.runs, run)
 		if !run.answered {
 			return &llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Text: "The note of"}, Stop: llm.StopMaxTokens,
 				Usage: llm.Usage{InputTokens: 100, OutputTokens: 20}}, nil
 		}
-		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Scheduling", "blocks": blocks, "skipped": []any{}})), nil
+		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Scheduling", "pages": explained})), nil
 	}), nil
 }
 

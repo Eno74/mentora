@@ -1644,6 +1644,18 @@ a.row-title:hover {
   color: inherit;
 }
 
+/* A page the class did not explain, and what neither the handout nor the class says (보충), apart from the rest. */
+.notes blockquote.note-untaught {
+  border-left-style: dashed;
+  color: var(--muted);
+}
+
+.notes blockquote.note-extra {
+  border-left-style: dotted;
+  background: var(--surface);
+  color: inherit;
+}
+
 .notes-image {
   color: var(--muted);
 }
@@ -3779,6 +3791,35 @@ html.resizing * {
 .note-block-current .note-page {
   background: var(--accent-soft);
   color: var(--accent-ink);
+}
+
+/* What a page is to the lecture (a note of a story and pages): the pages it teaches marked, the background and the
+   meta pages folded to their title. */
+.note-tag {
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.note-tag-core {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.note-unfold {
+  min-height: 1.75rem;
+  margin-left: 0.25rem;
+  padding: 0.05rem 0.6rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.note-folded {
+  margin: 0.5rem 0 0;
+  color: var(--muted);
 }
 
 .note-controls {

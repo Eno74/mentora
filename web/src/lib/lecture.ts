@@ -23,6 +23,15 @@ export function blockForPage(blocks: readonly NoteBlock[], page: number): number
   return before >= 0 ? before : blocks.length > 0 ? 0 : -1;
 }
 
+/**
+ * The block of the note that is about `page` itself: in a note of a story and pages the page's own block, not the
+ * story or the last page to review that share its page; else blockForPage.
+ */
+export function pageBlockFor(blocks: readonly NoteBlock[], page: number): number {
+  const own = blocks.findIndex((b) => b.from <= page && page <= b.to && b.tag !== 'story' && b.tag !== 'closing');
+  return own >= 0 ? own : blockForPage(blocks, page);
+}
+
 /** The pages of the original a block holds, for its label ("5쪽", "5–7쪽"). */
 export function pageLabel(block: NoteBlock): string {
   return block.from === block.to ? `${block.from}쪽` : `${block.from}–${block.to}쪽`;
@@ -104,6 +113,11 @@ export type LectureAction =
    * and the note stays where the reader is.
    */
   | { type: 'open-page'; page: number; inNote?: boolean }
+  /**
+   * A part of the note was asked for by its first page (a step of the lecture's story): the note goes to that page's own
+   * block, and side by side the PDF to the page. The view stays.
+   */
+  | { type: 'open-part'; page: number }
   /** Wide screen: the reader started using one side; the other side follows it from now on. */
   | { type: 'lead'; view: View }
   /**
@@ -237,6 +251,16 @@ export function lectureReducer(
       const next: LectureState = { ...state, view: 'pdf', page: action.page };
       if (!split || action.inNote) return { ...next, scroll: { pane: 'pdf', seq } };
       return { ...next, place: placeForPage(blocks, action.page, state.place), scroll: { pane: 'both', seq } };
+    }
+    case 'open-part': {
+      const block = pageBlockFor(blocks, action.page);
+      if (block < 0) return state;
+      return {
+        ...state,
+        page: action.page,
+        place: { block, paragraph: 0 },
+        scroll: { pane: split ? 'both' : 'note', seq },
+      };
     }
     case 'follow': {
       if (!split || state.view !== 'pdf') return state;

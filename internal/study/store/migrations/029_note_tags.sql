@@ -1,0 +1,14 @@
+-- Lecture notes of a story and page explanations (README "강의 노트와 원문
+-- 전환", 정리 노트 C안, lecture_notes.format 3): a story of the lecture
+-- first, then one block per page of the handout, each tagged with what the
+-- page is to the lecture, and a page to review before the exam last.
+--
+-- tag says what a block of a format 3 version is: story (the story of the
+-- lecture, first), closing (the page to review before the exam, last), or the
+-- tag of its page: core (what the lecture teaches), support (examples and
+-- steps), background (history, motivation, organisation) or meta (a cover,
+-- an agenda, a closing page). The lecture screen folds background and meta
+-- pages. '' for the blocks of every other version.
+--
+-- Undone by store/rollback/029_note_tags.sql.
+ALTER TABLE lecture_note_blocks ADD COLUMN tag TEXT NOT NULL DEFAULT '';

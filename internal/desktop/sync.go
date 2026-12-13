@@ -97,7 +97,7 @@ var migratedTables = []struct{ name, columns string }{
 	{"blocked_times", "id, label, kind, days, start_min, end_min, created_at"},
 	{"planner_settings", "day_start, day_end, daily_max, unplaced, built_on, updated_at"},
 	{"lecture_notes", "id, material_id, version, job_id, pages, pages_done, title, provider, model, rules, input_tokens, output_tokens, created_at, finished_at, format, outline"},
-	{"lecture_note_blocks", "note_id, seq, page_from, page_to, markdown, skipped"},
+	{"lecture_note_blocks", "note_id, seq, page_from, page_to, markdown, skipped, tag"},
 	{"transcripts", "id, material_id, name, format, roll_calls, names, masked, job_id, provider, model, input_tokens, output_tokens, created_at, finished_at"},
 	{"transcript_materials", "transcript_id, position, material_id, first_page, pages"},
 	{"transcript_paragraphs", "transcript_id, seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to"},
