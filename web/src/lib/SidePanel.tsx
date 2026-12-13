@@ -12,15 +12,14 @@ export interface PanelTabInfo {
 
 /**
  * The lecture's panel at the right edge, or a sheet over the lecture on a narrow screen: a row of icon tabs (the one
- * open also shows its name) and the open tab under it. As a sheet it is a popup: a press outside it or Esc closes it,
- * asking first when `dirty` (a question typed and not sent).
+ * open also shows its name) and the open tab under it. As a sheet it is a popup: a press outside it or Esc closes it.
+ * Closing loses nothing typed: the tutor's draft is kept by the lecture (see chatDraft.ts).
  */
 export function SidePanel({
   tabs,
   tab,
   onTab,
   sheet,
-  dirty,
   onClose,
   children,
 }: {
@@ -28,13 +27,12 @@ export function SidePanel({
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   sheet: boolean;
-  dirty: boolean;
   onClose: () => void;
   /** Every tab's content, each a tabpanel hidden unless open (so the conversation keeps its state). */
   children: ReactNode;
 }) {
   const panel = useRef<HTMLElement>(null);
-  useDismiss(panel, sheet, onClose, dirty);
+  useDismiss(panel, sheet, onClose);
   return (
     <aside
       ref={panel}

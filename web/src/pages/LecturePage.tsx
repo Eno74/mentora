@@ -11,6 +11,7 @@ import {
 import { api } from '../lib/api.ts';
 import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
+import { useChatDraft } from '../lib/chatDraft.ts';
 import { MAX_QUOTE } from '../lib/chat.ts';
 import {
   blockAtLine,
@@ -181,9 +182,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     const kept = localStorage.getItem(PANEL_TAB_KEY);
     return kept === 'summary' || kept === 'transcripts' ? kept : 'tutor';
   });
-  // A question typed in the tutor and not sent: closing the sheet asks first.
-  const [typed, setTyped] = useState(false);
-  const [drafts, setDrafts] = useState<DraftAttachment[]>([]);
+  // The question being written to the tutor and its attachments, of this material: kept here and in sessionStorage,
+  // as the panel is gone while folded and mounts again when it turns into a sheet or back.
+  const [chatDraft, setChatDraft] = useChatDraft(id);
+  const drafts = chatDraft.attachments;
   const [askFocus, setAskFocus] = useState(0);
   const [pending, setPending] = useState<Ask | null>(null);
   const picked = useRef(pending);
@@ -579,7 +581,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     localStorage.setItem(PANEL_TAB_KEY, tab);
     setChatOpen(true);
   };
-  const attachDraft = (draft: DraftAttachment) => setDrafts((list) => [...list, draft].slice(-MAX_DRAFTS));
+  const attachDraft = (draft: DraftAttachment) =>
+    setChatDraft((d) => ({ ...d, attachments: [...d.attachments, draft].slice(-MAX_DRAFTS) }));
   const askTutor = () => {
     openTab('tutor');
     setAskFocus((n) => n + 1);
@@ -1077,14 +1080,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
 
       {chatOpen && !sheet && chatBar}
       {chatOpen && (
-        <SidePanel
-          tabs={panelTabs}
-          tab={tab}
-          onTab={openTab}
-          sheet={sheet}
-          dirty={typed}
-          onClose={() => setChatOpen(false)}
-        >
+        <SidePanel tabs={panelTabs} tab={tab} onTab={openTab} sheet={sheet} onClose={() => setChatOpen(false)}>
           <PanelBody id="summary" open={tab === 'summary'}>
             <PageSummary
               material={material}
@@ -1101,12 +1097,13 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             keys={keys}
             providerLabel={providerLabel}
             isLocal={(name) => config.providers.some((p) => p.name === name && p.local)}
+            text={chatDraft.text}
+            onText={(text) => setChatDraft((d) => ({ ...d, text }))}
             drafts={drafts}
-            onDrafts={setDrafts}
+            onDrafts={(attachments) => setChatDraft((d) => ({ ...d, attachments }))}
             focus={askFocus}
             onOpenPage={(page) => dispatch({ type: 'open-page', page })}
             open={tab === 'tutor'}
-            onDirty={setTyped}
             attach={attach}
           />
           {paged(material) && (

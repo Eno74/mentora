@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api } from './api.ts';
 import { chipLabel, citeMarkdown, layoutTree, sourceLabel } from './chat.ts';
+import { loadChatSession, saveChatSession } from './chatDraft.ts';
 import { SuggestionCard } from './Memory.tsx';
 import { dateTime, failureText, modelText, problemText } from './messages.ts';
 import type {
@@ -25,8 +26,9 @@ const PROVIDER_KEY = 'mentora.chat.provider';
  * The AI tutor, a tab of the lecture's panel. It shows one conversation (a session) and, from the tree button, the
  * session tree of the material: every session of the material, whatever page it was started on.
  *
- * Opening the material opens the conversation talked in last in it, or a new one. Turning pages changes neither the
- * tree nor the conversation; a new conversation starts on the page on screen, which its node shows.
+ * Opening the material opens the conversation open in it before in this tab (so a draft goes on with the conversation
+ * it was written for), else the one talked in last, or a new one. Turning pages changes neither the tree nor the
+ * conversation; a new conversation starts on the page on screen, which its node shows.
  */
 export function ChatPanel({
   material,
@@ -34,12 +36,13 @@ export function ChatPanel({
   keys,
   providerLabel,
   isLocal,
+  text,
+  onText,
   drafts,
   onDrafts,
   focus,
   onOpenPage,
   open: shown,
-  onDirty,
   attach,
 }: {
   material: MaterialDetail;
@@ -49,6 +52,9 @@ export function ChatPanel({
   providerLabel: (name: string) => string;
   /** The provider is an AI CLI on this computer: it answers in one piece, not streamed. */
   isLocal: (name: string) => boolean;
+  /** The question being written; kept by the lecture, so it outlives the panel being folded (see chatDraft.ts). */
+  text: string;
+  onText: (text: string) => void;
   /** Attachments of the next question, added by "질문하기" on the lecture. */
   drafts: DraftAttachment[];
   onDrafts: (drafts: DraftAttachment[]) => void;
@@ -57,8 +63,6 @@ export function ChatPanel({
   onOpenPage: (page: number) => void;
   /** The tab is open (it stays mounted while another tab is, keeping the conversation). */
   open: boolean;
-  /** Says whether a question is typed and not sent, so closing the sheet asks first. */
-  onDirty: (dirty: boolean) => void;
   /** What the + under the box can attach to the question (a region of the original, the page). */
   attach: MenuItem[];
 }) {
@@ -67,7 +71,6 @@ export function ChatPanel({
   const [detail, setDetail] = useState<ChatDetail | null>(null);
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [listOpen, setListOpen] = useState(false);
-  const [text, setText] = useState('');
   const [provider, setProvider] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
   const [streaming, setStreaming] = useState<{ sessionId: number; text: string } | null>(null);
   const [error, setError] = useState('');
@@ -77,8 +80,6 @@ export function ChatPanel({
   const input = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const dirty = text.trim() !== '';
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
 
   const key = keys.find((k) => k.provider === provider) ?? keys[0];
   const detailRef = useRef(detail);
@@ -100,7 +101,10 @@ export function ChatPanel({
         });
         if (!opened.current) {
           opened.current = true;
-          setSessionId(list[0]?.id ?? null);
+          const kept = loadChatSession(material.id);
+          setSessionId(
+            kept === 'new' ? null : kept !== null && list.some((s) => s.id === kept) ? kept : (list[0]?.id ?? null),
+          );
         }
       },
       (failure) => {
@@ -113,6 +117,8 @@ export function ChatPanel({
   }, [material.id, reload]);
 
   useEffect(() => {
+    // Not before the first list opened one: the null meanwhile is no choice.
+    if (opened.current) saveChatSession(material.id, sessionId);
     if (sessionId === null) {
       setDetail(null);
       return;
@@ -130,7 +136,7 @@ export function ChatPanel({
     return () => {
       cancelled = true;
     };
-  }, [sessionId]);
+  }, [material.id, sessionId]);
 
   useEffect(() => {
     if (focus === 0) return;
@@ -217,7 +223,7 @@ export function ChatPanel({
         return;
       }
     }
-    setText('');
+    onText('');
     onDrafts([]);
     stick.current = true;
     setStreaming({ sessionId: id, text: '' });
@@ -225,7 +231,7 @@ export function ChatPanel({
       await api.ask(id, { text: question, provider: key.provider, page, attachments }, apply(id));
     } catch (failure) {
       // Refused before anything was saved: the question is still the student's to send.
-      setText(question);
+      onText(question);
       onDrafts(attachments);
       setError(problemText(failure));
     } finally {
@@ -287,7 +293,7 @@ export function ChatPanel({
     </button>
   );
   const suggest = (question: string) => {
-    setText(question);
+    onText(question);
     input.current?.focus();
   };
 
@@ -462,7 +468,7 @@ export function ChatPanel({
                 placeholder="질문하기"
                 aria-label="질문"
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => onText(e.target.value)}
                 onKeyDown={(e) => {
                   // Enter sends, Shift+Enter breaks the line; Enter that ends a Korean syllable is the input method's.
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
