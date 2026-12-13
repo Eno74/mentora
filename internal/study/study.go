@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -67,6 +68,9 @@ type Service struct {
 	// nil keeps them as text with pages.
 	Converter *Converter
 	pdfs      pdfQueue
+	// pastLine starts the reading of waiting past exams one user at a time
+	// (pastexam_wait.go).
+	pastLine sync.Mutex
 
 	chat      chatRuns
 	lmsLogins lmsLogins

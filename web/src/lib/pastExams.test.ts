@@ -15,9 +15,17 @@ import {
   answerText,
   choiceAnswer,
   choiceNumbers,
+  draftPastExams,
+  draftProblem,
   guessPastMeta,
   linesOf,
+  MAX_EXAM_PICTURES,
+  mergeDrafts,
+  type PastDraft,
   pageFile,
+  pastFileTaken,
+  pictureStem,
+  splitDraft,
   tutorQuote,
 } from './pastExams.ts';
 
@@ -153,5 +161,105 @@ describe('asking the AI tutor about a question', () => {
     expect(tutorOpenAsked(8, session)).toBe(false);
     tutorOpened(7, session);
     expect(tutorOpenAsked(7, session)).toBe(false);
+  });
+});
+
+describe('drafting past exams out of many files', () => {
+  const now = new Date(2026, 11, 13);
+  const file = (name: string, type = '') => new File(['x'], name, { type, lastModified: 1 });
+  const names = (drafts: PastDraft[]) => drafts.map((d) => d.files.map((f) => f.name).join('+'));
+
+  it('knows the page number at the end of a picture’s name', () => {
+    expect(pictureStem('2023 중간 p2.jpg')).toBe('2023 중간');
+    expect(pictureStem('2023 중간 (3).jpg')).toBe('2023 중간');
+    expect(pictureStem('2023 중간_04.png')).toBe('2023 중간');
+    expect(pictureStem('final-page-3.webp')).toBe('final');
+    expect(pictureStem('기말 2쪽.jpeg')).toBe('기말');
+    expect(pictureStem('IMG_1234.JPG')).toBe('IMG');
+    expect(pictureStem('scan.png')).toBe('scan');
+  });
+
+  it('takes documents, texts and pictures, mixed, and nothing else', () => {
+    for (const name of [
+      'a.pdf',
+      'b.HWP',
+      'c.hwpx',
+      'd.pptx',
+      'e.txt',
+      'f.md',
+      'g.markdown',
+      'h.jpg',
+      'i.PNG',
+      'j.webp',
+    ]) {
+      expect(pastFileTaken(file(name)), name).toBe(true);
+    }
+    expect(pastFileTaken(file('photo', 'image/jpeg'))).toBe(true);
+    for (const name of ['a.docx', 'b.zip', 'c.heic', 'd.ppt', 'e']) expect(pastFileTaken(file(name)), name).toBe(false);
+  });
+
+  it('makes each document an exam, and the pictures of one exam’s pages one, filled in from the names', () => {
+    const files = [
+      file('2023 중간 2.jpg', 'image/jpeg'),
+      file('[2022 Fall] OS_final.pdf'),
+      file('2023 중간 1.jpg', 'image/jpeg'),
+      file('2023 중간 10.jpg', 'image/jpeg'),
+      file('2024-1 퀴즈.md'),
+      file('2023 기말 1.png', 'image/png'),
+      file('2021_midterm.hwp'),
+    ];
+    const drafts = draftPastExams(files, 'name', [], now);
+    expect(names(drafts)).toEqual([
+      '[2022 Fall] OS_final.pdf',
+      '2021_midterm.hwp',
+      '2023 기말 1.png',
+      '2023 중간 1.jpg+2023 중간 2.jpg+2023 중간 10.jpg',
+      '2024-1 퀴즈.md',
+    ]);
+    expect(drafts.map((d) => d.meta)).toEqual([
+      { name: '[2022 Fall] OS_final', year: 2022, term: '2', kind: 'final', credit: '' },
+      { name: '2021_midterm', year: 2021, term: '', kind: 'midterm', credit: '' },
+      { name: '2023 기말 1', year: 2023, term: '', kind: 'final', credit: '' },
+      { name: '2023 중간', year: 2023, term: '', kind: 'midterm', credit: '' },
+      { name: '2024-1 퀴즈', year: 2024, term: '', kind: 'quiz', credit: '' },
+    ]);
+    // All pictures as one exam, or one exam each; the documents stay as they are.
+    expect(names(draftPastExams(files, 'one', [], now))).toContain(
+      '2023 기말 1.png+2023 중간 1.jpg+2023 중간 2.jpg+2023 중간 10.jpg',
+    );
+    expect(draftPastExams(files, 'each', [], now)).toHaveLength(7);
+  });
+
+  it('keeps what the student wrote when the pictures are grouped again', () => {
+    const files = [file('a 1.jpg', 'image/jpeg'), file('a 2.jpg', 'image/jpeg'), file('notes.pdf')];
+    const [pictures, pdf] = draftPastExams(files, 'name', [], now);
+    if (!pictures || !pdf) throw new Error('two drafts');
+    const edited = { ...pictures, meta: { ...pictures.meta, name: '2023 중간', year: 2023 }, edited: true };
+    const again = draftPastExams(files, 'each', [edited, pdf], now);
+    expect(names(again)).toEqual(['a 1.jpg', 'a 2.jpg', 'notes.pdf']);
+    expect(again[0]?.meta.name).toBe('2023 중간');
+    expect(again[1]?.meta.name).toBe('a 2');
+  });
+
+  it('puts pictures together and apart by hand, and refuses an exam of too many', () => {
+    const drafts = draftPastExams(
+      [file('x.jpg', 'image/jpeg'), file('y.jpg', 'image/jpeg'), file('z.pdf')],
+      'each',
+      [],
+      now,
+    );
+    expect(names(mergeDrafts(drafts, [2, 0], now))).toEqual(names(drafts)); // a document is not a page
+    const merged = mergeDrafts(drafts, [1, 0], now);
+    expect(names(merged)).toEqual(['x.jpg+y.jpg', 'z.pdf']);
+    expect(names(splitDraft(merged, 0, now))).toEqual(['x.jpg', 'y.jpg', 'z.pdf']);
+    const many = draftPastExams(
+      Array.from({ length: MAX_EXAM_PICTURES + 1 }, (_, i) => file(`p ${i + 1}.jpg`, 'image/jpeg')),
+      'name',
+      [],
+      now,
+    );
+    expect(many).toHaveLength(1);
+    expect(many[0] && draftProblem(many[0])).toBe('too_many_pictures');
+    expect(merged[0] && draftProblem(merged[0])).toBe('');
   });
 });

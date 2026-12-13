@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api } from '../lib/api.ts';
 import { loadChatDraft } from '../lib/chatDraft.ts';
 import type {
   CourseHomeDetail,
   PastAttempt,
+  PastExam,
   PastOverview,
   PastQuestion,
   PastSitting,
   PastSolveQuestion,
   StoredKey,
 } from '../lib/model.ts';
-import { PastExamSection } from './PastExams.tsx';
+import { PastExamSection, pastUploads } from './PastExams.tsx';
 import { PastRunPage } from './PastSolvePage.tsx';
 
 const providers = [{ name: 'deepseek', label: 'DeepSeek' }];
@@ -105,6 +106,13 @@ function revealed(q: PastSolveQuestion, over: Partial<PastQuestion>): PastQuesti
   return { ...q, revealed: true, ...over };
 }
 
+beforeAll(() => {
+  // jsdom draws no modal dialogs; showing one only opens it.
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.open = true;
+  };
+});
+
 beforeEach(() => {
   vi.spyOn(api, 'course').mockResolvedValue(course);
   vi.spyOn(api, 'keys').mockResolvedValue([key]);
@@ -131,12 +139,10 @@ describe('a sitting', () => {
       choices: [],
     });
     vi.spyOn(api, 'pastRun').mockResolvedValue(sitting([first, second]));
-    const answer = vi
-      .spyOn(api, 'answerPast')
-      .mockResolvedValue({
-        attempt: attempt({}),
-        question: revealed(first, { answer: '1', explanation: 'FIFO는 스케줄링 방식이다.' }),
-      });
+    const answer = vi.spyOn(api, 'answerPast').mockResolvedValue({
+      attempt: attempt({}),
+      question: revealed(first, { answer: '1', explanation: 'FIFO는 스케줄링 방식이다.' }),
+    });
     render(<PastRunPage id={2} runId={3} providers={providers} />);
 
     const choice = await screen.findByRole('button', { name: /FIFO/ });
@@ -261,6 +267,63 @@ describe('a sitting', () => {
   });
 });
 
+describe('how a question is shown', () => {
+  const pictured = question({
+    regions: [{ page: 1, x: 0.1, y: 0.1, w: 0.5, h: 0.2 }],
+    files: [{ id: 7, name: 'p1.jpg', kind: 'image', pages: 1, size: 10 }],
+  });
+  const toggle = (details: HTMLDetailsElement, open: boolean) =>
+    act(() => {
+      details.open = open;
+      details.dispatchEvent(new Event('toggle'));
+    });
+
+  it('keeps the original closed until the student opens it, then opens it on every question', async () => {
+    vi.spyOn(api, 'pastRun').mockResolvedValue(sitting([pictured]));
+    vi.spyOn(api, 'pastExamFile').mockReturnValue(new Promise(() => {}));
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    const details = (await screen.findByText('원본 보기')).closest('details');
+    if (!details) throw new Error('no details');
+    expect(details.open).toBe(false);
+
+    toggle(details, true);
+    expect(localStorage.getItem('mentora.past.original')).toBe('1');
+    cleanup();
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    const again = (await screen.findByText('원본 보기')).closest('details');
+    expect(again?.open).toBe(true);
+
+    // Closed again, it stays closed.
+    if (again) toggle(again, false);
+    expect(localStorage.getItem('mentora.past.original')).toBe('0');
+  });
+
+  it('grows the answer box with what is written, from four lines, without a handle to drag', async () => {
+    const essay = question({ kind: 'essay', body: '문맥 교환을 설명하시오.', choices: [], instant: false });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(sitting([essay]));
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    const box = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: '답' });
+    expect(box.rows).toBe(4);
+    expect(box.classList.contains('auto-height')).toBe(true);
+
+    // Nothing is laid out here: the box says how tall its text is, and how wide it is.
+    let tall = 0;
+    let wide = 0;
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, get: () => tall });
+    Object.defineProperty(box, 'clientWidth', { configurable: true, get: () => wide });
+    tall = 240;
+    fireEvent.change(box, { target: { value: '레지스터를\n저장하고\n다음 프로세스의\n상태를\n불러온다.' } });
+    expect(box.style.height).toBe('240px');
+    // A narrower window breaks the lines elsewhere.
+    tall = 312;
+    wide = 280;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(box.style.height).toBe('312px');
+  });
+});
+
 describe('the past exams of the exam page', () => {
   const overview: PastOverview = {
     exams: [
@@ -277,6 +340,7 @@ describe('the past exams of the exam page', () => {
         created_at: 0,
         files: [],
         pictures: false,
+        waiting: 0,
         questions: 12,
         answered: 8,
         correct: 6,
@@ -296,6 +360,7 @@ describe('the past exams of the exam page', () => {
         created_at: 0,
         files: [],
         pictures: false,
+        waiting: 0,
         questions: 0,
         answered: 0,
         correct: 0,
@@ -358,5 +423,140 @@ describe('the past exams of the exam page', () => {
     render(<PastExamSection courseId={2} keys={[]} providerLabel={(name) => name} />);
     expect(await screen.findByRole('link', { name: '설정에서 키 저장하기' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '문제 추출' })).toBeNull();
+  });
+
+  it('shows the sets waiting their turn to be read, takes one out of the line, and reads the rest at once', async () => {
+    const unread = overview.exams[1] as PastExam;
+    const waiting: PastExam = { ...unread, id: 7, label: '2021 기말', waiting: 2 };
+    const running: PastExam = {
+      ...unread,
+      id: 8,
+      label: '2020 중간',
+      job: { id: 4, status: 'running', questions: 0, input_tokens: 0, output_tokens: 0 },
+    };
+    const failed: PastExam = {
+      ...unread,
+      id: 9,
+      label: '2019 기말',
+      job: {
+        id: 3,
+        status: 'failed',
+        error: { code: 'provider_billing', message: '' },
+        questions: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+      },
+    };
+    vi.spyOn(api, 'pastExams').mockResolvedValue({ ...overview, exams: [...overview.exams, waiting, running, failed] });
+    const stop = vi.spyOn(api, 'stopPastExtract').mockResolvedValue({ ...waiting, waiting: 0 });
+    const extract = vi.spyOn(api, 'extractPastExam').mockResolvedValue(unread);
+    render(<PastExamSection courseId={2} keys={[key]} providerLabel={(name) => name} />);
+
+    expect(await screen.findByText('추출 대기 2번째')).toBeTruthy();
+    expect(screen.getByText('추출 중')).toBeTruthy();
+    expect(screen.getByText(/추출 실패: 제공자 계정의 잔액/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '2021 기말 추출 취소' }));
+    });
+    expect(stop).toHaveBeenCalledWith(7);
+
+    // The one never read and the one that failed, in the order of the list.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '추출 안 된 2개 모두 추출' }));
+    });
+    expect(extract.mock.calls).toEqual([
+      [6, 'deepseek'],
+      [9, 'deepseek'],
+    ]);
+  });
+
+  it('uploads many files at once as the exams they make, filled in from their names and corrected together', async () => {
+    const empty: PastOverview = { ...overview, exams: [], runs: [], questions: 0, answered: 0, correct: 0, wrong: 0 };
+    vi.spyOn(api, 'pastExams').mockResolvedValue(empty);
+    const base = overview.exams[1] as PastExam;
+    const ids: Record<string, number> = { '[2022 Fall] OS_final': 20, '2021_midterm': 21, '2023 중간': 22 };
+    const upload = vi
+      .spyOn(api, 'uploadPastExam')
+      .mockImplementation(async (_course, meta) => ({ ...base, id: ids[meta.name] ?? 0, name: meta.name }));
+    const picture = vi.spyOn(api, 'addPastPicture').mockImplementation(async (id) => ({ ...base, id }));
+    const extract = vi
+      .spyOn(api, 'extractPastExam')
+      .mockImplementation(async (id) => ({ ...base, id, waiting: id - 19 }));
+    render(<PastExamSection courseId={2} keys={[key]} providerLabel={(name) => name} />);
+    fireEvent.click(await screen.findByRole('button', { name: '기출 올리기' }));
+
+    const files = [
+      new File(['%PDF'], '[2022 Fall] OS_final.pdf', { type: 'application/pdf' }),
+      new File(['x'], '2023 중간 1.jpg', { type: 'image/jpeg' }),
+      new File(['x'], '2023 중간 2.jpg', { type: 'image/jpeg' }),
+      new File(['x'], '2021_midterm.hwp'),
+      new File(['x'], 'report.docx'),
+    ];
+    fireEvent.change(screen.getByLabelText('기출 파일'), { target: { files } });
+    expect(screen.getByText(/올릴 수 없는 형식이라 1개를 뺐습니다\(report\.docx\)/)).toBeTruthy();
+    const rows = () => within(screen.getByRole('list', { name: '올릴 기출' })).getAllByRole('listitem');
+    expect(rows()).toHaveLength(3);
+    const [pdf, hwp, photos] = rows();
+    if (!pdf || !hwp || !photos) throw new Error('three rows');
+    expect(within(pdf).getByLabelText<HTMLInputElement>('이름').value).toBe('[2022 Fall] OS_final');
+    expect(within(pdf).getByLabelText<HTMLInputElement>('연도').value).toBe('2022');
+    expect(within(pdf).getByLabelText<HTMLSelectElement>('학기').value).toBe('2');
+    expect(within(pdf).getByLabelText<HTMLSelectElement>('시험 종류').value).toBe('final');
+    expect(within(hwp).getByLabelText<HTMLSelectElement>('시험 종류').value).toBe('midterm');
+    expect(within(photos).getByText('사진 2장 · 2023 중간 1.jpg 외')).toBeTruthy();
+    expect(within(photos).getByLabelText<HTMLInputElement>('이름').value).toBe('2023 중간');
+
+    // The pictures can be one exam each instead, and back.
+    fireEvent.change(screen.getByLabelText('사진 묶기'), { target: { value: 'each' } });
+    expect(rows()).toHaveLength(4);
+    fireEvent.change(screen.getByLabelText('사진 묶기'), { target: { value: 'name' } });
+    expect(rows()).toHaveLength(3);
+
+    // Two of them were of the first semester: picked and changed at once.
+    const [, second, third] = rows();
+    if (!second || !third) throw new Error('rows');
+    fireEvent.click(within(second).getByRole('checkbox'));
+    fireEvent.click(within(third).getByRole('checkbox'));
+    fireEvent.change(screen.getByLabelText('한 번에 바꿀 학기'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: '고른 2개에 적용' }));
+    expect(within(second).getByLabelText<HTMLSelectElement>('학기').value).toBe('1');
+    fireEvent.change(screen.getByPlaceholderText('에타, 직접 정리 …'), { target: { value: '에타' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '기출 3개 올리고 문제 추출' }));
+    });
+    await waitFor(() => expect(extract).toHaveBeenCalledTimes(3));
+    expect(upload).toHaveBeenCalledWith(
+      2,
+      { name: '[2022 Fall] OS_final', year: 2022, term: '2', kind: 'final', credit: '에타' },
+      files[0],
+      expect.anything(),
+    );
+    expect(upload).toHaveBeenCalledWith(
+      2,
+      { name: '2021_midterm', year: 2021, term: '1', kind: 'midterm', credit: '에타' },
+      files[3],
+      expect.anything(),
+    );
+    expect(upload).toHaveBeenCalledWith(
+      2,
+      { name: '2023 중간', year: 2023, term: '1', kind: 'midterm', credit: '에타' },
+      files[1],
+      expect.anything(),
+    );
+    expect(picture).toHaveBeenCalledWith(22, files[2], expect.anything());
+    expect(extract.mock.calls.map(([id, provider]) => `${id} ${provider}`).sort()).toEqual([
+      '20 deepseek',
+      '21 deepseek',
+      '22 deepseek',
+    ]);
+
+    // Each file's way, after the dialog: in, then waiting its turn on the server.
+    const panel = await screen.findByRole('region', { name: '올리는 기출' });
+    expect(within(panel).getByText('기출 올리기 끝 · 3개')).toBeTruthy();
+    expect(within(panel).getByText('추출 대기 3번째')).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('region', { name: '올리는 기출' })).toBeNull();
+    expect(pastUploads.entries).toEqual([]);
   });
 });

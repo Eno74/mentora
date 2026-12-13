@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { AutoTextarea } from '../lib/AutoTextarea.tsx';
 import { refHref, refLabel, refTitle } from '../lib/chat.ts';
 import { queueTutorQuote } from '../lib/chatDraft.ts';
 import { modelProblemText, modelText, problemText } from '../lib/messages.ts';
@@ -119,8 +120,15 @@ function QuestionHelp({
   );
 }
 
+/**
+ * Whether "원본 보기" is open: closed until the student opens it, then as they last left it, on every question of every
+ * past exam.
+ */
+const ORIGINAL_KEY = 'mentora.past.original';
+
 /** The question as it is asked: what set it is of, its text, and the area of the original it was read from. */
 function QuestionBody({ question }: { question: PastSolveQuestion }) {
+  const [original, setOriginal] = useState(() => localStorage.getItem(ORIGINAL_KEY) === '1');
   return (
     <>
       <p className="past-question-meta">
@@ -132,7 +140,15 @@ function QuestionBody({ question }: { question: PastSolveQuestion }) {
       </p>
       <Notes markdown={question.body} />
       {question.regions.length > 0 && (
-        <details className="past-original" open>
+        <details
+          className="past-original"
+          open={original}
+          onToggle={(event) => {
+            const open = event.currentTarget.open;
+            setOriginal(open);
+            localStorage.setItem(ORIGINAL_KEY, open ? '1' : '0');
+          }}
+        >
           <summary>원본 보기</summary>
           <PastRegions
             examId={question.exam_id}
@@ -179,7 +195,9 @@ function ResultPanel({ question, attempt }: { question: PastQuestion; attempt: P
         {attempt.answer === '' ? (
           <p className="muted">답하지 않음</p>
         ) : (
-          <pre className="past-given">{answerText(question, attempt.answer)}</pre>
+          <pre className={question.kind === 'code' ? 'past-given past-given-code' : 'past-given'}>
+            {answerText(question, attempt.answer)}
+          </pre>
         )}
       </div>
       <AnswerBlock question={question} />
@@ -261,13 +279,15 @@ function AnswerInput({
       </label>
     );
   }
+  // Code keeps the code face as it is; an output (and why) or a blank is in it with Korean at its own width; an essay is
+  // in the page's face.
   const code = question.kind !== 'essay';
   return (
     <label className="field">
       <span>{question.kind === 'code_output' ? '출력 (컴파일 에러면 그렇게 쓰고 이유를)' : '답'}</span>
-      <textarea
-        className={code ? 'past-code' : undefined}
-        rows={question.kind === 'essay' || question.kind === 'code' ? 7 : 4}
+      <AutoTextarea
+        className={question.kind === 'code' ? 'past-code' : code ? 'past-code-text' : undefined}
+        rows={4}
         value={value}
         disabled={disabled}
         maxLength={6000}

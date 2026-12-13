@@ -1,5 +1,6 @@
-import { type DragEvent, type FormEvent, useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api.ts';
+import { type DragEvent, type FormEvent, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { ApiError, api } from '../lib/api.ts';
+import { AutoTextarea } from '../lib/AutoTextarea.tsx';
 import { dateTime, failureText, modelText, problemText } from '../lib/messages.ts';
 import type {
   PastExam,
@@ -10,17 +11,35 @@ import type {
   PastRunRequest,
   StoredKey,
 } from '../lib/model.ts';
-import { accuracyText, guessPastMeta, PAST_KINDS, PAST_TERMS, QUESTION_KINDS } from '../lib/pastExams.ts';
+import {
+  accuracyText,
+  draftPastExams,
+  draftProblem,
+  isPicture,
+  MAX_PAST_FILES,
+  mergeDrafts,
+  PAST_KINDS,
+  PAST_TERMS,
+  type PastDraft,
+  type PictureGrouping,
+  pastFileTaken,
+  QUESTION_KINDS,
+  splitDraft,
+} from '../lib/pastExams.ts';
+import { type PastUpload, PastUploadQueue, type PastUploadState, pending, retryable } from '../lib/pastUploads.ts';
 import { Dialog } from '../lib/popup.tsx';
 import { Glyph } from '../lib/shell.tsx';
+import { carriesFiles, droppedFiles, ignored } from '../lib/uploads.ts';
 
 const POLL_MS = 2000;
 const PROVIDER_KEY = 'mentora.past.provider';
 /** What the file box takes: documents, texts and pictures of pages. */
 const PAST_FILES = '.pdf,.hwp,.hwpx,.pptx,.txt,.md,.markdown,image/png,image/jpeg,image/webp';
-const PICTURE = /^image\/(png|jpeg|webp)$/;
 /** Where past exams usually come from, offered as the student types. */
 const CREDITS = ['에타', '직접 정리', '교수님 배포', '선배 족보'];
+
+/** The one queue of the app: past exams being uploaded go on while the student moves to another page of it. */
+export const pastUploads = new PastUploadQueue(api);
 
 /** The provider whose key reads and marks past exams: the one picked last, else the first with a key. */
 export function usePastProvider(keys: StoredKey[]): [string, (provider: string) => void] {
@@ -69,8 +88,14 @@ export function jobLine(exam: PastExam): string {
   return `추출에 ${tokens.toLocaleString('ko-KR')} 토큰(입력 ${job.input_tokens.toLocaleString('ko-KR')} · 출력 ${job.output_tokens.toLocaleString('ko-KR')})${each}${job.model ? ` · ${modelText(job.model)}` : ''}`;
 }
 
+/** Whether the reading of a past exam's questions is in the job queue: waiting there to start, or running. */
+function reading(exam: PastExam): boolean {
+  return exam.job?.status === 'queued' || exam.job?.status === 'running';
+}
+
 /**
- * The course's past exams on its exam page: uploading one, having its questions read, answering a set or a mix, the
+ * The course's past exams on its exam page: uploading them, one or many at once, having their questions read (the
+ * server reads them in the student's line, a few at a time, with the page open or not), answering a set or a mix, the
  * questions answered wrong, and the record of sittings.
  */
 export function PastExamSection({
@@ -87,6 +112,9 @@ export function PastExamSection({
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<'upload' | 'mix' | null>(null);
   const [provider, setProvider] = usePastProvider(keys);
+  const uploads = useSyncExternalStore(pastUploads.subscribe, pastUploads.snapshot).filter(
+    (u) => u.courseId === courseId,
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -99,12 +127,27 @@ export function PastExamSection({
     void refresh();
   }, [refresh]);
 
-  const reading = overview?.exams.some((e) => e.job?.status === 'queued' || e.job?.status === 'running') ?? false;
+  // Each upload that gets in shows in the list, and again once the reading of its questions is asked for.
+  const arrived = uploads.reduce((n, u) => n + (u.state !== 'done' ? 0 : u.asking ? 1 : 2), 0);
   useEffect(() => {
-    if (!reading) return;
+    if (arrived > 0) void refresh();
+  }, [arrived, refresh]);
+  // What is in is read by the server either way; files not sent yet go with the page.
+  const sending = uploads.some(pending);
+  useEffect(() => {
+    if (!sending) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [sending]);
+
+  const exams = overview?.exams ?? [];
+  const lined = exams.some((e) => e.waiting > 0 || reading(e));
+  useEffect(() => {
+    if (!lined) return;
     const timer = window.setInterval(() => void refresh(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [reading, refresh]);
+  }, [lined, refresh]);
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -133,8 +176,22 @@ export function PastExamSection({
     if (!window.confirm(`기출 "${exam.label}"과 그 문항, 풀이 기록을 모두 지울까요?`)) return;
     void act(() => api.deletePastExam(exam.id));
   };
+  const extract = (exam: PastExam) => void act(() => api.extractPastExam(exam.id, provider));
+  // One after another, so they wait in the line in the order of the list.
+  const extractAll = (list: PastExam[]) =>
+    void act(async () => {
+      let refused: unknown = null;
+      for (const exam of list) {
+        try {
+          await api.extractPastExam(exam.id, provider);
+        } catch (failure) {
+          refused ??= failure;
+        }
+      }
+      if (refused) throw refused;
+    });
+  const unread = exams.filter((e) => e.questions === 0 && e.waiting === 0 && !reading(e));
 
-  const exams = overview?.exams ?? [];
   return (
     <section className="card past-card" aria-label="기출문제">
       <div className="past-head">
@@ -151,11 +208,22 @@ export function PastExamSection({
         </div>
       </div>
       {error && <p className="error">{error}</p>}
+      {uploads.length > 0 && (
+        <PastUploadPanel
+          courseId={courseId}
+          uploads={uploads}
+          exams={exams}
+          canRead={keys.length > 0}
+          busy={busy}
+          onExtract={extract}
+          onRetryExtract={(upload) => void act(() => pastUploads.retryExtract(upload.key, provider))}
+        />
+      )}
       {overview === null && !error && <p className="muted">불러오는 중…</p>}
-      {overview !== null && exams.length === 0 && (
+      {overview !== null && exams.length === 0 && uploads.length === 0 && (
         <p className="muted">
           지난 시험지(PDF·한글·사진)나 에타에서 복사한 글, 정리해 둔 마크다운을 올리면 문제를 문항으로 뽑아 한 문제씩
-          풀고 채점받을 수 있습니다.
+          풀고 채점받을 수 있습니다. 여러 개를 한꺼번에 올려도 됩니다.
         </p>
       )}
       {overview !== null && overview.questions > 0 && (
@@ -182,7 +250,9 @@ export function PastExamSection({
       {exams.length > 0 && (
         <ul className="list past-list">
           {exams.map((exam) => {
-            const active = exam.job?.status === 'queued' || exam.job?.status === 'running';
+            const active = reading(exam);
+            const waiting = exam.waiting > 0;
+            const canceled = exam.job?.error?.code === 'canceled';
             return (
               <li key={exam.id} className="row past-row">
                 <span className="past-row-text">
@@ -194,15 +264,22 @@ export function PastExamSection({
                     {exam.label !== exam.name && `${exam.name} · `}
                     {exam.questions > 0
                       ? `문항 ${exam.questions}개 · ${accuracyText(exam.correct, exam.answered)}`
-                      : active
-                        ? '문제를 추출하는 중…'
-                        : '아직 문제를 추출하지 않았습니다'}
+                      : waiting
+                        ? '추출 차례를 기다리는 중…'
+                        : active
+                          ? '문제를 추출하는 중…'
+                          : '아직 문제를 추출하지 않았습니다'}
                   </span>
-                  {exam.job?.status === 'failed' && <span className="error">추출 실패: {failureText(exam.job)}</span>}
-                  {exam.job?.status === 'done' && exam.questions === 0 && (
+                  {exam.job?.status === 'failed' && !waiting && !active && canceled && (
+                    <span className="muted">추출을 취소했습니다.</span>
+                  )}
+                  {exam.job?.status === 'failed' && !waiting && !active && !canceled && (
+                    <span className="error">추출 실패: {failureText(exam.job)}</span>
+                  )}
+                  {exam.job?.status === 'done' && exam.questions === 0 && !waiting && (
                     <span className="muted">문항을 찾지 못했습니다. 검토 화면에서 직접 넣거나 다시 추출하세요.</span>
                   )}
-                  {exam.pictures && exam.questions === 0 && !active && (
+                  {exam.pictures && exam.questions === 0 && !active && !waiting && (
                     <span className="muted">그림으로 된 기출이라 그림을 읽는 모델로 추출해야 합니다.</span>
                   )}
                 </span>
@@ -217,17 +294,29 @@ export function PastExamSection({
                       풀기
                     </button>
                   )}
-                  {exam.questions === 0 && !active && keys.length > 0 && (
+                  {exam.questions === 0 && !active && !waiting && keys.length > 0 && (
                     <button
                       type="button"
                       className="button button-primary"
                       disabled={busy}
-                      onClick={() => void act(() => api.extractPastExam(exam.id, provider))}
+                      onClick={() => extract(exam)}
                     >
                       {exam.job?.status === 'failed' ? '다시 추출' : '문제 추출'}
                     </button>
                   )}
+                  {waiting && <span className="badge badge-queued">추출 대기 {exam.waiting}번째</span>}
                   {active && <span className="badge badge-running">추출 중</span>}
+                  {(waiting || active) && (
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      aria-label={`${exam.label} 추출 취소`}
+                      disabled={busy}
+                      onClick={() => void act(() => api.stopPastExtract(exam.id))}
+                    >
+                      취소
+                    </button>
+                  )}
                   <a className="button button-quiet" href={`#/courses/${courseId}/past/${exam.id}`}>
                     검토
                   </a>
@@ -252,14 +341,23 @@ export function PastExamSection({
             문제를 추출하려면 API 키가 필요합니다. <a href="#/settings">설정에서 키 저장하기</a>
           </p>
         ) : (
-          keys.length > 1 && (
-            <ProviderPick
-              keys={keys}
-              value={provider}
-              providerLabel={providerLabel}
-              onChange={setProvider}
-              label="추출에 쓸 모델"
-            />
+          (keys.length > 1 || unread.length > 1) && (
+            <div className="inline-form past-extract-all">
+              {keys.length > 1 && (
+                <ProviderPick
+                  keys={keys}
+                  value={provider}
+                  providerLabel={providerLabel}
+                  onChange={setProvider}
+                  label="추출에 쓸 모델"
+                />
+              )}
+              {unread.length > 1 && (
+                <button type="button" className="button" disabled={busy} onClick={() => extractAll(unread)}>
+                  추출 안 된 {unread.length}개 모두 추출
+                </button>
+              )}
+            </div>
           )
         ))}
       {overview !== null && overview.runs.length > 0 && (
@@ -307,9 +405,174 @@ export function PastExamSection({
   );
 }
 
+const uploadText: Record<PastUploadState, string> = {
+  waiting: '차례 기다림',
+  uploading: '올리는 중',
+  reading: '파일 읽는 중',
+  done: '올림',
+  failed: '실패',
+};
+
+const uploadBadge: Record<PastUploadState, string> = {
+  waiting: 'badge-queued',
+  uploading: 'badge-running',
+  reading: 'badge-running',
+  done: 'badge-done',
+  failed: 'badge-failed',
+};
+
 /**
- * Uploading a past exam: a file (a PDF, an HWP document, a text or Markdown file) or pictures of its pages, or text
- * pasted in, with its year, semester, kind and where it is from. The questions are read only when asked for.
+ * The past exams being uploaded to the course, one row each, with how far it got: its files going up, then the reading
+ * of its questions on the server, and what failed with a way to try again.
+ */
+function PastUploadPanel({
+  courseId,
+  uploads,
+  exams,
+  canRead,
+  busy,
+  onExtract,
+  onRetryExtract,
+}: {
+  courseId: number;
+  uploads: PastUpload[];
+  exams: PastExam[];
+  canRead: boolean;
+  busy: boolean;
+  onExtract: (exam: PastExam) => void;
+  onRetryExtract: (upload: PastUpload) => void;
+}) {
+  const going = uploads.filter(pending).length;
+  return (
+    <section className="past-uploads" aria-label="올리는 기출">
+      <div className="past-uploads-head">
+        <strong>
+          {going > 0
+            ? `기출 올리는 중 · ${uploads.length - going}/${uploads.length}`
+            : `기출 올리기 끝 · ${uploads.length}개`}
+        </strong>
+        {going === 0 && (
+          <button
+            type="button"
+            className="button button-quiet button-small"
+            onClick={() => pastUploads.clearDone(courseId)}
+          >
+            닫기
+          </button>
+        )}
+      </div>
+      <p className="muted past-uploads-help">
+        {going > 0
+          ? '올리기는 이 창을 닫으면 멈춥니다. 다 올라간 기출의 문제 추출은 서버가 차례로 하니 페이지를 떠나도 됩니다.'
+          : '문제 추출은 서버가 차례로 합니다. 페이지를 떠나도 계속됩니다.'}
+      </p>
+      <ul className="past-upload-list">
+        {uploads.map((upload) => {
+          const exam = exams.find((e) => e.id === upload.exam?.id) ?? upload.exam;
+          const files = upload.draft.files;
+          const percent = upload.size > 0 ? Math.round((upload.sent / upload.size) * 100) : 0;
+          let state = '';
+          let failed = false;
+          if (upload.state === 'done' && exam) {
+            if (upload.asking) state = '문제 추출 차례에 세우는 중…';
+            else if (exam.waiting > 0) state = `추출 대기 ${exam.waiting}번째`;
+            else if (reading(exam)) state = '문제 추출 중…';
+            else if (exam.job?.status === 'done') state = `문항 ${exam.questions}개 추출`;
+            else if (exam.job?.status === 'failed') {
+              failed = exam.job.error?.code !== 'canceled';
+              state = failed ? `추출 실패: ${failureText(exam.job)}` : '추출 취소함';
+            } else if (!upload.provider) state = '올리기만 함';
+          }
+          return (
+            <li key={upload.key} className="past-upload">
+              <span className={`badge ${uploadBadge[upload.state]}`}>{uploadText[upload.state]}</span>
+              <span className="past-upload-name" title={files.map((f) => f.name).join('\n')}>
+                {upload.draft.meta.name}
+                {files.length > 1 && <span className="muted"> · 사진 {files.length}장</span>}
+              </span>
+              {upload.state === 'uploading' && (
+                <>
+                  <progress
+                    className="past-upload-progress"
+                    max={100}
+                    value={percent}
+                    aria-label={`${upload.draft.meta.name} 올린 정도`}
+                  />
+                  <span className="muted past-upload-percent">{percent}%</span>
+                </>
+              )}
+              {state && <span className={failed ? 'past-upload-problem' : 'past-upload-state'}>{state}</span>}
+              {upload.pausedUntil > 0 && (
+                <span className="past-upload-note muted">요청이 몰려 잠시 기다렸다가 이어서 올립니다.</span>
+              )}
+              {upload.problem && <span className="past-upload-problem">{problemText(upload.problem)}</span>}
+              {upload.extractProblem && (
+                <span className="past-upload-problem">
+                  문제 추출을 시작하지 못했습니다. {problemText(upload.extractProblem)}
+                </span>
+              )}
+              <span className="actions past-upload-actions">
+                {retryable(upload) && (
+                  <button
+                    type="button"
+                    className="button button-quiet button-small"
+                    onClick={() => pastUploads.retry(upload.key)}
+                  >
+                    다시 올리기
+                  </button>
+                )}
+                {upload.state === 'failed' && (
+                  <button
+                    type="button"
+                    className="button button-quiet button-small"
+                    aria-label={`${upload.draft.meta.name} 목록에서 빼기`}
+                    onClick={() => pastUploads.remove(upload.key)}
+                  >
+                    빼기
+                  </button>
+                )}
+                {canRead && upload.extractProblem && (
+                  <button
+                    type="button"
+                    className="button button-quiet button-small"
+                    disabled={busy}
+                    onClick={() => onRetryExtract(upload)}
+                  >
+                    다시 추출
+                  </button>
+                )}
+                {canRead && !upload.extractProblem && failed && exam && exam.questions === 0 && (
+                  <button
+                    type="button"
+                    className="button button-quiet button-small"
+                    disabled={busy}
+                    onClick={() => onExtract(exam)}
+                  >
+                    다시 추출
+                  </button>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** "Leave as it is" in the controls that change the year, semester or kind of several drafts at once. */
+const KEEP = '*';
+
+function draftKey(draft: PastDraft): string {
+  return draft.files.map((f) => `${f.name}/${f.size}/${f.lastModified}`).join('|');
+}
+
+/**
+ * Uploading past exams: files (PDFs, HWP documents, texts or Markdown files, pictures of pages; several at once, mixed)
+ * or text pasted in. Each exam of the files is filled in with its year, semester and kind from its name, to correct one
+ * by one or several at once; pictures are made into exams by name, all into one, or one each, and can be put together
+ * or apart by hand. Once confirmed the files go up on the app's queue (pastUploads) and, when asked for, their
+ * questions wait in the student's line on the server.
  */
 function PastUploadDialog({
   courseId,
@@ -330,67 +593,99 @@ function PastUploadDialog({
 }) {
   const [tab, setTab] = useState<'file' | 'paste'>('file');
   const [files, setFiles] = useState<File[]>([]);
+  const [grouping, setGrouping] = useState<PictureGrouping>('name');
+  const [drafts, setDrafts] = useState<PastDraft[]>([]);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [bulk, setBulk] = useState({ year: '', term: KEEP, kind: KEEP });
   const [text, setText] = useState('');
   const [meta, setMeta] = useState<PastMeta>({ name: '', year: 0, term: '', kind: 'other', credit: '' });
+  const [credit, setCredit] = useState('');
   const [extract, setExtract] = useState(keys.length > 0);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
   const take = (picked: File[]) => {
-    if (picked.length === 0) return;
-    if (picked.length > 1 && !picked.every((f) => PICTURE.test(f.type))) {
-      setError('여러 개를 한 번에 올릴 수 있는 것은 쪽을 찍은 그림뿐입니다. 문서는 하나씩 올려 주세요.');
-      return;
+    const fresh = picked.filter(
+      (f) =>
+        !ignored(f.name) &&
+        !files.some((g) => g.name === f.name && g.size === f.size && g.lastModified === f.lastModified),
+    );
+    const usable = fresh.filter(pastFileTaken);
+    const room = Math.max(0, MAX_PAST_FILES - files.length);
+    const added = usable.slice(0, room);
+    const notes: string[] = [];
+    const refused = fresh.filter((f) => !pastFileTaken(f));
+    if (refused[0]) {
+      notes.push(
+        `올릴 수 없는 형식이라 ${refused.length}개를 뺐습니다(${refused[0].name}${refused.length > 1 ? ' 외' : ''}).`,
+      );
     }
+    if (usable.length > room) notes.push(`한 번에 ${MAX_PAST_FILES}개까지라 ${usable.length - room}개를 뺐습니다.`);
+    setNotice(notes.join(' '));
+    if (added.length === 0) return;
     setError('');
-    const sorted = [...picked].sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
-    const [first] = sorted;
-    if (!first) return;
-    setFiles(sorted);
-    const guess = guessPastMeta(first.name);
-    setMeta((m) => ({
-      ...m,
-      name: m.name || first.name.replace(/\.[A-Za-z0-9]{1,5}$/, ''),
-      year: m.year || guess.year,
-      term: m.term || guess.term,
-      kind: m.kind === 'other' ? guess.kind : m.kind,
-    }));
+    setFiles([...files, ...added]);
+    setDrafts([...drafts, ...draftPastExams(added, grouping)]);
+    setSelected([]);
   };
-  const drop = (event: DragEvent) => {
+  const drop = async (event: DragEvent) => {
+    if (!carriesFiles(event.dataTransfer)) return;
+    // Handled here: the window-wide drop of the inbox leaves it alone.
     event.preventDefault();
     setOver(false);
-    take([...event.dataTransfer.files]);
+    take(await droppedFiles(event.dataTransfer));
   };
 
-  const ready = tab === 'file' ? files.length > 0 : text.trim() !== '';
+  const regroup = (next: PictureGrouping) => {
+    setGrouping(next);
+    setDrafts(draftPastExams(files, next, drafts));
+    setSelected([]);
+  };
+  const edit = (indexes: number[], patch: Partial<PastMeta>) =>
+    setDrafts(drafts.map((d, i) => (indexes.includes(i) ? { ...d, meta: { ...d.meta, ...patch }, edited: true } : d)));
+  const leaveOut = (indexes: number[]) => {
+    const gone = drafts.filter((_, i) => indexes.includes(i)).flatMap((d) => d.files);
+    setDrafts(drafts.filter((_, i) => !indexes.includes(i)));
+    setFiles(files.filter((f) => !gone.includes(f)));
+    setSelected([]);
+  };
+  const targets = selected.length > 0 ? selected : drafts.map((_, i) => i);
+  const applyBulk = () => {
+    const patch: Partial<PastMeta> = {};
+    if (bulk.year !== '') patch.year = Number(bulk.year) || 0;
+    if (bulk.term !== KEEP) patch.term = bulk.term;
+    if (bulk.kind !== KEEP) patch.kind = bulk.kind as PastKind;
+    edit(targets, patch);
+  };
+  const pictures = files.filter(isPicture).length;
+  const mergeable = selected.length > 1 && selected.every((i) => drafts[i]?.files.every(isPicture));
+  const problems = drafts.map(draftProblem);
+  const reads = extract && keys.length > 0 && provider !== '';
+
+  const ready = tab === 'file' ? drafts.length > 0 && problems.every((p) => p === '') : text.trim() !== '';
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
+    if (tab === 'file') {
+      pastUploads.add(
+        courseId,
+        drafts.map((d) => ({ ...d, meta: { ...d.meta, credit } })),
+        reads ? provider : '',
+      );
+      onDone();
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      let exam: PastExam;
-      if (tab === 'paste') {
-        exam = await api.pastePastExam(courseId, meta, text);
-      } else {
-        const [first, ...rest] = files;
-        if (!first) return;
-        exam = await api.uploadPastExam(courseId, meta, first);
-        try {
-          for (const picture of rest) exam = await api.addPastPicture(exam.id, picture);
-        } catch (failure) {
-          // A set with only some of its pages would be read as if it were whole.
-          await api.deletePastExam(exam.id).catch(() => {});
-          throw failure;
-        }
-      }
-      if (extract && provider) {
+      const exam = await api.pastePastExam(courseId, { ...meta, credit }, text);
+      if (reads) {
         try {
           await api.extractPastExam(exam.id, provider);
         } catch (failure) {
           // The exam is in; why its questions are not being read shows where it is listed.
-          setError(problemText(failure));
           window.alert(`기출은 올렸지만 문제 추출을 시작하지 못했습니다. ${problemText(failure)}`);
         }
       }
@@ -400,6 +695,54 @@ function PastUploadDialog({
       setBusy(false);
     }
   };
+
+  const count = tab === 'file' ? drafts.length : 1;
+  const metaFields = (value: PastMeta, onChange: (patch: Partial<PastMeta>) => void, placeholder: string) => (
+    <div className="inline-form past-meta">
+      <label className="field past-meta-name">
+        <span>이름</span>
+        <input
+          type="text"
+          value={value.name}
+          maxLength={120}
+          placeholder={placeholder}
+          onChange={(e) => onChange({ name: e.target.value })}
+        />
+      </label>
+      <label className="field past-meta-short past-meta-year">
+        <span>연도</span>
+        <input
+          type="number"
+          inputMode="numeric"
+          min={1990}
+          max={2100}
+          value={value.year || ''}
+          placeholder="모름"
+          onChange={(e) => onChange({ year: Number(e.target.value) || 0 })}
+        />
+      </label>
+      <label className="field past-meta-short">
+        <span>학기</span>
+        <select value={value.term} onChange={(e) => onChange({ term: e.target.value })}>
+          {PAST_TERMS.map(([term, label]) => (
+            <option key={term} value={term}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field past-meta-short">
+        <span>시험 종류</span>
+        <select value={value.kind} onChange={(e) => onChange({ kind: e.target.value as PastKind })}>
+          {PAST_KINDS.map(([kind, label]) => (
+            <option key={kind} value={kind}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </div>
+  );
 
   return (
     <Dialog
@@ -429,112 +772,233 @@ function PastUploadDialog({
       </div>
       <form onSubmit={submit}>
         {tab === 'file' ? (
-          <label
-            className={over ? 'drop drop-over' : 'drop'}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setOver(true);
-            }}
-            onDragLeave={() => setOver(false)}
-            onDrop={drop}
-          >
-            <Glyph name="upload" size={22} />
-            <span className="drop-title">
-              {files[0] === undefined
-                ? '파일을 끌어 놓거나 눌러서 고르기'
-                : files.length === 1
-                  ? files[0].name
-                  : `${files[0].name} 외 ${files.length - 1}장`}
-            </span>
-            <span className="muted">PDF · 한글(hwp·hwpx) · 텍스트(.txt·.md) · 쪽을 찍은 사진 여러 장</span>
-            <input
-              type="file"
-              className="drop-input"
-              accept={PAST_FILES}
-              multiple
-              aria-label="기출 파일"
-              onChange={(event) => {
-                take([...(event.target.files ?? [])]);
-                event.target.value = '';
+          <>
+            <label
+              className={`drop${drafts.length > 0 ? ' past-drop-more' : ''}${over ? ' drop-over' : ''}`}
+              onDragOver={(event) => {
+                if (!carriesFiles(event.dataTransfer)) return;
+                event.preventDefault();
+                setOver(true);
               }}
-            />
-          </label>
+              onDragLeave={() => setOver(false)}
+              onDrop={(event) => void drop(event)}
+            >
+              <Glyph name="upload" size={22} />
+              <span className="drop-title">
+                {drafts.length === 0
+                  ? '파일을 끌어 놓거나 눌러서 고르기'
+                  : `파일 ${files.length}개 · 기출 ${drafts.length}개 — 더 놓거나 눌러서 추가`}
+              </span>
+              {drafts.length === 0 && (
+                <span className="muted">
+                  여러 개를 한꺼번에: PDF · 한글(hwp·hwpx) · 텍스트(.txt·.md) · 쪽을 찍은 사진. 섞여 있어도 됩니다.
+                </span>
+              )}
+              <input
+                type="file"
+                className="drop-input"
+                accept={PAST_FILES}
+                multiple
+                aria-label="기출 파일"
+                onChange={(event) => {
+                  take([...(event.target.files ?? [])]);
+                  event.target.value = '';
+                }}
+              />
+            </label>
+            {notice && <p className="muted help">{notice}</p>}
+            {drafts.length > 0 && (
+              <>
+                <p className="muted help">
+                  연도·학기·시험 종류는 파일 이름에서 짐작해 채웠습니다. 다르면 하나씩, 또는 골라서 한 번에 고치세요.
+                </p>
+                {pictures > 1 && (
+                  <label className="field past-group">
+                    <span>사진 묶기</span>
+                    <select value={grouping} onChange={(e) => regroup(e.target.value as PictureGrouping)}>
+                      <option value="name">이름이 같은 사진끼리 시험 하나로</option>
+                      <option value="one">사진을 모두 시험 하나로</option>
+                      <option value="each">사진 한 장이 시험 하나</option>
+                    </select>
+                  </label>
+                )}
+                {drafts.length > 1 && (
+                  <fieldset className="past-bulk">
+                    <legend className="sr-only">한 번에 고치기</legend>
+                    <label className="check past-bulk-all">
+                      <input
+                        type="checkbox"
+                        checked={selected.length === drafts.length}
+                        onChange={(e) => setSelected(e.target.checked ? drafts.map((_, i) => i) : [])}
+                      />
+                      <span>{selected.length > 0 ? `${selected.length}개 고름` : '모두 고르기'}</span>
+                    </label>
+                    <div className="inline-form past-meta">
+                      <label className="field past-meta-short past-meta-year">
+                        <span>연도</span>
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={1990}
+                          max={2100}
+                          value={bulk.year}
+                          placeholder="그대로"
+                          aria-label="한 번에 바꿀 연도"
+                          onChange={(e) => setBulk({ ...bulk, year: e.target.value })}
+                        />
+                      </label>
+                      <label className="field past-meta-short">
+                        <span>학기</span>
+                        <select
+                          value={bulk.term}
+                          aria-label="한 번에 바꿀 학기"
+                          onChange={(e) => setBulk({ ...bulk, term: e.target.value })}
+                        >
+                          <option value={KEEP}>그대로</option>
+                          {PAST_TERMS.map(([term, label]) => (
+                            <option key={term} value={term}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="field past-meta-short">
+                        <span>시험 종류</span>
+                        <select
+                          value={bulk.kind}
+                          aria-label="한 번에 바꿀 시험 종류"
+                          onChange={(e) => setBulk({ ...bulk, kind: e.target.value })}
+                        >
+                          <option value={KEEP}>그대로</option>
+                          {PAST_KINDS.map(([kind, label]) => (
+                            <option key={kind} value={kind}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="button"
+                        disabled={bulk.year === '' && bulk.term === KEEP && bulk.kind === KEEP}
+                        onClick={applyBulk}
+                      >
+                        {selected.length > 0 ? `고른 ${selected.length}개에 적용` : '모두에 적용'}
+                      </button>
+                    </div>
+                    {selected.length > 0 && (
+                      <div className="actions">
+                        {mergeable && (
+                          <button
+                            type="button"
+                            className="button button-small"
+                            onClick={() => {
+                              setDrafts(mergeDrafts(drafts, selected));
+                              setSelected([]);
+                            }}
+                          >
+                            고른 사진을 시험 하나로 묶기
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button button-quiet button-small"
+                          onClick={() => leaveOut(selected)}
+                        >
+                          고른 {selected.length}개 빼기
+                        </button>
+                      </div>
+                    )}
+                  </fieldset>
+                )}
+                <ul className="past-drafts" aria-label="올릴 기출">
+                  {drafts.map((draft, i) => {
+                    const [first] = draft.files;
+                    const title = draft.meta.name || first?.name || '';
+                    const problem = problems[i];
+                    return (
+                      <li key={draftKey(draft)} className="past-draft">
+                        <div className="past-draft-head">
+                          {drafts.length > 1 && (
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(i)}
+                              aria-label={`${title} 고르기`}
+                              onChange={(e) =>
+                                setSelected(e.target.checked ? [...selected, i] : selected.filter((x) => x !== i))
+                              }
+                            />
+                          )}
+                          <span className="past-draft-files" title={draft.files.map((f) => f.name).join('\n')}>
+                            {draft.files.length > 1
+                              ? `사진 ${draft.files.length}장 · ${first?.name} 외`
+                              : (first?.name ?? '')}
+                          </span>
+                          {draft.files.length > 1 && (
+                            <button
+                              type="button"
+                              className="button button-quiet button-small"
+                              onClick={() => {
+                                setDrafts(splitDraft(drafts, i));
+                                setSelected([]);
+                              }}
+                            >
+                              한 장씩 나누기
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="button button-quiet button-small"
+                            aria-label={`${title} 빼기`}
+                            onClick={() => leaveOut([i])}
+                          >
+                            빼기
+                          </button>
+                        </div>
+                        {metaFields(draft.meta, (patch) => edit([i], patch), '파일 이름')}
+                        {problem && <p className="error">{problemText(new ApiError(0, problem))}</p>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
+          </>
         ) : (
-          <label className="field past-paste">
-            <span>기출 글</span>
-            <textarea
-              rows={10}
-              value={text}
-              placeholder={
-                '에타에서 복사한 기출이나 정리해 둔 마크다운을 그대로 붙여 넣으세요.\n\n1. 스택과 큐의 차이를 설명하시오.\n정답: …'
-              }
-              onChange={(e) => setText(e.target.value)}
-            />
-            <span className="muted help">
-              코드 블록(```), 표, 수식($x^2$)은 문항에 그대로 보입니다. 정답·해설이 글에 있으면 함께 가져옵니다.
-            </span>
-          </label>
+          <>
+            <label className="field past-paste">
+              <span>기출 글</span>
+              <AutoTextarea
+                rows={10}
+                value={text}
+                placeholder={
+                  '에타에서 복사한 기출이나 정리해 둔 마크다운을 그대로 붙여 넣으세요.\n\n1. 스택과 큐의 차이를 설명하시오.\n정답: …'
+                }
+                onChange={(e) => setText(e.target.value)}
+              />
+              <span className="muted help">
+                코드 블록(```), 표, 수식($x^2$)은 문항에 그대로 보입니다. 정답·해설이 글에 있으면 함께 가져옵니다.
+              </span>
+            </label>
+            {metaFields(meta, (patch) => setMeta({ ...meta, ...patch }), '붙여넣은 기출')}
+          </>
         )}
-        <div className="inline-form past-meta">
-          <label className="field past-meta-name">
-            <span>이름</span>
-            <input
-              type="text"
-              value={meta.name}
-              maxLength={120}
-              placeholder={tab === 'paste' ? '붙여넣은 기출' : '파일 이름'}
-              onChange={(e) => setMeta({ ...meta, name: e.target.value })}
-            />
-          </label>
-          <label className="field past-meta-short">
-            <span>연도</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={1990}
-              max={2100}
-              value={meta.year || ''}
-              placeholder="모름"
-              onChange={(e) => setMeta({ ...meta, year: Number(e.target.value) || 0 })}
-            />
-          </label>
-          <label className="field past-meta-short">
-            <span>학기</span>
-            <select value={meta.term} onChange={(e) => setMeta({ ...meta, term: e.target.value })}>
-              {PAST_TERMS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field past-meta-short">
-            <span>시험 종류</span>
-            <select value={meta.kind} onChange={(e) => setMeta({ ...meta, kind: e.target.value as PastKind })}>
-              {PAST_KINDS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field past-meta-name">
-            <span>출처 (선택)</span>
-            <input
-              type="text"
-              list="past-credits"
-              value={meta.credit}
-              maxLength={60}
-              placeholder="에타, 직접 정리 …"
-              onChange={(e) => setMeta({ ...meta, credit: e.target.value })}
-            />
-            <datalist id="past-credits">
-              {CREDITS.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
-          </label>
-        </div>
+        <label className="field past-credit">
+          <span>출처 (선택{tab === 'file' && drafts.length > 1 ? ', 모두에' : ''})</span>
+          <input
+            type="text"
+            list="past-credits"
+            value={credit}
+            maxLength={60}
+            placeholder="에타, 직접 정리 …"
+            onChange={(e) => setCredit(e.target.value)}
+          />
+          <datalist id="past-credits">
+            {CREDITS.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </label>
         {keys.length === 0 ? (
           <p className="muted help">
             문제 추출은 API 키가 있어야 합니다. 지금은 올리기만 하고, <a href="#/settings">설정에서 키를 저장</a>한 뒤
@@ -544,7 +1008,10 @@ function PastUploadDialog({
           <div className="inline-form past-extract">
             <label className="check">
               <input type="checkbox" checked={extract} onChange={(e) => setExtract(e.target.checked)} />
-              <span>올린 뒤 바로 문제 추출 (내 API 키 사용)</span>
+              <span>
+                올린 뒤 바로 문제 추출 (내 API 키 사용
+                {count > 1 ? ', 서버가 한두 개씩 차례로 — 페이지를 떠나도 계속' : ''})
+              </span>
             </label>
             {extract && (
               <ProviderPick
@@ -563,7 +1030,7 @@ function PastUploadDialog({
             취소
           </button>
           <button type="submit" className="button button-primary" disabled={busy || !ready}>
-            {busy ? '올리는 중…' : extract && keys.length > 0 ? '올리고 문제 추출' : '올리기'}
+            {busy ? '올리는 중…' : `${count > 1 ? `기출 ${count}개 ` : ''}${reads ? '올리고 문제 추출' : '올리기'}`}
           </button>
         </div>
       </form>

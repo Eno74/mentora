@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
+import { AutoTextarea } from '../lib/AutoTextarea.tsx';
 import { failureText, problemText } from '../lib/messages.ts';
 import type {
   PastExamDetail,
@@ -493,8 +494,8 @@ function QuestionForm({
         </div>
         <label className="field">
           <span>문제 (마크다운: 코드는 ``` 블록, 수식은 $…$)</span>
-          <textarea
-            className="past-code"
+          <AutoTextarea
+            className="past-code-text"
             rows={8}
             value={edit.body}
             required
@@ -504,7 +505,7 @@ function QuestionForm({
         {edit.kind === 'choice' && (
           <label className="field">
             <span>보기 (한 줄에 하나)</span>
-            <textarea rows={5} value={choices} onChange={(e) => setChoices(e.target.value)} />
+            <AutoTextarea rows={5} value={choices} onChange={(e) => setChoices(e.target.value)} />
           </label>
         )}
         <label className="field">
@@ -515,8 +516,8 @@ function QuestionForm({
                 ? '정답 (O 또는 X)'
                 : '정답 (자료에 없으면 비워 두기)'}
           </span>
-          <textarea
-            className="past-code"
+          <AutoTextarea
+            className={edit.kind === 'code' ? 'past-code' : 'past-code-text'}
             rows={2}
             value={edit.answer}
             onChange={(e) => setEdit({ ...edit, answer: e.target.value })}
@@ -524,7 +525,7 @@ function QuestionForm({
         </label>
         <label className="field">
           <span>해설</span>
-          <textarea
+          <AutoTextarea
             rows={3}
             value={edit.explanation}
             onChange={(e) => setEdit({ ...edit, explanation: e.target.value })}

@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from 'react';
+import { AutoTextarea } from '../lib/AutoTextarea.tsx';
 import { WEEKDAYS } from '../lib/dates.ts';
 import type { CourseEvent, EventKind, Grade, Material, Meeting, Syllabus, Week } from '../lib/model.ts';
 import { ImportancePicker } from './Importance.tsx';
@@ -188,7 +189,7 @@ export function SyllabusEditor({
         <h2>과목 정보</h2>
         <label className="field">
           <span>개요</span>
-          <textarea rows={3} value={s.overview} onChange={(e) => set({ overview: e.target.value })} />
+          <AutoTextarea rows={3} value={s.overview} onChange={(e) => set({ overview: e.target.value })} />
         </label>
         <label className="field">
           <span>교재</span>

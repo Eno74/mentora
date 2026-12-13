@@ -186,12 +186,15 @@ func TestPastExamMigrationAndRollback(t *testing.T) {
 		Attachments: []ChatAttachment{{Kind: "text", Source: "exam", Text: "[2023 중간 1번] one"}}}, ""); err != nil {
 		t.Fatalf("a quote of a past exam question: %v", err)
 	}
-	rollback, err := os.ReadFile("rollback/027_past_exams.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(string(rollback)); err != nil {
-		t.Fatalf("rollback: %v", err)
+	// Going back before 027 undoes the migrations after it first.
+	for _, name := range []string{"029_past_extract_wait.sql", "027_past_exams.sql"} {
+		rollback, err := os.ReadFile("rollback/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(string(rollback)); err != nil {
+			t.Fatalf("rollback %s: %v", name, err)
+		}
 	}
 	var tables, applied int
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM sqlite_master WHERE name LIKE 'past_%'), (SELECT count(*) FROM schema_migrations WHERE name = '027_past_exams.sql')`).
@@ -214,5 +217,117 @@ func TestPastExamMigrationAndRollback(t *testing.T) {
 	pastExamOf(t, u, c.ID, "again")
 	if _, messages, _, err := u.ChatContext(ctx, session.ID, false); err != nil || len(messages)+0 > 1 {
 		t.Errorf("the conversation after applying 027 again: %v", err)
+	}
+}
+
+// Sets wait for their questions to be read in the order they were asked
+// for, each once, in their owner's line only; starting the reading of one
+// takes it out of the line.
+func TestPastExamWaitLine(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	alice, bob := account(t, s, "alice@example.com"), account(t, s, "bob@example.com")
+	ac, _ := alice.CreateCourse(ctx, "OS")
+	other, _ := alice.CreateCourse(ctx, "DB")
+	bc, _ := bob.CreateCourse(ctx, "OS")
+	idle := func(tenant.DB, int64) (bool, error) { return false, nil }
+	busy := func(tenant.DB, int64) (bool, error) { return true, nil }
+	first, second, third := pastExamOf(t, alice, ac.ID, "first"), pastExamOf(t, alice, other.ID, "second"), pastExamOf(t, alice, ac.ID, "third")
+	bobs := pastExamOf(t, bob, bc.ID, "bob")
+
+	if _, err := alice.NextPastWait(ctx); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("next of an empty line: %v", err)
+	}
+	for i, e := range []PastExam{first, second, third} {
+		waiting, err := alice.WaitPastExam(ctx, e.ID, "deepseek", idle)
+		if err != nil || waiting.WaitAt == 0 || waiting.WaitProvider != "deepseek" || waiting.Waiting != i+1 {
+			t.Fatalf("%s waits: %+v, %v", e.Name, waiting, err)
+		}
+	}
+	if _, err := alice.WaitPastExam(ctx, second.ID, "deepseek", idle); !errors.Is(err, ErrConflict) {
+		t.Errorf("waiting twice: %v", err)
+	}
+	if _, err := bob.WaitPastExam(ctx, first.ID, "deepseek", idle); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bob puts alice's set in his line: %v", err)
+	}
+	if _, err := bob.StartPastExamJob(ctx, bobs.ID, idle, func(tenant.DB) (int64, error) { return 7, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.WaitPastExam(ctx, bobs.ID, "openai", busy); !errors.Is(err, ErrConflict) {
+		// Its last job has not ended: it is still being read.
+		t.Errorf("waiting while read: %v", err)
+	}
+	if _, err := bob.NextPastWait(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bob's line has alice's sets: %v", err)
+	}
+	if users, err := s.PastWaiters(ctx); err != nil || len(users) != 1 || users[0] != alice.UserID() {
+		t.Errorf("users with a line: %v, %v", users, err)
+	}
+
+	// Its place counts the sets of every course of hers.
+	list, err := alice.PastExams(ctx, ac.ID)
+	if err != nil || len(list) != 2 || list[0].Waiting != 3 || list[1].Waiting != 1 {
+		t.Fatalf("places in the line: %+v, %v", list, err)
+	}
+	stopped, err := alice.StopPastWait(ctx, second.ID)
+	if err != nil || stopped.WaitAt == 0 {
+		t.Fatalf("stopping a set that waits: %+v, %v", stopped, err)
+	}
+	if again, err := alice.StopPastWait(ctx, second.ID); err != nil || again.WaitAt != 0 {
+		t.Errorf("stopping it again: %+v, %v", again, err)
+	}
+	next, err := alice.NextPastWait(ctx)
+	if err != nil || next.ID != first.ID || next.WaitProvider != "deepseek" {
+		t.Fatalf("next: %+v, %v", next, err)
+	}
+	started, err := alice.StartPastExamJob(ctx, first.ID, idle, func(tenant.DB) (int64, error) { return 41, nil })
+	if err != nil || started.JobID != 41 || started.WaitAt != 0 {
+		t.Fatalf("started: %+v, %v", started, err)
+	}
+	if e, err := alice.PastExam(ctx, third.ID); err != nil || e.Waiting != 1 {
+		t.Errorf("the last one after the first started: %+v, %v", e, err)
+	}
+	if e, err := alice.PastExam(ctx, first.ID); err != nil || e.WaitAt != 0 || e.WaitProvider != "" || e.Waiting != 0 {
+		t.Errorf("the started one: %+v, %v", e, err)
+	}
+}
+
+// The rollback of 029 leaves the past exams as a build before it knows them,
+// without the line; applying 029 again starts with nothing waiting.
+func TestPastExtractWaitRollback(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	u := account(t, s, "alice@example.com")
+	c, _ := u.CreateCourse(ctx, "OS")
+	e := pastExamOf(t, u, c.ID, "exam")
+	if _, err := u.WaitPastExam(ctx, e.ID, "deepseek", func(tenant.DB, int64) (bool, error) { return false, nil }); err != nil {
+		t.Fatal(err)
+	}
+	rollback, err := os.ReadFile("rollback/029_past_extract_wait.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(string(rollback)); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+	var columns, indexes, applied int
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM pragma_table_info('past_exams') WHERE name LIKE 'wait_%'),
+		(SELECT count(*) FROM sqlite_master WHERE name = 'past_exams_waiting'),
+		(SELECT count(*) FROM schema_migrations WHERE name = '029_past_extract_wait.sql')`).Scan(&columns, &indexes, &applied); err != nil ||
+		columns != 0 || indexes != 0 || applied != 0 {
+		t.Fatalf("after the rollback: %d columns, %d indexes, applied %d (%v)", columns, indexes, applied, err)
+	}
+	var name string
+	if err := s.db.QueryRow(`SELECT name FROM past_exams WHERE id = ?`, e.ID).Scan(&name); err != nil || name != "exam" {
+		t.Errorf("the set after the rollback: %q, %v", name, err)
+	}
+	if err := migrate(s.db); err != nil {
+		t.Fatalf("migrate again: %v", err)
+	}
+	if got, err := u.PastExam(ctx, e.ID); err != nil || got.WaitAt != 0 || got.Waiting != 0 {
+		t.Errorf("the set after applying 029 again: %+v, %v", got, err)
+	}
+	if _, err := u.NextPastWait(ctx); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a line after applying 029 again: %v", err)
 	}
 }
