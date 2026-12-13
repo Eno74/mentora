@@ -27,10 +27,10 @@ func (u *UserStore) MaterialFile(ctx context.Context, id int64) (Material, strin
 const (
 	NoteFormatPages    = 1 // page by page, as the handout says it
 	NoteFormatSections = 2 // by sections of pages, explained, with questions
-	NoteFormatStory    = 3 // a story of the lecture, then every page explained and tagged (030_note_tags.sql)
+	NoteFormatStory    = 3 // a story of the lecture, then every page explained and tagged (031_note_tags.sql)
 )
 
-// Tags of the blocks of a NoteFormatStory version (030_note_tags.sql): its
+// Tags of the blocks of a NoteFormatStory version (031_note_tags.sql): its
 // story and its last block, and what a page is to the lecture.
 const (
 	TagStory      = "story"
