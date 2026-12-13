@@ -379,12 +379,28 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     return () => observer.disconnect();
   }, [loaded]);
 
+  // The tools sit in the head line of the side on screen (the PDF's when both are); as tabs they move with the view,
+  // and the control that moved them keeps the focus in their new place.
+  const refocus = useRef<string | null>(null);
+  const keepToolFocus = useCallback(() => {
+    const el = document.activeElement;
+    refocus.current = el instanceof HTMLElement && el.closest('.lecture-tools') ? (el.dataset.tool ?? null) : null;
+  }, []);
+  useLayoutEffect(() => {
+    const name = refocus.current;
+    refocus.current = null;
+    if (!name) return;
+    const el = layout.current?.querySelector<HTMLElement>(`.lecture-tools [data-tool="${name}"]`);
+    if (el && el !== document.activeElement) el.focus();
+  });
+
   const switchTo = useCallback(
     (to: View) => {
+      if (!split) keepToolFocus();
       dispatch({ type: 'switch', to });
       if (split) (to === 'pdf' ? pdfSide : noteSide).current?.focus({ preventScroll: true });
     },
-    [split],
+    [split, keepToolFocus],
   );
 
   // The shortcut. Shift+Tab is left alone, so the focus can still be moved by keyboard; so is Tab in a text field.
@@ -651,6 +667,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   // An HWP document has no PDF: its pages are shown as their text.
   const original = material.kind === 'pdf' ? '원문 PDF' : '원문';
   const showNote = split || state.view === 'note';
+  const toolsIn: View = showPdf ? 'pdf' : 'note';
 
   // The bar between the PDF and the note. While it is dragged the columns are set here directly, not re-rendered.
   const areaWidth = area.current?.clientWidth ?? 0;
@@ -733,6 +750,128 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     />
   );
 
+  // The views, the page, and asking about it: in the head line of the side on screen. A narrow side keeps the
+  // controls and folds their words away (the tabs already switch, the Tab key too).
+  const tools = (
+    <div className="lecture-tools">
+      <div className="lecture-tabs" role="tablist" aria-label="보기">
+        <button
+          type="button"
+          role="tab"
+          className="button button-quiet"
+          data-tool="tab-pdf"
+          aria-selected={state.view === 'pdf'}
+          onClick={() => switchTo('pdf')}
+        >
+          {material.kind === 'pdf' ? (
+            <>
+              원문<span className="tab-more"> PDF</span>
+            </>
+          ) : (
+            original
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="button button-quiet"
+          data-tool="tab-note"
+          aria-selected={state.view === 'note'}
+          onClick={() => switchTo('note')}
+        >
+          정리 노트
+        </button>
+      </div>
+      {wide && (
+        <label className="check switch lecture-split" title="나란히 보기">
+          <input
+            type="checkbox"
+            data-tool="split"
+            checked={splitWanted}
+            onChange={(e) => {
+              keepToolFocus();
+              setSplitWanted(e.target.checked);
+            }}
+          />
+          <span className="tool-label">나란히 보기</span>
+        </label>
+      )}
+      {material.pages > 1 && (
+        <fieldset className="lecture-pager" aria-label="쪽 이동">
+          <button
+            type="button"
+            className="button button-quiet"
+            data-tool="prev"
+            aria-label="이전 쪽"
+            disabled={state.page <= 1}
+            onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
+          >
+            ‹
+          </button>
+          <span>
+            {state.page} / {material.pages}쪽
+          </span>
+          <button
+            type="button"
+            className="button button-quiet"
+            data-tool="next"
+            aria-label="다음 쪽"
+            disabled={state.page >= material.pages}
+            onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
+          >
+            ›
+          </button>
+        </fieldset>
+      )}
+      {material.kind === 'pdf' && showPdf && (
+        <button
+          type="button"
+          className="button button-quiet"
+          data-tool="region"
+          aria-pressed={regionMode}
+          title={regionMode ? '영역 선택 끄기' : '영역 선택'}
+          onClick={() => setRegionMode((on) => !on)}
+        >
+          <Glyph name="region" size={16} />
+          <span className="tool-label">{regionMode ? '영역 선택 끄기' : '영역 선택'}</span>
+        </button>
+      )}
+      <span className="muted lecture-hint">
+        <kbd>Tab</kbd> 원문 ↔ 노트
+      </span>
+      <button
+        type="button"
+        className="button lecture-switch"
+        data-tool="switch"
+        onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
+      >
+        {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
+      </button>
+      <button
+        type="button"
+        className="button button-quiet lecture-ask"
+        data-tool="ask"
+        title={`${state.page}쪽 질문`}
+        onClick={askPage}
+      >
+        <Glyph name="question" size={16} />
+        <span className="tool-label">{state.page}쪽 질문</span>
+      </button>
+      {/* Hidden, not removed, while the panel is open: closing it gives the focus back to this button. */}
+      <button
+        type="button"
+        className="icon-button"
+        data-tool="panel"
+        hidden={chatOpen}
+        aria-label="패널 열기"
+        title="패널 열기 (요약 · AI 튜터 · 녹취)"
+        onClick={() => setChatOpen(true)}
+      >
+        <Glyph name="panelRight" />
+      </button>
+    </div>
+  );
+
   return (
     <div
       className={chatOpen && !sheet ? 'lecture-layout chat-docked' : 'lecture-layout'}
@@ -767,96 +906,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         </div>
         {error && <p className="error">{error}</p>}
 
-        {/* One thin bar stays at the top while the page scrolls; the tab row above it scrolls away. */}
-        <div className="lecture-bar">
-          <div className="lecture-tabs" role="tablist" aria-label="보기">
-            <button
-              type="button"
-              role="tab"
-              className="button button-quiet"
-              aria-selected={state.view === 'pdf'}
-              onClick={() => switchTo('pdf')}
-            >
-              {original}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="button button-quiet"
-              aria-selected={state.view === 'note'}
-              onClick={() => switchTo('note')}
-            >
-              정리 노트
-            </button>
-          </div>
-          {wide && (
-            <label className="check switch lecture-split">
-              <input type="checkbox" checked={splitWanted} onChange={(e) => setSplitWanted(e.target.checked)} />
-              <span>나란히 보기</span>
-            </label>
-          )}
-          {material.pages > 1 && (
-            <fieldset className="lecture-pager" aria-label="쪽 이동">
-              <button
-                type="button"
-                className="button button-quiet"
-                aria-label="이전 쪽"
-                disabled={state.page <= 1}
-                onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
-              >
-                ‹
-              </button>
-              <span>
-                {state.page} / {material.pages}쪽
-              </span>
-              <button
-                type="button"
-                className="button button-quiet"
-                aria-label="다음 쪽"
-                disabled={state.page >= material.pages}
-                onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
-              >
-                ›
-              </button>
-            </fieldset>
-          )}
-          {material.kind === 'pdf' && showPdf && (
-            <button
-              type="button"
-              className="button button-quiet"
-              aria-pressed={regionMode}
-              onClick={() => setRegionMode((on) => !on)}
-            >
-              {regionMode ? '영역 선택 끄기' : '영역 선택'}
-            </button>
-          )}
-          <span className="muted lecture-hint">
-            <kbd>Tab</kbd> 원문 ↔ 노트
-          </span>
-          <button
-            type="button"
-            className="button lecture-switch"
-            onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
-          >
-            {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
-          </button>
-          <button type="button" className="button button-quiet lecture-ask" onClick={askPage}>
-            <Glyph name="question" size={16} />
-            {state.page}쪽 질문
-          </button>
-          {/* Hidden, not removed, while the panel is open: closing it gives the focus back to this button. */}
-          <button
-            type="button"
-            className="icon-button"
-            hidden={chatOpen}
-            aria-label="패널 열기"
-            title="패널 열기 (요약 · AI 튜터 · 녹취)"
-            onClick={() => setChatOpen(true)}
-          >
-            <Glyph name="panelRight" />
-          </button>
-        </div>
-
         <div
           className={split ? 'lecture lecture-split-view' : 'lecture'}
           ref={area}
@@ -875,7 +924,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           >
             <div className="lecture-side-head">
               <h2>{original}</h2>
-              <span className="muted">{regionMode ? '질문할 부분을 끌어서 고르세요.' : material.name}</span>
+              <span className="muted lecture-side-name">
+                {regionMode ? '질문할 부분을 끌어서 고르세요.' : material.name}
+              </span>
+              {toolsIn === 'pdf' && tools}
             </div>
             <PdfStateNotice material={material} refresh={loadMaterial} />
             {material.kind === 'pdf' ? (
@@ -940,7 +992,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           >
             <div className="lecture-side-head">
               <h2>정리 노트</h2>
-              {classProgress && <span className="muted">수업 진도: {classProgress}</span>}
+              <span className="muted lecture-side-name">{classProgress && `수업 진도: ${classProgress}`}</span>
+              {toolsIn === 'note' && tools}
             </div>
             <NoteControls
               material={material}
