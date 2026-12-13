@@ -3,7 +3,7 @@ import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
 import type { Account, Config, Course, CourseHomeDetail } from './lib/model.ts';
 import { Channels, Rail } from './lib/Navigation.tsx';
 import { parseRoute, type Route } from './lib/route.ts';
-import { Glyph, LogoMark, ShellCourse, SidebarFold } from './lib/shell.tsx';
+import { Glyph, LectureCourse, LogoMark, ShellCourse, SidebarFold } from './lib/shell.tsx';
 import { ImportanceNotice } from './lib/ImportanceNotice.tsx';
 import { UndoDeletes } from './lib/MaterialMenu.tsx';
 import { DropOverlay, UploadPanel } from './lib/Uploads.tsx';
@@ -238,35 +238,37 @@ export default function App() {
       </div>
       <ShellCourse.Provider value={setLectureCourse}>
         <SidebarFold.Provider value={lecture ? { folded, open: () => setSideOpen(true) } : null}>
-          <main className={pageClass}>
-            {route.page === 'courses' && <CoursesPage config={config} />}
-            {route.page === 'inbox' && <InboxPage config={config} />}
-            {route.page === 'organize' && <OrganizePage key={route.id ?? 0} courseId={route.id} />}
-            {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
-            {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
-            {route.page === 'course-import' && (
-              <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
-            )}
-            {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
-            {route.page === 'timetable' && <TimetableImportPage />}
-            {route.page === 'planner' && <PlannerPage />}
-            {route.page === 'replan' && <ReplanPage />}
-            {route.page === 'calendar' && <CalendarPage />}
-            {route.page === 'time' && <TimePage />}
-            {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
-            {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
-            {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
-            {route.page === 'course-notices' && <CourseNoticesPage key={route.id} id={route.id} />}
-            {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}
-            {route.page === 'course-settings' && <CourseSettingsPage key={route.id} id={route.id} config={config} />}
-            {route.page === 'course-progress' && <TranscriptLinksPage key={route.id} id={route.id} config={config} />}
-            {route.page === 'settings' && <SettingsPage config={config} />}
-            {route.page === 'missing' && (
-              <p className="muted">
-                없는 주소입니다. <a href="#/">과목 목록으로</a>
-              </p>
-            )}
-          </main>
+          <LectureCourse.Provider value={lecture ? openCourse : null}>
+            <main className={pageClass}>
+              {route.page === 'courses' && <CoursesPage config={config} />}
+              {route.page === 'inbox' && <InboxPage config={config} />}
+              {route.page === 'organize' && <OrganizePage key={route.id ?? 0} courseId={route.id} />}
+              {route.page === 'course' && <CoursePage key={route.id} id={route.id} config={config} />}
+              {route.page === 'course-edit' && <CourseEditPage key={route.id} id={route.id} />}
+              {route.page === 'course-import' && (
+                <CourseImportPage key={`${route.id}-${route.job}`} id={route.id} jobId={route.job} />
+              )}
+              {route.page === 'job' && <JobPage key={route.id} id={route.id} />}
+              {route.page === 'timetable' && <TimetableImportPage />}
+              {route.page === 'planner' && <PlannerPage />}
+              {route.page === 'replan' && <ReplanPage />}
+              {route.page === 'calendar' && <CalendarPage />}
+              {route.page === 'time' && <TimePage />}
+              {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
+              {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
+              {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
+              {route.page === 'course-notices' && <CourseNoticesPage key={route.id} id={route.id} />}
+              {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}
+              {route.page === 'course-settings' && <CourseSettingsPage key={route.id} id={route.id} config={config} />}
+              {route.page === 'course-progress' && <TranscriptLinksPage key={route.id} id={route.id} config={config} />}
+              {route.page === 'settings' && <SettingsPage config={config} />}
+              {route.page === 'missing' && (
+                <p className="muted">
+                  없는 주소입니다. <a href="#/">과목 목록으로</a>
+                </p>
+              )}
+            </main>
+          </LectureCourse.Provider>
         </SidebarFold.Provider>
       </ShellCourse.Provider>
       {/* Files dropped on a course's page are taken as that course's. */}

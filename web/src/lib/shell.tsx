@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import type { CourseHomeDetail } from './model.ts';
 
 /**
  * A page tells the app which course it belongs to when its address does not say (a lecture: #/materials/7), so the
@@ -11,6 +12,12 @@ export const ShellCourse = createContext<(courseId: number) => void>(() => {});
  * the list is never folded.
  */
 export const SidebarFold = createContext<{ folded: boolean; open: () => void } | null>(null);
+
+/**
+ * The course of the lecture on screen with its materials by week, as the app read it for the channel list: the
+ * lecture's tabs name their materials from it and offer its other materials. Null until read, and off the lecture.
+ */
+export const LectureCourse = createContext<CourseHomeDetail | null>(null);
 
 const stroke = {
   fill: 'none',
