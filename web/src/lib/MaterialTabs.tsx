@@ -72,10 +72,14 @@ export function MaterialTabs({
     const reveal = () => {
       const tab = row.querySelector<HTMLElement>('[aria-current="page"]')?.closest<HTMLElement>('.doc-tab');
       if (!tab) return;
+      // The + stays at the row's right end over the tabs, so the room for the tab ends before the + and its gap.
+      const add = row.querySelector<HTMLElement>('.doc-tab-add-slot');
+      const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+      const room = row.clientWidth - (add ? add.offsetWidth + gap : 0);
       const left = tab.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
       if (left < row.scrollLeft) row.scrollLeft = left;
-      else if (left + tab.offsetWidth > row.scrollLeft + row.clientWidth) {
-        row.scrollLeft = left + tab.offsetWidth - row.clientWidth;
+      else if (left + tab.offsetWidth > row.scrollLeft + room) {
+        row.scrollLeft = left + tab.offsetWidth - room;
       }
     };
     reveal();
@@ -154,17 +158,19 @@ export function MaterialTabs({
             </li>
           );
         })}
+        <li className="doc-tab-add-slot">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="자료 열기"
+            aria-haspopup="dialog"
+            title="이 과목의 다른 자료 열기"
+            onClick={() => setPicking(true)}
+          >
+            <Glyph name="plus" />
+          </button>
+        </li>
       </ul>
-      <button
-        type="button"
-        className="icon-button doc-tab-add"
-        aria-label="자료 열기"
-        aria-haspopup="dialog"
-        title="이 과목의 다른 자료 열기"
-        onClick={() => setPicking(true)}
-      >
-        <Glyph name="plus" />
-      </button>
       {picking && (
         <MaterialPicker
           course={names ? course : null}
