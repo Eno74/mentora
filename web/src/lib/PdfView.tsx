@@ -86,6 +86,7 @@ export function PdfView({
   zoom = null,
   onZoom,
   onFit,
+  onBase,
 }: {
   materialId: number;
   /** Pages of the material, known before the file has loaded, so the column has its length at once. */
@@ -112,6 +113,8 @@ export function PdfView({
   onZoom?: (zoom: Zoom) => void;
   /** The scale at which the pages are as wide as the pane, once it is known, and whenever it changes. */
   onFit?: (fit: number) => void;
+  /** The first page's width at its own size (scale 1), in CSS pixels, once the file is read. */
+  onBase?: (width: number) => void;
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
@@ -184,6 +187,11 @@ export function PdfView({
   reportZoom.current = onZoom;
   const reportFit = useRef(onFit);
   reportFit.current = onFit;
+  const reportBase = useRef(onBase);
+  reportBase.current = onBase;
+  useEffect(() => {
+    if (base > 0) reportBase.current?.(base);
+  }, [base]);
 
   // Where the point `at` of the pane (from its top left corner) is in the pages.
   const focusAt = useCallback((at: { x: number; y: number }): Focus | null => {

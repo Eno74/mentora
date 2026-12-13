@@ -31,6 +31,7 @@ import {
   scrollsPane,
   type View,
 } from '../lib/lecture.ts';
+import { LectureTools, NoteEditButton } from '../lib/LectureTools.tsx';
 import { MaterialTabs } from '../lib/MaterialTabs.tsx';
 import type { MenuItem } from '../lib/Menu.tsx';
 import { dateTime, failureText, modelText, pdfReasonText, problemText, statusText } from '../lib/messages.ts';
@@ -48,7 +49,7 @@ import {
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
-import { PdfZoom } from '../lib/PdfZoom.tsx';
+import { NoteZoom, PdfZoom } from '../lib/PdfZoom.tsx';
 import { Dialog } from '../lib/popup.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import {
@@ -71,7 +72,16 @@ import { Splitter } from '../lib/Splitter.tsx';
 import { useTextPick } from '../lib/textPick.ts';
 import { Glyph, LectureCourse, ShellCourse, SidebarFold } from '../lib/shell.tsx';
 import { classPages, classPagesText, isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
-import { loadZoom, saveZoom, stepZoom, type Zoom, zoomScale } from '../lib/zoom.ts';
+import {
+  loadNoteScale,
+  loadZoom,
+  saveNoteScale,
+  saveZoom,
+  stepNoteScale,
+  stepZoom,
+  type Zoom,
+  zoomScale,
+} from '../lib/zoom.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
@@ -211,6 +221,19 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     },
     [id],
   );
+  // The PDF's first page at its own size (its width at a zoom of 1), once read: the note's pages are as wide as the
+  // PDF's pages are shown.
+  const [pageBase, setPageBase] = useState(0);
+  // The size of the note's text, kept for the material.
+  const [noteScale, setNoteScale] = useState(() => loadNoteScale(id));
+  const keepNoteScale = useCallback(
+    (next: number) => {
+      setNoteScale(next);
+      saveNoteScale(id, next);
+    },
+    [id],
+  );
+  const [noteMenu, setNoteMenu] = useState(false);
   // Something scrolled: the "질문하기" button is placed again beside what it asks about.
   const [, scrolled] = useReducer((n: number) => n + 1, 0);
   const chatOpen = sheet ? sheetOpen : docked;
@@ -452,26 +475,35 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     return () => window.removeEventListener('keydown', onKey);
   }, [state.view, switchTo]);
 
-  // Ctrl (⌘) with + and − zoom the PDF on screen a step, and with 0 fit it to its pane again, instead of the browser
-  // zooming the whole page.
-  const zoomKeys = material?.kind === 'pdf' && (split || state.view === 'pdf');
+  // Ctrl (⌘) with + and − size the side that leads a step (the PDF's zoom, the note's text), and with 0 set it back
+  // (the PDF fitted to its pane, the note's text at 100%), instead of the browser zooming the whole page.
+  const sizing: View | null =
+    state.view === 'note' && note !== null
+      ? 'note'
+      : material?.kind === 'pdf' && (split || state.view === 'pdf')
+        ? 'pdf'
+        : null;
   useEffect(() => {
-    if (!zoomKeys) return;
+    if (!sizing) return;
     const onKey = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.code === 'NumpadAdd' ? '+' : event.code === 'NumpadSubtract' ? '-' : event.key;
-      const scale = zoomScale(zoom, fit);
-      let next: Zoom | undefined;
-      if (key === '+' || key === '=') next = stepZoom(scale, 1, fit);
-      else if (key === '-' || key === '_') next = stepZoom(scale, -1, fit);
-      else if (key === '0' || event.code === 'Numpad0') next = null;
-      else return;
+      const direction = key === '+' || key === '=' ? 1 : key === '-' || key === '_' ? -1 : 0;
+      const reset = key === '0' || event.code === 'Numpad0';
+      if (direction === 0 && !reset) return;
       event.preventDefault();
+      if (sizing === 'note') {
+        const next = reset ? 1 : stepNoteScale(noteScale, direction === 1 ? 1 : -1);
+        if (next !== undefined) keepNoteScale(next);
+        return;
+      }
+      const scale = zoomScale(zoom, fit);
+      const next = reset ? null : stepZoom(scale, direction === 1 ? 1 : -1, fit);
       if (next !== undefined) keepZoom(next);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [zoomKeys, zoom, fit, keepZoom]);
+  }, [sizing, zoom, fit, keepZoom, noteScale, keepNoteScale]);
 
   useEffect(() => {
     const onResize = () => setView(windowWidth());
@@ -534,6 +566,14 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     observer.observe(box);
     return () => observer.disconnect();
   }, [loaded]);
+
+  // The note's pages are as wide as the PDF's are shown at a zoom (as wide as the pane while it is fitted, and for a
+  // material with no PDF). When they change width, or the note's text its size, the paragraph at the top stays there.
+  const pageWidth = material?.kind === 'pdf' && zoom !== null && pageBase > 0 ? Math.round(pageBase * zoom) : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when these change
+  useLayoutEffect(() => {
+    if (place.current) showInNote(notePane.current, place.current);
+  }, [noteScale, pageWidth]);
 
   // The paragraph at the top of the note pane (a block's first paragraph starts at the block, with its page label),
   // and the block on the reading line, which the PDF follows.
@@ -833,106 +873,70 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     />
   );
 
-  // The views, the page, and asking about it: in the head line of the side on screen. A narrow side keeps the
-  // controls and folds their words away (the tabs already switch, the Tab key too).
+  // The note's versions, how it is written and the buttons that start, resume or cancel it: under the head line before
+  // the first note, and after it in the dialog of the edit button, which an action started from it closes.
+  const noteDetails = (close: () => void) => {
+    const then = (action: () => void) => () => {
+      close();
+      action();
+    };
+    return (
+      <NoteDetails
+        material={material}
+        note={note}
+        keys={keys}
+        provider={provider}
+        busy={busy}
+        providerLabel={providerLabel}
+        onProvider={setProvider}
+        onChoose={setNoteId}
+        onStart={then(() => void act(() => api.startNote(material.id, provider)))}
+        onResume={then(() => note && void act(() => api.resumeNote(note.id, provider)))}
+        onCancel={then(() => void cancel())}
+      />
+    );
+  };
+
+  // The note's size and edit button; and its head line's words: its version, how far it is written, and the material.
+  const noteSize = note !== null && <NoteZoom scale={noteScale} onScale={keepNoteScale} />;
+  const noteEdit = note !== null && material.notes.length > 0 && <NoteEditButton onOpen={() => setNoteMenu(true)} />;
+  const noteName = [
+    note && `${note.version}판`,
+    note && active && `${statusText(note.status)} ${note.pages_done}/${note.pages}쪽`,
+    note?.status === 'failed' && statusText(note.status),
+    material.name,
+    classProgress && `수업 진도: ${classProgress}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  // The views, the page, the side's size, and asking about the page: in the head line of the side on screen. A narrow
+  // side keeps the controls and folds their words away (the tabs already switch, the Tab key too).
   const tools = (
-    <div className="lecture-tools">
-      <div className="lecture-tabs" role="tablist" aria-label="보기">
-        <button
-          type="button"
-          role="tab"
-          className="button button-quiet"
-          data-tool="tab-pdf"
-          aria-selected={state.view === 'pdf'}
-          onClick={() => switchTo('pdf')}
-        >
-          {material.kind === 'pdf' ? (
-            <>
-              원문<span className="tab-more"> PDF</span>
-            </>
-          ) : (
-            original
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="button button-quiet"
-          data-tool="tab-note"
-          aria-selected={state.view === 'note'}
-          onClick={() => switchTo('note')}
-        >
-          정리 노트
-        </button>
-      </div>
-      {wide && (
-        <label className="check switch lecture-split" title="나란히 보기">
-          <input
-            type="checkbox"
-            data-tool="split"
-            checked={splitWanted}
-            onChange={(e) => {
-              keepToolFocus();
-              setSplitWanted(e.target.checked);
-              saveSplit(e.target.checked);
-              if (!e.target.checked && hasNote) saveView(state.view);
-            }}
-          />
-          <span className="tool-label">나란히 보기</span>
-        </label>
-      )}
-      {material.pages > 1 && (
-        <fieldset className="lecture-pager" aria-label="쪽 이동">
-          <button
-            type="button"
-            className="button button-quiet"
-            data-tool="prev"
-            aria-label="이전 쪽"
-            disabled={state.page <= 1}
-            onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
-          >
-            ‹
-          </button>
-          <span>
-            {state.page} / {material.pages}쪽
-          </span>
-          <button
-            type="button"
-            className="button button-quiet"
-            data-tool="next"
-            aria-label="다음 쪽"
-            disabled={state.page >= material.pages}
-            onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
-          >
-            ›
-          </button>
-        </fieldset>
-      )}
-      {material.kind === 'pdf' && showPdf && <PdfZoom zoom={zoom} fit={fit} onZoom={keepZoom} />}
-      {material.kind === 'pdf' && showPdf && (
-        <button
-          type="button"
-          className="button button-quiet"
-          data-tool="region"
-          aria-pressed={regionMode}
-          title={regionMode ? '영역 선택 끄기' : '영역 선택'}
-          onClick={() => setRegionMode((on) => !on)}
-        >
-          <Glyph name="region" size={16} />
-          <span className="tool-label">{regionMode ? '영역 선택 끄기' : '영역 선택'}</span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="button button-quiet lecture-ask"
-        data-tool="ask"
-        title={`${state.page}쪽 질문`}
-        onClick={askPage}
-      >
-        <Glyph name="question" size={16} />
-        <span className="tool-label">{state.page}쪽 질문</span>
-      </button>
-    </div>
+    <LectureTools
+      side={toolsIn}
+      view={state.view}
+      isPdf={material.kind === 'pdf'}
+      original={original}
+      split={wide ? splitWanted : null}
+      page={state.page}
+      pages={material.pages}
+      size={
+        toolsIn === 'note' ? noteSize : material.kind === 'pdf' && <PdfZoom zoom={zoom} fit={fit} onZoom={keepZoom} />
+      }
+      regionMode={regionMode}
+      edit={noteEdit}
+      onSwitch={switchTo}
+      onSplit={(on) => {
+        keepToolFocus();
+        setSplitWanted(on);
+        saveSplit(on);
+        if (!on && hasNote) saveView(state.view);
+      }}
+      onPage={(page) => dispatch({ type: 'open-page', page })}
+      onRegion={() => setRegionMode((on) => !on)}
+      onAsk={askPage}
+    />
   );
 
   return (
@@ -977,57 +981,60 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               </span>
               {toolsIn === 'pdf' && tools}
             </div>
-            <PdfStateNotice material={material} refresh={loadMaterial} />
-            {material.kind === 'pdf' ? (
-              <PdfView
-                materialId={material.id}
-                pages={material.pages}
-                page={state.page}
-                within={state.scroll?.pane === 'both' ? restoredWithin.current : 0}
-                scroll={scrollsPane(state, 'pdf') ? (state.scroll?.seq ?? 0) : 0}
-                onPage={(page, top) => {
-                  pdfTop.current = top;
-                  dispatch({ type: 'pdf-scrolled', page });
-                  keepPlace();
-                }}
-                regionMode={regionMode}
-                onRegion={onRegion}
-                mark={pending?.mark}
-                hold={resizing}
-                zoom={zoom}
-                onZoom={keepZoom}
-                onFit={setFit}
-              />
-            ) : paged(material) ? (
-              <>
-                <div className="page-text" data-ask-source="pdf" data-ask-page={state.page}>
-                  {material.page_texts?.[state.page - 1] ||
-                    (documentType(material) === 'PPTX'
-                      ? '이 슬라이드에는 글자가 없습니다. 그림만 있는 슬라이드입니다.'
-                      : '이 쪽에는 글이 없습니다.')}
-                </div>
-                <div className="actions">
-                  <button
-                    type="button"
-                    className="button button-quiet"
-                    disabled={state.page <= 1}
-                    onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
-                  >
-                    이전 쪽
-                  </button>
-                  <button
-                    type="button"
-                    className="button button-quiet"
-                    disabled={state.page >= material.pages}
-                    onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
-                  >
-                    다음 쪽
-                  </button>
-                </div>
-              </>
-            ) : (
-              <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
-            )}
+            <div className="lecture-side-body">
+              <PdfStateNotice material={material} refresh={loadMaterial} />
+              {material.kind === 'pdf' ? (
+                <PdfView
+                  materialId={material.id}
+                  pages={material.pages}
+                  page={state.page}
+                  within={state.scroll?.pane === 'both' ? restoredWithin.current : 0}
+                  scroll={scrollsPane(state, 'pdf') ? (state.scroll?.seq ?? 0) : 0}
+                  onPage={(page, top) => {
+                    pdfTop.current = top;
+                    dispatch({ type: 'pdf-scrolled', page });
+                    keepPlace();
+                  }}
+                  regionMode={regionMode}
+                  onRegion={onRegion}
+                  mark={pending?.mark}
+                  hold={resizing}
+                  zoom={zoom}
+                  onZoom={keepZoom}
+                  onFit={setFit}
+                  onBase={setPageBase}
+                />
+              ) : paged(material) ? (
+                <>
+                  <div className="page-text" data-ask-source="pdf" data-ask-page={state.page}>
+                    {material.page_texts?.[state.page - 1] ||
+                      (documentType(material) === 'PPTX'
+                        ? '이 슬라이드에는 글자가 없습니다. 그림만 있는 슬라이드입니다.'
+                        : '이 쪽에는 글이 없습니다.')}
+                  </div>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      disabled={state.page <= 1}
+                      onClick={() => dispatch({ type: 'open-page', page: state.page - 1 })}
+                    >
+                      이전 쪽
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      disabled={state.page >= material.pages}
+                      onClick={() => dispatch({ type: 'open-page', page: state.page + 1 })}
+                    >
+                      다음 쪽
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <p className="muted">텍스트 자료에는 원문 PDF가 없습니다.</p>
+              )}
+            </div>
           </section>
           {split && splitBar}
 
@@ -1043,68 +1050,88 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           >
             <div className="lecture-side-head">
               <h2>정리 노트</h2>
-              <span className="muted lecture-side-name">{classProgress && `수업 진도: ${classProgress}`}</span>
-              {toolsIn === 'note' && tools}
-            </div>
-            <NoteControls
-              material={material}
-              note={note}
-              keys={keys}
-              provider={provider}
-              busy={busy}
-              providerLabel={providerLabel}
-              onProvider={setProvider}
-              onChoose={setNoteId}
-              onStart={() => act(() => api.startNote(material.id, provider))}
-              onResume={() => note && act(() => api.resumeNote(note.id, provider))}
-              onCancel={cancel}
-            />
-            <div className="note-pane" ref={notePane} onScroll={onNoteScroll}>
-              {blocks.map((block, index) => (
-                <div
-                  // Blocks of a note never change order; a note is replaced as a whole.
-                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                  key={index}
-                  className={onPage.includes(index) ? 'note-block note-block-current' : 'note-block'}
-                  data-block={index}
-                  data-ask-source="note"
-                  data-ask-page={block.from}
-                >
-                  <button
-                    type="button"
-                    className="button button-quiet note-page"
-                    onClick={() => dispatch({ type: 'open-page', page: block.from })}
-                  >
-                    원문 {pageLabel(block)}
-                  </button>
-                  {block.failed ? (
-                    <div className="note-failed">
-                      <p className="error">
-                        모델의 답이 한 번에 쓸 수 있는 길이를 넘어, 이 쪽을 문단으로 나눠서도 정리하지 못했습니다.
-                      </p>
-                      {note && keys.length > 0 && (
-                        <button
-                          type="button"
-                          className="button"
-                          disabled={busy || active}
-                          onClick={() => act(() => api.retryNotePage(note.id, block.from, provider))}
-                        >
-                          {block.from}쪽 다시 시도
-                        </button>
-                      )}
-                    </div>
-                  ) : block.skipped ? (
-                    <p className="muted">생략: {block.skipped}</p>
-                  ) : (
-                    <Notes markdown={block.markdown} />
-                  )}
-                  <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
+              <span className="muted lecture-side-name" title={noteName}>
+                {noteName}
+              </span>
+              {toolsIn === 'note' ? (
+                tools
+              ) : (
+                // Side by side the tools are the PDF's: the note keeps its own size and edit button.
+                <div className="lecture-tools note-tools">
+                  {noteSize}
+                  {noteEdit}
                 </div>
-              ))}
+              )}
+            </div>
+            <div className="lecture-side-body">
+              {(material.notes.length === 0 || !note) && (
+                // Before the first note there is nothing to fold away: the start button and what it does stay in sight.
+                <div className="note-controls">{noteDetails(() => {})}</div>
+              )}
+              <div
+                className="note-pane"
+                ref={notePane}
+                onScroll={onNoteScroll}
+                style={
+                  {
+                    '--note-scale': noteScale,
+                    '--page-w': pageWidth === null ? undefined : `${pageWidth}px`,
+                  } as CSSProperties
+                }
+              >
+                {blocks.map((block, index) => (
+                  <div
+                    // Blocks of a note never change order; a note is replaced as a whole.
+                    // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                    key={index}
+                    className={onPage.includes(index) ? 'note-block note-block-current' : 'note-block'}
+                    data-block={index}
+                    data-ask-source="note"
+                    data-ask-page={block.from}
+                  >
+                    <button
+                      type="button"
+                      className="button button-quiet note-page"
+                      onClick={() => dispatch({ type: 'open-page', page: block.from })}
+                    >
+                      원문 {pageLabel(block)}
+                    </button>
+                    {block.failed ? (
+                      <div className="note-failed">
+                        <p className="error">
+                          모델의 답이 한 번에 쓸 수 있는 길이를 넘어, 이 쪽을 문단으로 나눠서도 정리하지 못했습니다.
+                        </p>
+                        {note && keys.length > 0 && (
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={busy || active}
+                            onClick={() => act(() => api.retryNotePage(note.id, block.from, provider))}
+                          >
+                            {block.from}쪽 다시 시도
+                          </button>
+                        )}
+                      </div>
+                    ) : block.skipped ? (
+                      <p className="muted">생략: {block.skipped}</p>
+                    ) : (
+                      <Notes markdown={block.markdown} />
+                    )}
+                    <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
+                  </div>
+                ))}
+              </div>
             </div>
           </section>
         </div>
       </div>
+
+      {noteMenu && note && (
+        // Nothing in it is typed: a pick applies at once, so closing never asks.
+        <Dialog title="정리 노트" className="material-menu note-menu" onClose={() => setNoteMenu(false)}>
+          {noteDetails(() => setNoteMenu(false))}
+        </Dialog>
+      )}
 
       {askAt && (
         <button
@@ -1281,87 +1308,6 @@ function showInNote(box: HTMLElement | null, place: NotePlace): void {
 /** Where an element sits in a scrolling box, in the box's scroll coordinates. */
 function offsetIn(box: HTMLElement, el: HTMLElement): number {
   return el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-}
-
-function NoteControls({
-  material,
-  note,
-  keys,
-  provider,
-  busy,
-  providerLabel,
-  onProvider,
-  onChoose,
-  onStart,
-  onResume,
-  onCancel,
-}: {
-  material: MaterialDetail;
-  note: LectureNote | null;
-  keys: StoredKey[];
-  provider: string;
-  busy: boolean;
-  providerLabel: (name: string) => string;
-  onProvider: (name: string) => void;
-  onChoose: (id: number) => void;
-  onStart: () => void;
-  onResume: () => void;
-  onCancel: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  // An action started from the dialog closes it: the header shows how it goes.
-  const then = (action: () => void) => () => {
-    setOpen(false);
-    action();
-  };
-
-  const details = (
-    <NoteDetails
-      material={material}
-      note={note}
-      keys={keys}
-      provider={provider}
-      busy={busy}
-      providerLabel={providerLabel}
-      onProvider={onProvider}
-      onChoose={onChoose}
-      onStart={then(onStart)}
-      onResume={then(onResume)}
-      onCancel={then(onCancel)}
-    />
-  );
-  // Before the first note there is nothing to fold away: the start button and what it does stay in sight.
-  if (material.notes.length === 0 || !note) return <div className="note-controls">{details}</div>;
-
-  const active = note.status === 'queued' || note.status === 'running';
-  return (
-    <div className="note-controls">
-      <div className="note-head">
-        <span className="note-head-version">{note.version}판</span>
-        {active && (
-          <span className="muted note-head-progress">
-            {statusText(note.status)} {note.pages_done}/{note.pages}쪽
-          </span>
-        )}
-        {note.status === 'failed' && <span className="badge badge-failed">{statusText(note.status)}</span>}
-        <button
-          type="button"
-          className="button button-quiet note-head-edit"
-          aria-label="노트 판·제공자 바꾸기"
-          aria-haspopup="dialog"
-          onClick={() => setOpen(true)}
-        >
-          ✎ 수정
-        </button>
-      </div>
-      {open && (
-        // Nothing in it is typed: a pick applies at once, so closing never asks.
-        <Dialog title="정리 노트" className="material-menu note-menu" onClose={() => setOpen(false)}>
-          {details}
-        </Dialog>
-      )}
-    </div>
-  );
 }
 
 function NoteDetails({
