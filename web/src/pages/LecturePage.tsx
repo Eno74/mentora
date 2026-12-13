@@ -972,12 +972,14 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onWheel={() => dispatch({ type: 'lead', view: 'pdf' })}
             onFocus={() => dispatch({ type: 'lead', view: 'pdf' })}
           >
-            <div className="lecture-side-head">
-              <h2>{original}</h2>
-              <span className="muted lecture-side-name">
-                {regionMode ? '질문할 부분을 끌어서 고르세요.' : material.name}
-              </span>
-              {toolsIn === 'pdf' && tools}
+            <div className="lecture-side-top">
+              <div className="lecture-side-head">
+                <h2>{original}</h2>
+                <span className="muted lecture-side-name">
+                  {regionMode ? '질문할 부분을 끌어서 고르세요.' : material.name}
+                </span>
+                {toolsIn === 'pdf' && tools}
+              </div>
             </div>
             <div className="lecture-side-body">
               <PdfStateNotice material={material} refresh={loadMaterial} />
@@ -1046,25 +1048,35 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
             onWheel={() => dispatch({ type: 'lead', view: 'note' })}
             onFocus={() => dispatch({ type: 'lead', view: 'note' })}
           >
-            <div className="lecture-side-head">
-              <h2>정리 노트</h2>
-              <span className="muted lecture-side-name" title={noteName}>
-                {noteName}
-              </span>
-              {toolsIn === 'note' ? (
-                tools
-              ) : (
-                // Side by side the tools are the PDF's: the note keeps its own size and edit button.
-                <div className="lecture-tools note-tools">
-                  {noteSize}
-                  {noteEdit}
-                </div>
-              )}
+            <div className="lecture-side-top">
+              <div className="lecture-side-head">
+                <h2>정리 노트</h2>
+                <span className="muted lecture-side-name" title={noteName}>
+                  {noteName}
+                </span>
+                {toolsIn === 'note' ? (
+                  tools
+                ) : (
+                  // Side by side the tools are the PDF's: the note keeps its own size and edit button.
+                  <div className="lecture-tools note-tools">
+                    {noteSize}
+                    {noteEdit}
+                  </div>
+                )}
+              </div>
             </div>
             <div className="lecture-side-body">
               {(material.notes.length === 0 || !note) && (
                 // Before the first note there is nothing to fold away: the start button and what it does stay in sight.
                 <div className="note-controls">{noteDetails(() => {})}</div>
+              )}
+              {note && blocks.length === 0 && (
+                // A note with no page yet says so where its pages will be, under the head line.
+                <p className="muted note-empty" role="status">
+                  {active
+                    ? `정리 노트를 만드는 중입니다 (${note.pages_done}/${note.pages}쪽). 정리된 쪽부터 여기에 나타납니다.`
+                    : '정리된 쪽이 없습니다. 머리 줄의 연필 버튼(노트 수정)에서 이어 만들거나 다시 만들 수 있습니다.'}
+                </p>
               )}
               <div
                 className="note-pane"
