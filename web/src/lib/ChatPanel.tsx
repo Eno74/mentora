@@ -59,6 +59,9 @@ export function ChatPanel({
   onOpenPage,
   open: shown,
   attach,
+  starters,
+  startNote,
+  strip,
 }: {
   material: MaterialDetail;
   /** The page on screen. */
@@ -80,6 +83,12 @@ export function ChatPanel({
   open: boolean;
   /** What the + under the box can attach to the question (a region of the original, the page). */
   attach: MenuItem[];
+  /** Questions a new conversation offers to start from; by default about the page on screen. */
+  starters?: string[];
+  /** What a new conversation says under them; by default how the page's text is quoted. */
+  startNote?: ReactNode;
+  /** A line under the conversation's head (a past exam's related materials). */
+  strip?: ReactNode;
 }) {
   const [mode, setMode] = useState<'chat' | 'tree'>('chat');
   // The tree also opens over the whole window, roomier than the panel.
@@ -423,6 +432,7 @@ export function ChatPanel({
             </button>
             {treeButton}
           </div>
+          {strip}
 
           <div
             className="chat-log"
@@ -513,11 +523,13 @@ export function ChatPanel({
               <div className="chat-empty">
                 <h3>무엇이든 물어보세요</h3>
                 <ul className="chat-suggestions" aria-label="질문 예">
-                  {[
-                    `${page}쪽 핵심 개념을 표로 정리해 줘`,
-                    `${page}쪽에서 시험에 나올 만한 부분을 알려 줘`,
-                    `${page}쪽을 예시와 함께 쉽게 설명해 줘`,
-                  ].map((q) => (
+                  {(
+                    starters ?? [
+                      `${page}쪽 핵심 개념을 표로 정리해 줘`,
+                      `${page}쪽에서 시험에 나올 만한 부분을 알려 줘`,
+                      `${page}쪽을 예시와 함께 쉽게 설명해 줘`,
+                    ]
+                  ).map((q) => (
                     <li key={q}>
                       <button type="button" className="chat-suggestion" onClick={() => suggest(q)}>
                         {q}
@@ -526,8 +538,12 @@ export function ChatPanel({
                   ))}
                 </ul>
                 <p className="muted">
-                  새 대화는 지금 보는 {page}쪽에서 시작한 세션으로 세션 트리에 남습니다. 원문이나 노트에서 글을
-                  드래그하거나 원문에서 영역을 잘라 "질문하기"를 누르면 그 부분이 질문에 붙습니다.
+                  {startNote ?? (
+                    <>
+                      새 대화는 지금 보는 {page}쪽에서 시작한 세션으로 세션 트리에 남습니다. 원문이나 노트에서 글을
+                      드래그하거나 원문에서 영역을 잘라 "질문하기"를 누르면 그 부분이 질문에 붙습니다.
+                    </>
+                  )}
                 </p>
               </div>
             )}

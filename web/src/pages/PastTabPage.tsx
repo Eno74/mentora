@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { api } from '../lib/api.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
-import { MAX_DRAFTS } from '../lib/chat.ts';
+import { MAX_DRAFTS, refHref, refLabel, refTitle } from '../lib/chat.ts';
 import { loadChatDraft, saveChatDraft, saveChatSession, useChatDraft } from '../lib/chatDraft.ts';
 import { loadLook, saveSplit, type View } from '../lib/lecture.ts';
 import { LectureTools } from '../lib/LectureTools.tsx';
@@ -19,6 +19,7 @@ import { MaterialTabs, pastTabName } from '../lib/MaterialTabs.tsx';
 import type { MenuItem } from '../lib/Menu.tsx';
 import { problemText } from '../lib/messages.ts';
 import type {
+  ChatRef,
   Config,
   DraftAttachment,
   MaterialDetail,
@@ -29,7 +30,7 @@ import type {
   StoredKey,
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
-import { pageCount, questionKindText } from '../lib/pastExams.ts';
+import { pageCount, questionKindText, tutorQuote } from '../lib/pastExams.ts';
 import { followQuestion, loadPastTab, savePastTab, textPieces, withDraft } from '../lib/pastTab.ts';
 import { drawPastPage } from '../lib/PastSource.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
@@ -52,7 +53,7 @@ import { PanelBody, type PanelTab, type PanelTabInfo, SidePanel } from '../lib/S
 import { Splitter } from '../lib/Splitter.tsx';
 import { Glyph, LectureCourse, ShellCourse, SidebarFold } from '../lib/shell.tsx';
 import { loadZoom, saveZoom, type Zoom, zoomScale } from '../lib/zoom.ts';
-import { firstUnanswered, QuestionHelp, Sitting } from './PastSolvePage.tsx';
+import { firstUnanswered, Sitting, tutorTarget, useQuestionRefs } from './PastSolvePage.tsx';
 
 /** Room of the tab below which the original and the questions are tabs of their own, as a lecture's sides are. */
 const SPLIT_MIN_WIDTH = 960;
@@ -314,7 +315,32 @@ export function PastTabPage({ examId, runId, config }: { examId: number; runId?:
     openPanelTab('tutor');
     setAskFocus((n) => n + 1);
   };
-  const askTutor = (materialId: number, quote: DraftAttachment) => attachTo(materialId, quote);
+  // The question on screen is the tutor's context: quoted in the question being written, with the student's answer as
+  // it is written, and another question takes its place. Removed (by ×, or sent), it stays out until the question or
+  // the tutor changes. The tutor is that of the material the first question is about, and stays while the questions
+  // change, keeping the conversation.
+  const lastAttempt = question ? sitting?.attempts.filter((a) => a.question_id === question.id).at(-1) : undefined;
+  const refs = useQuestionRefs(question?.id ?? 0, lastAttempt?.refs ?? []);
+  const answer = question ? (tab.drafts[question.id] ?? lastAttempt?.answer ?? '') : '';
+  useEffect(() => {
+    if (tutor !== 0 || !question || !course || refs === null) return;
+    const target = tutorTarget(refs, course);
+    if (target) setTutor(target.materialId);
+  }, [tutor, question, course, refs]);
+  const quoted = useRef('');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: setChatDraft is new each render; what it sets is read inside
+  useEffect(() => {
+    if (tutor === 0 || !question || !detail) return;
+    const quote = tutorQuote(detail.exam.label, question, answer);
+    const isQuestion = (a: DraftAttachment) => a.kind === 'text' && a.source === 'exam';
+    const fresh = quoted.current !== `${tutor}/${question.id}`;
+    quoted.current = `${tutor}/${question.id}`;
+    setChatDraft((d) => {
+      const kept = d.attachments.find(isQuestion);
+      if (!fresh && (!kept || (kept.kind === 'text' && kept.text === quote.text))) return d;
+      return { ...d, attachments: [...d.attachments.filter((a) => !isQuestion(a)), quote].slice(-MAX_DRAFTS) };
+    });
+  }, [tutor, question, detail, answer]);
   const onRegion = (region: Region) => {
     setRegionMode(false);
     const target = tutor || course?.last_place?.material_id || course?.material_list[0]?.id || 0;
@@ -618,7 +644,6 @@ export function PastTabPage({ examId, runId, config }: { examId: number; runId?:
                     drafts={tab.drafts}
                     onDraft={(id, value) => setTab((t) => withDraft(t, id, value))}
                     beside
-                    onAsk={askTutor}
                   />
                 )}
               </div>
@@ -666,22 +691,11 @@ export function PastTabPage({ examId, runId, config }: { examId: number; runId?:
               )}
             </section>
           </PanelBody>
-          {panelTab === 'tutor' && question && course && (
-            <section className="panel-section past-tab-ask" aria-label="지금 문제로 묻기">
-              <QuestionHelp
-                question={question}
-                answer={tab.drafts[question.id] ?? ''}
-                given={[]}
-                course={course}
-                onAsk={askTutor}
-              />
-            </section>
-          )}
           {tutorMaterial === null || tutorMaterial.id !== tutor ? (
             <PanelBody id="tutor" open={panelTab === 'tutor'}>
               <p className="muted panel-section">
-                {tutor === 0
-                  ? '"AI 튜터에 묻기"를 누르면 이 문제와 관련된 강의자료의 AI 튜터가 여기에서 열리고, 문제가 질문에 붙습니다.'
+                {tutor === 0 && course && course.material_list.length === 0
+                  ? '과목에 강의자료를 올리면 지금 문제를 AI 튜터에 물어볼 수 있습니다.'
                   : '불러오는 중…'}
               </p>
             </PanelBody>
@@ -703,11 +717,43 @@ export function PastTabPage({ examId, runId, config }: { examId: number; runId?:
               }}
               open={panelTab === 'tutor'}
               attach={attach}
+              starters={PAST_STARTERS}
+              startNote="지금 보는 문제(와 쓴 답)가 질문에 붙어 있고, 문제를 넘기면 그 문제로 바뀝니다. 원문에서 영역을 잘라 붙일 수도 있습니다."
+              strip={refs && refs.length > 0 ? <RelatedMaterials refs={refs} /> : null}
             />
           )}
         </SidePanel>
       )}
     </div>
+  );
+}
+
+/** What a new conversation of a past exam's tutor offers to start from: about the question, not a page. */
+const PAST_STARTERS = ['이 문제 풀이 방향 알려 줘', '이 문제와 관련된 개념 설명해 줘', '비슷한 문제 하나 내 줘'];
+
+/** The pages of the course's materials the question is about: one line under the tutor's head, open to its chips. */
+function RelatedMaterials({ refs }: { refs: ChatRef[] }) {
+  return (
+    <details className="past-related">
+      <summary className="past-related-head">
+        <Glyph name="file" size={14} />
+        관련 수업자료 {refs.length}
+      </summary>
+      <div className="past-related-chips">
+        {refs.map((r) => (
+          <a
+            key={`${r.material_id}/${r.page}`}
+            className="button chat-ref"
+            href={refHref(r)}
+            target="_blank"
+            rel="noopener"
+            title={`${refTitle(r)} · 새 탭에서 열기`}
+          >
+            <span>{refLabel(r)}</span>
+          </a>
+        ))}
+      </div>
+    </details>
   );
 }
 
