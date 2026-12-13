@@ -29,9 +29,9 @@ export function pageLabel(block: NoteBlock): string {
 
 /**
  * How far down the note pane, as a fraction of its height, the line is that says which block is being read while the
- * note leads side by side (the PDF shows that block's page).
+ * note leads side by side (the PDF shows that block's page): a fifth of the way down, where the eye reads.
  */
-export const NOTE_READ_LINE = 0.75;
+export const NOTE_READ_LINE = 0.2;
 
 /**
  * Where the reading line of a scrolling pane is, in the pane's scroll coordinates: `at` of the pane's height below its
@@ -101,8 +101,41 @@ export type LectureAction =
   /** The lecture opens where it was left: a page, a paragraph of the note (null: the page's own), and the view. */
   | { type: 'restore'; page: number; place: NotePlace | null; view: View };
 
-export function initialLecture(): LectureState {
-  return { view: 'pdf', page: 1, place: null, scroll: null };
+export function initialLecture(view: View = 'pdf'): LectureState {
+  return { view, page: 1, place: null, scroll: null };
+}
+
+/**
+ * How the reader likes lectures shown, for every material alike and kept in the browser: the side on screen (as tabs;
+ * the side that leads side by side) and whether the sides are wanted side by side. A screen too narrow for that, or a
+ * material without a note, only shows otherwise; what is kept stays.
+ */
+export interface LectureLook {
+  view: View;
+  split: boolean;
+}
+
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+
+const VIEW_KEY = 'mentora.lecture.view';
+const SPLIT_KEY = 'mentora.lecture.split';
+
+/** The kept look: the PDF, side by side, for whatever is not kept (or not understood). */
+export function loadLook(store: Store = localStorage): LectureLook {
+  return { view: store.getItem(VIEW_KEY) === 'note' ? 'note' : 'pdf', split: store.getItem(SPLIT_KEY) !== '0' };
+}
+
+export function saveView(view: View, store: Store = localStorage): void {
+  store.setItem(VIEW_KEY, view);
+}
+
+export function saveSplit(split: boolean, store: Store = localStorage): void {
+  store.setItem(SPLIT_KEY, split ? '1' : '0');
+}
+
+/** The side a material opens on: the kept one, except the PDF for a material without a note. */
+export function openingView(look: LectureLook, hasNote: boolean): View {
+  return hasNote ? look.view : 'pdf';
 }
 
 /** The note paragraph for a PDF page: the one last read if it is still on that page, else the page's first. */

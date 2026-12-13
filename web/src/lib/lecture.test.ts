@@ -7,10 +7,60 @@ import {
   type LectureAction,
   type LectureState,
   lectureReducer,
+  loadLook,
+  openingView,
   pageLabel,
   readingLine,
+  saveSplit,
+  saveView,
 } from './lecture.ts';
 import type { NoteBlock } from './model.ts';
+
+function memoryStore() {
+  const kept = new Map<string, string>();
+  return {
+    kept,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  };
+}
+
+describe('the look kept for every lecture', () => {
+  it('opens on the PDF side by side until something is kept', () => {
+    expect(loadLook(memoryStore())).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('keeps the side and side by side alike for every material', () => {
+    const store = memoryStore();
+    saveView('note', store);
+    saveSplit(false, store);
+    expect(loadLook(store)).toEqual({ view: 'note', split: false });
+    expect(store.kept.size).toBe(2);
+    saveSplit(true, store);
+    saveView('pdf', store);
+    expect(loadLook(store)).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('reads what is not understood as the default', () => {
+    const store = memoryStore();
+    store.setItem('mentora.lecture.view', 'split');
+    store.setItem('mentora.lecture.split', 'yes');
+    expect(loadLook(store)).toEqual({ view: 'pdf', split: true });
+  });
+
+  it('opens a material without a note on the PDF, keeping the note side for the next one', () => {
+    const store = memoryStore();
+    saveView('note', store);
+    expect(openingView(loadLook(store), false)).toBe('pdf');
+    expect(openingView(loadLook(store), true)).toBe('note');
+    expect(loadLook(store).view).toBe('note');
+  });
+
+  it('starts the lecture on the kept side', () => {
+    expect(initialLecture('note').view).toBe('note');
+    expect(initialLecture().view).toBe('pdf');
+  });
+});
 
 // Pages 1 (cover, skipped), 2, 3–4 in one block, 5 in two blocks, 6.
 const blocks: NoteBlock[] = [
@@ -167,11 +217,14 @@ describe('the block being read in the note', () => {
     return seen;
   };
 
-  it('takes the block three quarters down the pane, away from the ends', () => {
+  it('takes the block a fifth of the way down the pane, away from the ends', () => {
     const tops = [0, 500, 1000, 1500, 2000];
     expect(read(tops, 2500, 1000)).toBe(2);
-    // Block 2 still fills the top of the pane; block 3 has reached the line.
-    expect(read(tops, 2500, 1250)).toBe(3);
+    // Block 3 is on screen below the line, but block 2 still holds the line.
+    expect(read(tops, 2500, 1250)).toBe(2);
+    // The line is 80px (a fifth of 400) below the top: block 3 takes it as its top reaches the line.
+    expect(read(tops, 2500, 1419)).toBe(2);
+    expect(read(tops, 2500, 1420)).toBe(3);
   });
 
   it('reads the first block at the top even when it is shorter than the pane', () => {
