@@ -18,6 +18,7 @@ import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx'
 import { noticeChanged } from '../lib/noticeExams.ts';
 import { eventTitle, examFacts, NoticeBadge, scopeText, when } from './CourseHome.tsx';
 import { NoticeSource } from './NoticeExamsPage.tsx';
+import { PastExamSection } from './PastExams.tsx';
 import { CourseImportancePicker } from './Importance.tsx';
 
 /** The course's memories, on a page of their own. */
@@ -33,11 +34,11 @@ export function CourseMemoryPage({ id }: { id: number }) {
 }
 
 /**
- * Getting ready for the course's exams: each exam with its scope and how much of it is studied, then the exam
- * memories.
+ * Getting ready for the course's exams: each exam with its scope and how much of it is studied, the past exams to
+ * practise on, then the exam memories.
  */
-export function CourseExamPage({ id }: { id: number }) {
-  const { course, error } = useCourseDetail(id);
+export function CourseExamPage({ id, config }: { id: number; config: Config }) {
+  const { course, keys, error } = useCourseDetail(id);
   const [remarks, setRemarks] = useState<Remarks | null>(null);
   const [remarksError, setRemarksError] = useState('');
   useEffect(() => {
@@ -122,6 +123,12 @@ export function CourseExamPage({ id }: { id: number }) {
           </section>
         );
       })}
+
+      <PastExamSection
+        courseId={id}
+        keys={keys}
+        providerLabel={(name) => config.providers.find((p) => p.name === name)?.label ?? name}
+      />
 
       {remarksError && <p className="error">{remarksError}</p>}
       {remarks && (

@@ -12,6 +12,9 @@ describe('parseRoute', () => {
     expect(parseRoute('#/courses/3/progress')).toEqual({ page: 'course-progress', id: 3 });
     expect(parseRoute('#/courses/3/remarks')).toEqual({ page: 'remarks', id: 3 });
     expect(parseRoute('#/courses/3/exam')).toEqual({ page: 'course-exam', id: 3 });
+    expect(parseRoute('#/courses/3/past/8')).toEqual({ page: 'past-exam', id: 3, exam: 8 });
+    expect(parseRoute('#/courses/3/solve/21')).toEqual({ page: 'past-run', id: 3, run: 21 });
+    expect(parseRoute('#/courses/3/past-wrong')).toEqual({ page: 'past-wrong', id: 3 });
     expect(parseRoute('#/courses/3/memory')).toEqual({ page: 'course-memory', id: 3 });
     expect(parseRoute('#/courses/3/settings')).toEqual({ page: 'course-settings', id: 3 });
     expect(parseRoute('#/settings')).toEqual({ page: 'settings' });

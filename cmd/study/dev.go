@@ -93,6 +93,12 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"confidence"`) {
 			return sortFiles(req.Messages[0].Text)
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"from_line"`) {
+			return pastQuestions(req.Messages[0].Text, len(req.Messages[0].Images)), nil
+		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"model_answer"`) {
+			return pastMark(req.Messages[0].Text), nil
+		}
 		if len(req.Tools) == 1 {
 			// Only the submit tool is offered: this is a merge call.
 			return submit("합친 노트", mergedNotes(req.Messages[0].Text)), nil
@@ -228,6 +234,123 @@ func chatAnswer(req llm.Request) *llm.Response {
 	}
 	fmt.Fprintf(&b, "앞선 대화 %d개, 그림 %d개를 받았습니다. 받지 않은 쪽 인용은 버튼이 되지 않습니다 [p.9999].", len(req.Messages)-1, len(last.Images))
 	return fake.Reply(b.String())
+}
+
+var (
+	devPastLine    = regexp.MustCompile(`(?m)^L(\d+): (.*)$`)
+	devPastStart   = regexp.MustCompile(`^(?:#{1,6}\s*)?(?:문제\s*)?\(?(\d{1,3})(?:[.)]|\s*번)`)
+	devPastAnswer  = regexp.MustCompile(`^(?:정답|답|Answer)\s*[:：]\s*(.+)$`)
+	devPastChoice  = regexp.MustCompile(`^(?:[①-⑳]|\(\d\)|[a-e]\))\s*(.+)$`)
+	devPastHeading = regexp.MustCompile(`^#{1,6}\s`)
+	devPastCovers  = regexp.MustCompile(`This run covers lines L(\d+) to L(\d+)`)
+	devPastOwn     = regexp.MustCompile(`(?s)=== the exam's own answer ===\n(.*?)\n=== end of the exam's own answer ===`)
+	devPastGiven   = regexp.MustCompile(`(?s)=== student's answer ===\n(.*?)\n=== end of student's answer ===`)
+)
+
+// pastQuestions reads a past exam by rule, the way the instructions ask a
+// model to: a line that starts with a number starts a question, which goes
+// on to the line before the next; "정답:" in it is its answer, lines marked
+// ①, (1) or a) its choices. A picture page gives one question each.
+func pastQuestions(task string, pictures int) *llm.Response {
+	type question struct {
+		Number   string   `json:"number"`
+		Kind     string   `json:"kind"`
+		Body     string   `json:"body"`
+		Choices  []string `json:"choices"`
+		Answer   string   `json:"answer"`
+		FromLine int      `json:"from_line"`
+		ToLine   int      `json:"to_line"`
+		Page     int      `json:"page,omitempty"`
+		Box      []int    `json:"box,omitempty"`
+	}
+	questions := []question{}
+	from, to := 0, 0
+	if m := devPastCovers.FindStringSubmatch(task); m != nil {
+		from, _ = strconv.Atoi(m[1])
+		to, _ = strconv.Atoi(m[2])
+	}
+	var open *question
+	var body []string
+	closeQuestion := func() {
+		if open == nil {
+			return
+		}
+		open.Body = strings.TrimSpace(strings.Join(body, "\n"))
+		switch {
+		case len(open.Choices) > 0:
+			open.Kind = "choice"
+		case strings.Contains(open.Body, "참") && strings.Contains(open.Body, "거짓"), strings.Contains(strings.ToLower(open.Body), "true or false"):
+			open.Kind = "ox"
+		case strings.Contains(open.Body, "출력"), strings.Contains(open.Body, "print"):
+			open.Kind = "code_output"
+		case strings.Contains(open.Body, "설명하"), strings.Contains(open.Body, "서술"), strings.Contains(strings.ToLower(open.Body), "explain"):
+			open.Kind = "essay"
+		}
+		if open.Body != "" {
+			questions = append(questions, *open)
+		}
+		open, body = nil, nil
+	}
+	for _, m := range devPastLine.FindAllStringSubmatch(task, -1) {
+		n, _ := strconv.Atoi(m[1])
+		line := strings.TrimRight(m[2], " \r")
+		trimmed := strings.TrimSpace(line)
+		if start := devPastStart.FindStringSubmatch(trimmed); start != nil {
+			closeQuestion()
+			if n < from || n > to {
+				// It starts in the context: the next run takes it.
+				break
+			}
+			open = &question{Number: start[1], Kind: "short", Choices: []string{}, FromLine: n, ToLine: n}
+			body = []string{strings.TrimSpace(trimmed[len(start[0]):])}
+			continue
+		}
+		if open == nil {
+			continue
+		}
+		if devPastHeading.MatchString(trimmed) {
+			// A heading that is no question ends the one before it.
+			closeQuestion()
+			continue
+		}
+		open.ToLine = n
+		switch {
+		case devPastAnswer.MatchString(trimmed):
+			open.Answer = devPastAnswer.FindStringSubmatch(trimmed)[1]
+		case devPastChoice.MatchString(trimmed):
+			open.Choices = append(open.Choices, devPastChoice.FindStringSubmatch(trimmed)[1])
+		default:
+			body = append(body, line)
+		}
+	}
+	closeQuestion()
+	for i := range pictures {
+		questions = append(questions, question{Number: strconv.Itoa(i + 1), Kind: "essay", Choices: []string{},
+			Body: "[그림] 개발용 가짜 제공자는 그림을 읽지 못해, 그림 쪽마다 문항 하나로 둡니다.", Page: i + 1, Box: []int{60, 80, 940, 520}})
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"questions": questions}))
+}
+
+// pastMark marks an answer by comparing it with the exam's own, word for
+// word; where the exam gives none, it calls the answer partly right and says
+// that a real model would have worked the answer out.
+func pastMark(task string) *llm.Response {
+	plain := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	given := ""
+	if m := devPastGiven.FindStringSubmatch(task); m != nil {
+		given = m[1]
+	}
+	out := map[string]any{"result": "partial", "score": 50, "model_answer": "(개발용 가짜 제공자의 모범 답안) 수업자료의 정의를 한두 문장으로 쓰고 예를 하나 듭니다.",
+		"feedback": "개발용 가짜 제공자의 채점입니다. 실제 모델은 문제와 수업자료를 읽고 무엇이 맞고 빠졌는지 설명합니다."}
+	if m := devPastOwn.FindStringSubmatch(task); m != nil {
+		out["model_answer"] = m[1]
+		if plain(m[1]) == plain(given) {
+			out["result"], out["score"] = "correct", 100
+		} else if !strings.Contains(plain(m[1]), plain(given)) {
+			out["result"], out["score"] = "wrong", 0
+		}
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, out))
 }
 
 var (

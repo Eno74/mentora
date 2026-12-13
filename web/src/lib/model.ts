@@ -868,8 +868,11 @@ export interface ChatSession {
   updated_at: number;
 }
 
-/** Where an attachment was taken from: 'chat' is text quoted from the conversation (a reply). */
-export type ChatSource = 'pdf' | 'note' | 'transcript' | 'chat';
+/**
+ * Where an attachment was taken from: 'chat' is text quoted from the conversation (a reply), 'exam' a past exam
+ * question the student asks about.
+ */
+export type ChatSource = 'pdf' | 'note' | 'transcript' | 'chat' | 'exam';
 
 export interface ChatAttachment {
   id: number;
@@ -1096,3 +1099,211 @@ export type ChatEvent =
   /** The session, titled after its first answer; it comes a moment after the answer, which is complete without it. */
   | { type: 'title'; session: ChatSession }
   | { type: 'error'; code: string };
+
+/** The kind of a past exam: 중간, 기말, 퀴즈 or another. */
+export type PastKind = 'midterm' | 'final' | 'quiz' | 'other';
+
+/** The kind of a past exam question, which decides how an answer to it is given and marked. */
+export type PastQuestionKind = 'choice' | 'ox' | 'short' | 'blank' | 'essay' | 'code_output' | 'code';
+
+/** A source of a past exam: a PDF, a picture of a page, or a text. */
+export interface PastFile {
+  id: number;
+  name: string;
+  kind: 'pdf' | 'image' | 'text';
+  media_type?: string;
+  pages: number;
+  size: number;
+}
+
+/** The job that reads, or last read, the questions of a past exam. */
+export interface PastJob {
+  id: number;
+  status: JobStatus;
+  error?: { code: string; message: string };
+  /** What a finished one found and took. */
+  questions: number;
+  model?: string;
+  input_tokens: number;
+  output_tokens: number;
+}
+
+/** One set of past exam questions of a course. */
+export interface PastExam {
+  id: number;
+  course_id: number;
+  name: string;
+  /** How the set is called beside its questions: "2023 2학기 중간". */
+  label: string;
+  /** 0: not said. */
+  year: number;
+  /** '1', 'summer', '2', 'winter', or '' for none. */
+  term: string;
+  kind: PastKind;
+  /** 'upload' (files), 'paste' (text typed or pasted in) or 'generated'. */
+  origin: 'upload' | 'paste' | 'generated';
+  /** Where the student says it is from: "에타", "직접 정리". */
+  credit: string;
+  created_at: number;
+  files: PastFile[];
+  /** The set can only be read by a model that reads pictures. */
+  pictures: boolean;
+  /** Its questions, and those of them by the last answer the student gave to each. */
+  questions: number;
+  answered: number;
+  correct: number;
+  wrong: number;
+  job: PastJob | null;
+}
+
+/** Where a question is on a page of its source: fractions of the page's width and height from its top left. */
+export interface PastRegion {
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** A question of a past exam. The answer fields are empty until `revealed`: in a sitting, before it is answered. */
+export interface PastQuestion {
+  id: number;
+  exam_id: number;
+  position: number;
+  number: string;
+  kind: PastQuestionKind;
+  topic: string;
+  points: number;
+  /** Markdown: the passage, code and tables. */
+  body: string;
+  choices: string[];
+  regions: PastRegion[];
+  /** Its lines of a text source, from 1, inclusive; 0 for none. */
+  line_from: number;
+  line_to: number;
+  edited: boolean;
+  /** The exam gives an answer. */
+  has_answer: boolean;
+  /** An answer to it is marked at once by comparing, without a model. */
+  instant: boolean;
+  revealed: boolean;
+  answer: string;
+  explanation: string;
+  /** A model answer a model wrote because the exam gives none ("추정"). */
+  est_answer: string;
+}
+
+/** A question in a sitting or among the wrong ones, with the set it is of. */
+export interface PastSolveQuestion extends PastQuestion {
+  exam_label: string;
+  exam_name: string;
+  files: PastFile[];
+  /** Its lines of a text source, as they are in it. */
+  lines: string;
+}
+
+export type PastResult = 'correct' | 'partial' | 'wrong';
+
+/** An answer given to a question in a sitting, as marked. */
+export interface PastAttempt {
+  id: number;
+  run_id: number;
+  question_id: number;
+  answer: string;
+  result: PastResult;
+  /** 0 to 100. */
+  score: number;
+  /** By comparing with the exam's answer, by a model, or by the student. */
+  graded_by: 'exact' | 'model' | 'self';
+  /** Marked against a model answer a model wrote, not the exam's. */
+  estimated: boolean;
+  feedback: string;
+  model_answer: string;
+  refs: ChatRef[];
+  model?: string;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: number;
+}
+
+/** One sitting: questions asked in an order. */
+export interface PastRun {
+  id: number;
+  course_id: number;
+  mode: 'set' | 'mix' | 'wrong';
+  exam_id: number;
+  title: string;
+  questions: number[];
+  created_at: number;
+  /** Questions answered in it, and those right or partly right by the last answer to each. */
+  answered: number;
+  correct: number;
+  partial: number;
+}
+
+/** A course's past exams as its exam page shows them. */
+export interface PastOverview {
+  exams: PastExam[];
+  runs: PastRun[];
+  questions: number;
+  answered: number;
+  correct: number;
+  wrong: number;
+  topics: string[];
+  years: number[];
+}
+
+/** A past exam with its questions and their answers; `text` is the text of a text source. */
+export interface PastExamDetail {
+  exam: PastExam;
+  questions: PastQuestion[];
+  text: string;
+}
+
+export interface PastSitting {
+  run: PastRun;
+  questions: PastSolveQuestion[];
+  attempts: PastAttempt[];
+}
+
+export interface PastWrongItem {
+  question: PastSolveQuestion;
+  attempt: PastAttempt;
+}
+
+/** What the student says of a past exam. */
+export interface PastMeta {
+  name: string;
+  year: number;
+  term: string;
+  kind: PastKind;
+  credit: string;
+}
+
+/** A question as the student writes or changes it. */
+export type PastQuestionEdit = Pick<
+  PastQuestion,
+  | 'number'
+  | 'kind'
+  | 'topic'
+  | 'points'
+  | 'body'
+  | 'choices'
+  | 'answer'
+  | 'explanation'
+  | 'regions'
+  | 'line_from'
+  | 'line_to'
+>;
+
+/** What a mix of past exam questions, or the wrong ones, is narrowed to. */
+export interface PastRunRequest {
+  mode: 'set' | 'mix' | 'wrong';
+  exam_id?: number;
+  exam_ids?: number[];
+  years?: number[];
+  kinds?: PastKind[];
+  topics?: string[];
+  types?: PastQuestionKind[];
+  limit?: number;
+}

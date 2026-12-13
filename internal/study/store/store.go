@@ -323,8 +323,8 @@ func (u *UserStore) Course(ctx context.Context, id int64) (Course, error) {
 	return c, err
 }
 
-// DeleteCourse removes a course with its materials and returns the stored
-// files of those materials, which the caller deletes from disk.
+// DeleteCourse removes a course with its materials and past exams and
+// returns the stored files of those, which the caller deletes from disk.
 func (u *UserStore) DeleteCourse(ctx context.Context, id int64) ([]string, error) {
 	var files []string
 	err := u.db.Tx(ctx, func(tx tenant.DB) error {
@@ -343,6 +343,11 @@ func (u *UserStore) DeleteCourse(ctx context.Context, id int64) ([]string, error
 		if err := rows.Close(); err != nil {
 			return err
 		}
+		past, err := coursePastFiles(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		files = append(files, past...)
 		res, err := tx.Exec(ctx, `DELETE FROM courses WHERE user_id = ?1 AND id = ?2`, id)
 		if err != nil {
 			return err
@@ -446,9 +451,9 @@ func (u *UserStore) AddMaterial(ctx context.Context, courseID int64, m NewMateri
 	return out, err
 }
 
-// storedBytes is what the user's uploads take on disk: materials and files
-// waiting to be sorted.
-const storedBytes = `(SELECT COALESCE(SUM(size + source_size), 0) FROM materials WHERE user_id = ?1) + (SELECT COALESCE(SUM(size + pdf_size), 0) FROM inbox_items WHERE user_id = ?1)`
+// storedBytes is what the user's uploads take on disk: materials, files
+// waiting to be sorted and past exams.
+const storedBytes = `(SELECT COALESCE(SUM(size + source_size), 0) FROM materials WHERE user_id = ?1) + (SELECT COALESCE(SUM(size + pdf_size), 0) FROM inbox_items WHERE user_id = ?1) + ` + pastStored
 
 // insertMaterial adds a material to the course inside tx.
 func insertMaterial(ctx context.Context, tx tenant.DB, courseID int64, m NewMaterial) (Material, error) {

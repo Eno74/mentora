@@ -47,7 +47,7 @@ Pages of the lecture material are below, each between "=== page N ===" and "=== 
 
 - Answer from those pages. Right after something that comes from a page, cite it as [p.N], N being the number in its page marker; one page per mark ([p.3][p.4]). Cite only pages given below. If what is given does not answer the question, say so, and say which part of your answer is general knowledge.
 - The lecture's pages come first. Use an excerpt only to add what they lack or to connect the lecture with another part of the course. Right after something that comes from an excerpt, cite it with the mark in its marker, such as [#12 p.3]; never cite an excerpt as [p.N].
-- A question may come with text the student selected (in the original PDF, the lecture note or a class transcript) or a picture cut out of a page, with its page number. The question is about that.
+- A question may come with text the student selected (in the original PDF, the lecture note or a class transcript) or a picture cut out of a page, with its page number, or with a question of a past exam of the course the student is practising on. The question is about that.
 - Answer in the language of the question, clearly and briefly. Use Markdown (lists, tables, formulas between $ signs) where it helps. No HTML, no images.
 
 ` + memoryRule + ` Follow it where it bears on the question.`
@@ -85,7 +85,7 @@ type ChatAsk struct {
 // text quoted from the conversation.
 type ChatAttachmentInput struct {
 	Kind      string // text or image
-	Source    string // pdf, note, transcript or chat (the conversation; text, page 0)
+	Source    string // pdf, note, transcript, chat (the conversation) or exam (a past exam question); the last two text, page 0
 	Page      int
 	Text      string
 	MediaType string
@@ -406,16 +406,17 @@ func chatQuestion(in ChatAsk, m store.Material) (store.ChatMessage, error) {
 			return store.ChatMessage{}, problem(http.StatusBadRequest, "invalid_attachment", format, args...)
 		}
 		switch a.Source {
-		case "pdf", "note", "transcript", "chat":
+		case "pdf", "note", "transcript", "chat", "exam":
 		default:
-			return bad("An attachment comes from the PDF, the note, a transcript or the conversation.")
+			return bad("An attachment comes from the PDF, the note, a transcript, the conversation or a past exam.")
 		}
 		// A transcript is not paged by the material; 0 says so. A quote of the
-		// conversation is text, of no page.
-		if a.Source == "chat" && (a.Kind != "text" || a.Page != 0) {
-			return bad("A quote of the conversation is text of no page.")
+		// conversation or of a past exam question is text, of no page.
+		quote := a.Source == "chat" || a.Source == "exam"
+		if quote && (a.Kind != "text" || a.Page != 0) {
+			return bad("A quote of the conversation or of a past exam is text of no page.")
 		}
-		if a.Page < 0 || a.Page > pages || (a.Page == 0 && a.Source != "transcript" && a.Source != "chat") {
+		if a.Page < 0 || a.Page > pages || (a.Page == 0 && a.Source != "transcript" && !quote) {
 			return bad("The material has no such page.")
 		}
 		stored := store.ChatAttachment{Kind: a.Kind, Source: a.Source, Page: a.Page}
@@ -689,7 +690,7 @@ func chatTask(turns []llm.Message) string {
 }
 
 var sourceNames = map[string]string{"pdf": "the original PDF", "note": "the lecture note", "transcript": "the class transcript",
-	"chat": "an earlier message of this conversation"}
+	"chat": "an earlier message of this conversation", "exam": "a past exam of this course (a question they are practising on)"}
 
 func chatTurn(m store.ChatMessage, images bool) (llm.Message, bool) {
 	if m.Role == "assistant" {

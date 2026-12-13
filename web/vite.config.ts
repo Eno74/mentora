@@ -59,6 +59,9 @@ export default defineConfig(({ mode }) => {
     // Relative asset URLs keep the build independent of the path it is served from.
     base: './',
     plugins: [react(), pdfjsFiles()],
+    // No asset goes into a style sheet as a data: address: the page's content policy loads fonts (those formulas
+    // are set in) from this origin only.
+    build: { assetsInlineLimit: 0 },
     server: { proxy },
     preview: { proxy },
     test: { include: ['src/**/*.test.{ts,tsx}'] },

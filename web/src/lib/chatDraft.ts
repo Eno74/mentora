@@ -72,3 +72,41 @@ export function loadChatSession(materialId: number, store: Store = sessionStorag
 export function saveChatSession(materialId: number, id: number | null, store: Store = sessionStorage): void {
   store.setItem(sessionKey(materialId), id === null ? 'new' : String(id));
 }
+
+/** Whether the panel beside a lecture is closed ('1'), and which of its tabs is open, kept in localStorage. */
+export const CHAT_CLOSED_KEY = 'mentora.chat.closed';
+export const PANEL_TAB_KEY = 'mentora.panel.tab';
+const openKey = (materialId: number) => `mentora.chat.open.${materialId}`;
+
+/** A question may carry this many attachments (the server's limit; chat.ts MAX_DRAFTS). */
+const MOST = 4;
+
+/**
+ * Has the lecture of a material open on its AI tutor with `quote` attached to a new conversation's question, the way
+ * "질문하기" attaches a selection: a past exam question asked about from where it is answered ("AI 튜터에 묻기"). What was
+ * being written there stays; a quote of a past exam put there before gives way to this one.
+ */
+export function queueTutorQuote(
+  materialId: number,
+  quote: DraftAttachment,
+  session: Store = sessionStorage,
+  local: Pick<Storage, 'setItem'> = localStorage,
+): void {
+  const draft = loadChatDraft(materialId, session);
+  const attachments = [...draft.attachments.filter((a) => a.source !== 'exam'), quote].slice(-MOST);
+  saveChatDraft(materialId, { text: draft.text, attachments }, session);
+  saveChatSession(materialId, null, session);
+  session.setItem(openKey(materialId), '1');
+  local.setItem(CHAT_CLOSED_KEY, '0');
+  local.setItem(PANEL_TAB_KEY, 'tutor');
+}
+
+/** Whether the tutor of a material was asked to open (queueTutorQuote) and has not been opened for it yet. */
+export function tutorOpenAsked(materialId: number, session: Store = sessionStorage): boolean {
+  return session.getItem(openKey(materialId)) === '1';
+}
+
+/** The tutor of a material was opened as asked: the next visit opens it as the reader left it. */
+export function tutorOpened(materialId: number, session: Store = sessionStorage): void {
+  session.removeItem(openKey(materialId));
+}

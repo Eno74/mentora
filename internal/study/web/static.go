@@ -19,6 +19,10 @@ var contentTypes = map[string]string{
 	".map":  "application/json; charset=utf-8",
 	".svg":  "image/svg+xml",
 	".txt":  "text/plain; charset=utf-8",
+	// The fonts formulas are set in (KaTeX).
+	".woff2": "font/woff2",
+	".woff":  "font/woff",
+	".ttf":   "font/ttf",
 }
 
 // serveStatic serves the built page from cfg.WebDir. It never serves API

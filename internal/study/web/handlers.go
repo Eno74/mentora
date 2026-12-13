@@ -608,8 +608,9 @@ func (s *Server) widgetRecent(w http.ResponseWriter, r *http.Request) {
 		fail(w, "list results", err)
 		return
 	}
-	// Sorting uploads is no result to show.
-	jobs = slices.DeleteFunc(jobs, func(j queue.Job) bool { return j.Kind == study.InboxSort.Name })
+	// Sorting uploads is no result to show, nor is reading a past exam's
+	// questions: its result is on the course's exam page, not a job's.
+	jobs = slices.DeleteFunc(jobs, func(j queue.Job) bool { return j.Kind == study.InboxSort.Name || j.Kind == study.PastExam.Name })
 	jobs = jobs[:min(len(jobs), limit)]
 	courses, err := us.Courses(r.Context())
 	if err != nil {

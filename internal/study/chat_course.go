@@ -135,10 +135,16 @@ func containsTerm(list []search.Term, t search.Term) bool {
 // matches far worse than the best, or has fewer than two of the terms, is
 // left out.
 func excerpts(hits []store.SearchHit, terms []search.Term, budget int) (string, []store.ChatRef) {
+	const head = "Excerpts of the course's other materials, found by searching the student's question. The lecture's pages above come first; these only add to them.\n\n"
+	return excerptsUnder(head, hits, terms, budget)
+}
+
+// excerptsUnder is excerpts with the sentence that introduces them to the
+// model: what they are excerpts of, and what they are for.
+func excerptsUnder(head string, hits []store.SearchHit, terms []search.Term, budget int) (string, []store.ChatRef) {
 	if len(hits) == 0 {
 		return "", nil
 	}
-	const head = "Excerpts of the course's other materials, found by searching the student's question. The lecture's pages above come first; these only add to them.\n\n"
 	var b strings.Builder
 	var refs []store.ChatRef
 	used := llm.EstimateTokens(head)
