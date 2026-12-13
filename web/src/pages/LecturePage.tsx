@@ -864,18 +864,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         <Glyph name="question" size={16} />
         <span className="tool-label">{state.page}쪽 질문</span>
       </button>
-      {/* Hidden, not removed, while the panel is open: closing it gives the focus back to this button. */}
-      <button
-        type="button"
-        className="icon-button"
-        data-tool="panel"
-        hidden={chatOpen}
-        aria-label="패널 열기"
-        title="패널 열기 (요약 · AI 튜터 · 녹취)"
-        onClick={() => setChatOpen(true)}
-      >
-        <Glyph name="panelRight" />
-      </button>
     </div>
   );
 
@@ -910,6 +898,18 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
               <Glyph name="close" size={14} />
             </a>
           </div>
+          {/* At the right end, across from the sidebar's button; where the panel docks, on the very spot of the panel's
+              own fold button. Hidden, not removed, while the panel is open: closing it gives the focus back here. */}
+          <button
+            type="button"
+            className={sheet ? 'icon-button panel-unfold' : 'icon-button panel-unfold panel-unfold-docks'}
+            hidden={chatOpen}
+            aria-label="패널 열기"
+            title="패널 열기 (요약 · AI 튜터 · 녹취)"
+            onClick={() => setChatOpen(true)}
+          >
+            <Glyph name="panelRight" />
+          </button>
         </div>
         {error && <p className="error">{error}</p>}
 
