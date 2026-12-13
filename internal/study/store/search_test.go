@@ -106,7 +106,7 @@ func TestSearchFollowsChanges(t *testing.T) {
 	}
 
 	// A lecture note: the blocks of the version the lecture screen opens.
-	note, err := u.CreateLectureNote(ctx, m.ID, 2, "anthropic", "", func(tenant.DB, int64) (int64, error) { return 1, nil })
+	note, err := u.CreateLectureNote(ctx, m.ID, 2, "anthropic", "", NoteFormatPages, func(tenant.DB, int64) (int64, error) { return 1, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,5 +172,25 @@ func TestSearchMigrationAndRollback(t *testing.T) {
 	}
 	if got := found(t, u, c.ID, 0, "힙 정렬"); !slices.Equal(got, []string{"old.txt:material:1"}) {
 		t.Errorf("material from before the migration: %v", got)
+	}
+}
+
+func TestNotePiecesFollowPageChips(t *testing.T) {
+	pieces := notePieces(3, "### 절\n소개\n| 단서 | 정리 |\n| 정의? | 에포크 이후 초 [p.4] |\n| 실패? | ‖(time_t)-1‖ [p.5–6] |\n덧붙임")
+	want := []searchPage{
+		{SearchNote, 3, "### 절\n소개\n| 단서 | 정리 |"},
+		{SearchNote, 4, "| 정의? | 에포크 이후 초  |"},
+		{SearchNote, 5, "| 실패? |  (time_t)-1   |\n덧붙임"},
+	}
+	if len(pieces) != len(want) {
+		t.Fatalf("pieces = %+v", pieces)
+	}
+	for i := range want {
+		if pieces[i] != want[i] {
+			t.Fatalf("piece %d = %+v, want %+v", i, pieces[i], want[i])
+		}
+	}
+	if got := notePieces(7, "쪽마다 쓴 노트"); len(got) != 1 || got[0].page != 7 {
+		t.Fatalf("a block without chips = %+v", got)
 	}
 }

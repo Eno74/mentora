@@ -579,7 +579,7 @@ func TestSyncCarriesLectureNotes(t *testing.T) {
 	if _, added, err := a.us.AddSuggestion(ctx, store.MemorySuggestion{CourseID: course, Kind: "exam", Text: "자료 밖도 출제", Source: "transcript", Origin: "1주차.srt"}); err != nil || !added {
 		t.Fatal(added, err)
 	}
-	note, err := a.us.CreateLectureNote(ctx, pdf.ID, 2, "anthropic", "용어는 영어 병기", func(tenant.DB, int64) (int64, error) { return 0, nil })
+	note, err := a.us.CreateLectureNote(ctx, pdf.ID, 2, "anthropic", "용어는 영어 병기", store.NoteFormatPages, func(tenant.DB, int64) (int64, error) { return 0, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1419,6 +1419,50 @@ a.row-title:hover {
   color: var(--muted);
 }
 
+/* A lecture note written by sections: page chips open the page of the original, answers stay folded until pressed,
+   the professor's words and the cue column stand out. */
+.notes .note-chip {
+  margin: 0 0.1rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--accent-ink);
+  font: inherit;
+  font-size: 0.75em;
+  line-height: 1.5;
+  vertical-align: 0.1em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.notes .note-chip:hover {
+  background: var(--accent-soft);
+}
+
+.notes .note-fold {
+  margin: 0 0.15rem;
+  padding: 0 0.5rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-m);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+.notes .note-fold-answer {
+  border-radius: 4px;
+  background: var(--accent-soft);
+}
+
+.notes blockquote.note-remark {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+  color: inherit;
+}
+
 .notes-image {
   color: var(--muted);
 }
@@ -5447,4 +5491,10 @@ details.past-original > summary {
   .past-ox-mark {
     flex: 1;
   }
+}
+
+/* The cue column of a lecture note's cue table. */
+.notes table.note-cues td:first-child {
+  min-width: 9em;
+  font-weight: 600;
 }
