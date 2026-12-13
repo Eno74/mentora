@@ -42,6 +42,7 @@ import {
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
+import { PdfZoom } from '../lib/PdfZoom.tsx';
 import { Dialog } from '../lib/popup.tsx';
 import { RemarkList, type ShownRemark } from '../lib/Remarks.tsx';
 import {
@@ -64,6 +65,7 @@ import { Splitter } from '../lib/Splitter.tsx';
 import { useTextPick } from '../lib/textPick.ts';
 import { Glyph, ShellCourse, SidebarFold } from '../lib/shell.tsx';
 import { classPages, classPagesText, isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
+import { loadZoom, saveZoom, stepZoom, type Zoom, zoomScale } from '../lib/zoom.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
 const POLL_MS = 2000;
@@ -191,6 +193,16 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const picked = useRef(pending);
   picked.current = pending;
   const [regionMode, setRegionMode] = useState(false);
+  // The PDF's zoom, kept for the material (null: as wide as its pane), and the scale that fits the pane.
+  const [zoom, setZoom] = useState(() => loadZoom(id));
+  const [fit, setFit] = useState<number | null>(null);
+  const keepZoom = useCallback(
+    (next: Zoom) => {
+      setZoom(next);
+      saveZoom(id, next);
+    },
+    [id],
+  );
   // Something scrolled: the "질문하기" button is placed again beside what it asks about.
   const [, scrolled] = useReducer((n: number) => n + 1, 0);
   const chatOpen = sheet ? sheetOpen : docked;
@@ -419,6 +431,27 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [state.view, switchTo]);
+
+  // Ctrl (⌘) with + and − zoom the PDF on screen a step, and with 0 fit it to its pane again, instead of the browser
+  // zooming the whole page.
+  const zoomKeys = material?.kind === 'pdf' && (split || state.view === 'pdf');
+  useEffect(() => {
+    if (!zoomKeys) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.code === 'NumpadAdd' ? '+' : event.code === 'NumpadSubtract' ? '-' : event.key;
+      const scale = zoomScale(zoom, fit);
+      let next: Zoom | undefined;
+      if (key === '+' || key === '=') next = stepZoom(scale, 1, fit);
+      else if (key === '-' || key === '_') next = stepZoom(scale, -1, fit);
+      else if (key === '0' || event.code === 'Numpad0') next = null;
+      else return;
+      event.preventDefault();
+      if (next !== undefined) keepZoom(next);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomKeys, zoom, fit, keepZoom]);
 
   useEffect(() => {
     const onResize = () => setView(windowWidth());
@@ -805,6 +838,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           </button>
         </fieldset>
       )}
+      {material.kind === 'pdf' && showPdf && <PdfZoom zoom={zoom} fit={fit} onZoom={keepZoom} />}
       {material.kind === 'pdf' && showPdf && (
         <button
           type="button"
@@ -818,17 +852,6 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           <span className="tool-label">{regionMode ? '영역 선택 끄기' : '영역 선택'}</span>
         </button>
       )}
-      <span className="muted lecture-hint">
-        <kbd>Tab</kbd> 원문 ↔ 노트
-      </span>
-      <button
-        type="button"
-        className="button lecture-switch"
-        data-tool="switch"
-        onClick={() => switchTo(state.view === 'pdf' ? 'note' : 'pdf')}
-      >
-        {state.view === 'pdf' ? `정리 노트 ${state.page}쪽 보기` : `${original} ${state.page}쪽 보기`}
-      </button>
       <button
         type="button"
         className="button button-quiet lecture-ask"
@@ -928,6 +951,9 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                 onRegion={onRegion}
                 mark={pending?.mark}
                 hold={resizing}
+                zoom={zoom}
+                onZoom={keepZoom}
+                onFit={setFit}
               />
             ) : paged(material) ? (
               <>

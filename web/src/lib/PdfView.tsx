@@ -7,10 +7,11 @@ import {
   TextLayer,
 } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.ts';
 import { dragBox, type PageBox } from './ask.ts';
 import { problemText } from './messages.ts';
+import { CSS_PER_POINT, gestureZoom, spanAt, type Zoom, zoomScale } from './zoom.ts';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -22,6 +23,17 @@ const REGION_MAX_WIDTH = 1600;
 const REGION_PNG_LIMIT = 2_000_000;
 /** A page whose width changed is drawn again once it has kept its width this long (a window being resized). */
 const REDRAW_MS = 150;
+/**
+ * Pixels a page's drawing has at most (4096 × 4096, what Safari on a phone allows a canvas); a page zoomed beyond that
+ * is drawn with fewer pixels than the screen has and stretched.
+ */
+const MAX_CANVAS_PIXELS = 4096 * 4096;
+/** How fast Ctrl and the wheel (or a touchpad's pinch) zoom: the scale is multiplied by e^(-rate × pixels scrolled). */
+const WHEEL_RATE = 0.002;
+/** Pixels a wheel's line is taken for, when it scrolls by lines. */
+const WHEEL_LINE = 33;
+/** A gesture's zoom is told to the page (to show and keep it) once the gesture has rested this long. */
+const GESTURE_REST_MS = 200;
 
 /** A region of a page cut out as a picture. */
 export interface Region {
@@ -39,14 +51,26 @@ export interface RegionMark {
   box: PageBox;
 }
 
+/** Where a point of the pane is in the pages: a page, how far down it, and how far across the column of pages. */
+interface Focus {
+  page: HTMLElement;
+  within: number;
+  across: number;
+}
+
 /**
  * The original PDF of a material, drawn by pdf.js in this page, one canvas per page in a scrolling column. Pages are
- * drawn when they come near the screen. The file is parsed in pdf.js's worker and never opened by the browser as a
- * document of its own. Each page has pdf.js's text layer over it, so its text can be selected; in region mode a drag
- * cuts a rectangle out of the drawn page instead, and the region picked (`mark`) stays marked on its page after the
- * drag, whether region mode is still on or not. A page that changes width is drawn again at its new width, after the
- * width settles, or (`hold`) once a drag of the column's width is over; meanwhile the old drawing is stretched and the
- * text layer follows at once. The page at the top stays at the top while the pages change size.
+ * drawn when they come near the screen, and their drawings are let go when they are far from it. The file is parsed in
+ * pdf.js's worker and never opened by the browser as a document of its own. Each page has pdf.js's text layer over it,
+ * so its text can be selected; in region mode a drag cuts a rectangle out of the drawn page instead, and the region
+ * picked (`mark`) stays marked on its page after the drag, whether region mode is still on or not. A page that changes
+ * width is drawn again at its new width, after the width settles, or (`hold`) once a drag of the column's width is
+ * over; meanwhile the old drawing is stretched and the text layer follows at once. The page at the top stays at the
+ * top while the pages change size.
+ *
+ * The pages are as wide as the pane, or `zoom` times their own size, scrolling across when wider than the pane. A
+ * change of zoom keeps the point in the middle of the pane where it is; Ctrl and the wheel, a touchpad's pinch, and a
+ * pinch of two fingers zoom about the pointer or the fingers, at once, and tell `onZoom` when they rest.
  */
 export function PdfView({
   materialId,
@@ -59,6 +83,9 @@ export function PdfView({
   onRegion,
   mark = null,
   hold = false,
+  zoom = null,
+  onZoom,
+  onFit,
 }: {
   materialId: number;
   /** Pages of the material, known before the file has loaded, so the column has its length at once. */
@@ -79,10 +106,19 @@ export function PdfView({
   mark?: RegionMark | null;
   /** The column's width is being dragged: pages are drawn again only once it ends. */
   hold?: boolean;
+  /** The pages' scale of their own size; null: as wide as the pane. */
+  zoom?: Zoom;
+  /** A gesture in the pane zoomed to this. */
+  onZoom?: (zoom: Zoom) => void;
+  /** The scale at which the pages are as wide as the pane, once it is known, and whenever it changes. */
+  onFit?: (fit: number) => void;
 }) {
   const pane = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [ratio, setRatio] = useState(0.75); // slides are landscape; the real ratio comes with the file
+  // The first page's width at scale 1, in CSS pixels: what a zoom multiplies. 0 until the file is read.
+  const [base, setBase] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -105,6 +141,7 @@ export function PdfView({
         const viewport = first.getViewport({ scale: 1 });
         if (cancelled) return;
         setRatio(viewport.height / viewport.width);
+        setBase(viewport.width * CSS_PER_POINT);
         setDoc(pdf);
       })
       .catch((failure) => {
@@ -126,6 +163,163 @@ export function PdfView({
     const target = at && pane.current?.querySelector<HTMLElement>(`[data-page="${at.page}"]`);
     if (pane.current && at && target) pane.current.scrollTop = target.offsetTop + at.within * target.offsetHeight;
   }, []);
+  // The page at the pane's top, and how far down it the top is.
+  const readTop = useCallback(() => {
+    const box = pane.current;
+    if (!box) return;
+    let top: HTMLElement | null = null;
+    for (const el of box.querySelectorAll<HTMLElement>('[data-page]')) {
+      if (el.offsetTop <= box.scrollTop) top = el;
+    }
+    anchor.current =
+      top && top.offsetHeight > 0
+        ? { page: Number(top.dataset.page), within: (box.scrollTop - top.offsetTop) / top.offsetHeight }
+        : null;
+  }, []);
+
+  // The zoom on screen, which a gesture changes before the page hears of it; and the scale that fits the pane.
+  const shown = useRef<Zoom | undefined>(undefined);
+  const fit = useRef<number | null>(null);
+  const reportZoom = useRef(onZoom);
+  reportZoom.current = onZoom;
+  const reportFit = useRef(onFit);
+  reportFit.current = onFit;
+
+  // Where the point `at` of the pane (from its top left corner) is in the pages.
+  const focusAt = useCallback((at: { x: number; y: number }): Focus | null => {
+    const box = pane.current;
+    const col = column.current;
+    if (!box || !col) return null;
+    const pages = [...box.querySelectorAll<HTMLElement>('[data-page]')];
+    const y = box.scrollTop + at.y;
+    const down = spanAt(
+      pages.map((el) => ({ start: el.offsetTop, size: el.offsetHeight })),
+      y,
+    );
+    const page = pages[down.index];
+    if (!page) return null;
+    const across = spanAt([{ start: col.offsetLeft, size: col.offsetWidth }], box.scrollLeft + at.x).within;
+    return { page, within: down.within, across };
+  }, []);
+
+  // Shows the pages at `next`; with `at` (a point of the pane), the point of the pages there stays there.
+  const apply = useCallback(
+    (next: Zoom, at: { x: number; y: number } | null) => {
+      const box = pane.current;
+      const col = column.current;
+      if (!box || !col) return;
+      shown.current = next;
+      const width = next === null || base === 0 ? '' : `${Math.round(base * next)}px`;
+      if (col.style.width === width) return;
+      const focus = at && focusAt(at);
+      col.style.width = width;
+      if (focus && at) {
+        box.scrollLeft = col.offsetLeft + focus.across * col.offsetWidth - at.x;
+        box.scrollTop = focus.page.offsetTop + focus.within * focus.page.offsetHeight - at.y;
+      }
+      // The pages' own resizing keeps the top where it now is.
+      readTop();
+    },
+    [base, focusAt, readTop],
+  );
+
+  // A zoom asked for from outside (the buttons, the keys) keeps the middle of the pane in place, and lets go of a
+  // page asked for; the first one, and the file's size arriving, only set the width.
+  useLayoutEffect(() => {
+    const box = pane.current;
+    const asked = shown.current !== undefined && shown.current !== zoom;
+    if (asked) pinned.current = null;
+    apply(zoom, asked && box ? { x: box.clientWidth / 2, y: box.clientHeight / 2 } : null);
+  }, [zoom, apply]);
+
+  // The scale that fits the pane follows the pane's width.
+  useEffect(() => {
+    const box = pane.current;
+    if (!box || base === 0) return;
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(box);
+      const room = box.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
+      if (room <= 0) return; // hidden behind the other tab
+      const next = room / base;
+      if (fit.current !== null && Math.abs(fit.current - next) < 0.001) return;
+      fit.current = next;
+      reportFit.current?.(next);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [base]);
+
+  // Ctrl and the wheel (a touchpad's pinch comes so too) and a pinch of two fingers zoom at once, about the pointer or
+  // the middle of the fingers; the page hears of the zoom once the gesture rests.
+  useEffect(() => {
+    const box = pane.current;
+    if (!box) return;
+    let rest = 0;
+    let frame = 0;
+    let wanted: { zoom: Zoom; at: { x: number; y: number } } | null = null;
+    const zoomTo = (next: number, clientX: number, clientY: number) => {
+      const r = box.getBoundingClientRect();
+      wanted = { zoom: gestureZoom(next, fit.current), at: { x: clientX - r.left, y: clientY - r.top } };
+      pinned.current = null;
+      if (frame === 0) {
+        frame = window.requestAnimationFrame(() => {
+          frame = 0;
+          if (wanted) apply(wanted.zoom, wanted.at);
+          wanted = null;
+        });
+      }
+      window.clearTimeout(rest);
+      rest = window.setTimeout(() => {
+        if (shown.current !== undefined) reportZoom.current?.(wanted ? wanted.zoom : shown.current);
+      }, GESTURE_REST_MS);
+    };
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      const unit = event.deltaMode === 1 ? WHEEL_LINE : event.deltaMode === 2 ? box.clientHeight : 1;
+      const from = zoomScale(wanted ? wanted.zoom : (shown.current ?? null), fit.current);
+      zoomTo(from * Math.exp(-event.deltaY * unit * WHEEL_RATE), event.clientX, event.clientY);
+    };
+    let pinch: { distance: number; scale: number } | null = null;
+    const fingers = (event: TouchEvent) => {
+      const [a, b] = [event.touches[0], event.touches[1]];
+      if (!a || !b) return null;
+      return {
+        distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+        x: (a.clientX + b.clientX) / 2,
+        y: (a.clientY + b.clientY) / 2,
+      };
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      const f = event.touches.length === 2 ? fingers(event) : null;
+      pinch =
+        f && f.distance > 0 ? { distance: f.distance, scale: zoomScale(shown.current ?? null, fit.current) } : null;
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      const f = pinch && event.touches.length === 2 ? fingers(event) : null;
+      if (!pinch || !f) return;
+      event.preventDefault();
+      zoomTo((pinch.scale * f.distance) / pinch.distance, f.x, f.y);
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) pinch = null;
+    };
+    box.addEventListener('wheel', onWheel, { passive: false });
+    box.addEventListener('touchstart', onTouchStart, { passive: true });
+    box.addEventListener('touchmove', onTouchMove, { passive: false });
+    box.addEventListener('touchend', onTouchEnd, { passive: true });
+    box.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      window.clearTimeout(rest);
+      window.cancelAnimationFrame(frame);
+      box.removeEventListener('wheel', onWheel);
+      box.removeEventListener('touchstart', onTouchStart);
+      box.removeEventListener('touchmove', onTouchMove);
+      box.removeEventListener('touchend', onTouchEnd);
+      box.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [apply]);
+
   // Bring the wanted page to the top when asked to. 0 asks for nothing: the request went to the note.
   // biome-ignore lint/correctness/useExhaustiveDependencies: moves only when `scroll` changes, not on every page report
   useEffect(() => {
@@ -165,15 +359,10 @@ export function PdfView({
     if (!box) return;
     const line = box.scrollTop + box.clientHeight * READ_LINE;
     let current = 1;
-    let top: HTMLElement | null = null;
     for (const el of box.querySelectorAll<HTMLElement>('[data-page]')) {
       if (el.offsetTop <= line) current = Number(el.dataset.page);
-      if (el.offsetTop <= box.scrollTop) top = el;
     }
-    anchor.current =
-      top && top.offsetHeight > 0
-        ? { page: Number(top.dataset.page), within: (box.scrollTop - top.offsetTop) / top.offsetHeight }
-        : null;
+    readTop();
     const at = anchor.current ?? { page: current, within: 0 };
     onPage(current, { page: at.page, within: Math.min(1, Math.max(0, at.within)) });
   };
@@ -181,20 +370,23 @@ export function PdfView({
   return (
     <div className="pdf-pane" ref={pane} onScroll={onScroll}>
       {error && <p className="error">{error}</p>}
-      {Array.from({ length: pages }, (_, i) => (
-        <PdfPage
-          // A page's number is its identity; the list never reorders.
-          // biome-ignore lint/suspicious/noArrayIndexKey: see above
-          key={i}
-          doc={doc}
-          number={i + 1}
-          ratio={ratio}
-          regionMode={regionMode}
-          onRegion={onRegion}
-          mark={mark?.page === i + 1 ? mark.box : null}
-          hold={hold}
-        />
-      ))}
+      {/* Its width is set in `apply`, so that a zoom can keep its point in place before the screen is drawn. */}
+      <div className="pdf-pages" ref={column}>
+        {Array.from({ length: pages }, (_, i) => (
+          <PdfPage
+            // A page's number is its identity; the list never reorders.
+            // biome-ignore lint/suspicious/noArrayIndexKey: see above
+            key={i}
+            doc={doc}
+            number={i + 1}
+            ratio={ratio}
+            regionMode={regionMode}
+            onRegion={onRegion}
+            mark={mark?.page === i + 1 ? mark.box : null}
+            hold={hold}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -290,7 +482,16 @@ function PdfPage({
     };
   }, [doc, near, number]);
 
-  // The drawing, at `width`. It is drawn aside and copied in when done, so the old one stays until then.
+  // A page far from the screen lets its drawing go (a zoomed page's is large); it is drawn again when it comes near.
+  useEffect(() => {
+    const target = canvas.current;
+    if (near || !target || target.width === 0) return;
+    target.width = 0;
+    target.height = 0;
+  }, [near]);
+
+  // The drawing, at `width`, with a pixel for each of the screen's. It is drawn aside and copied in when done, so the
+  // old one stays until then.
   useEffect(() => {
     if (!doc || !near || !canvas.current || width === 0) return;
     let task: RenderTask | null = null;
@@ -299,17 +500,22 @@ function PdfPage({
     void doc.getPage(number).then((p) => {
       if (cancelled) return;
       const base = p.getViewport({ scale: 1 });
-      const viewport = p.getViewport({ scale: (width / base.width) * window.devicePixelRatio });
+      const wanted = (width / base.width) * window.devicePixelRatio;
+      const most = Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height));
+      const viewport = p.getViewport({ scale: Math.min(wanted, most) });
       const aside = document.createElement('canvas');
       aside.width = Math.floor(viewport.width);
       aside.height = Math.floor(viewport.height);
       task = p.render({ canvas: aside, viewport });
       task.promise.then(
         () => {
-          if (cancelled) return;
-          target.width = aside.width;
-          target.height = aside.height;
-          target.getContext('2d')?.drawImage(aside, 0, 0);
+          if (!cancelled) {
+            target.width = aside.width;
+            target.height = aside.height;
+            target.getContext('2d')?.drawImage(aside, 0, 0);
+          }
+          aside.width = 0;
+          aside.height = 0;
         },
         () => {},
       );
