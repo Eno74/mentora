@@ -3,6 +3,7 @@ import { ApiError, api } from '../lib/api.ts';
 import { AutoTextarea } from '../lib/AutoTextarea.tsx';
 import { dateTime, failureText, modelText, problemText } from '../lib/messages.ts';
 import type {
+  CourseHomeDetail,
   PastExam,
   PastKind,
   PastMeta,
@@ -26,13 +27,14 @@ import {
   QUESTION_KINDS,
   splitDraft,
 } from '../lib/pastExams.ts';
+import { PredictDialog, predictPlanText } from '../lib/PastPredict.tsx';
 import { type PastUpload, PastUploadQueue, type PastUploadState, pending, retryable } from '../lib/pastUploads.ts';
 import { Dialog } from '../lib/popup.tsx';
+import { ProviderPick, usePastProvider } from '../lib/ProviderPick.tsx';
 import { Glyph } from '../lib/shell.tsx';
 import { carriesFiles, droppedFiles, ignored } from '../lib/uploads.ts';
 
 const POLL_MS = 2000;
-const PROVIDER_KEY = 'mentora.past.provider';
 /** What the file box takes: documents, texts and pictures of pages. */
 const PAST_FILES = '.pdf,.hwp,.hwpx,.pptx,.txt,.md,.markdown,image/png,image/jpeg,image/webp';
 /** Where past exams usually come from, offered as the student types. */
@@ -40,44 +42,6 @@ const CREDITS = ['에타', '직접 정리', '교수님 배포', '선배 족보']
 
 /** The one queue of the app: past exams being uploaded go on while the student moves to another page of it. */
 export const pastUploads = new PastUploadQueue(api);
-
-/** The provider whose key reads and marks past exams: the one picked last, else the first with a key. */
-export function usePastProvider(keys: StoredKey[]): [string, (provider: string) => void] {
-  const [picked, setPicked] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
-  const provider = keys.some((k) => k.provider === picked) ? picked : (keys[0]?.provider ?? '');
-  const pick = (name: string) => {
-    localStorage.setItem(PROVIDER_KEY, name);
-    setPicked(name);
-  };
-  return [provider, pick];
-}
-
-export function ProviderPick({
-  keys,
-  value,
-  providerLabel,
-  onChange,
-  label = '제공자',
-}: {
-  keys: StoredKey[];
-  value: string;
-  providerLabel: (name: string) => string;
-  onChange: (name: string) => void;
-  label?: string;
-}) {
-  return (
-    <label className="field past-provider">
-      <span>{label}</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {keys.map((key) => (
-          <option key={key.provider} value={key.provider}>
-            {providerLabel(key.provider)} · {modelText(key.model)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
 
 /** What reading a past exam's questions found and took, in a line. */
 export function jobLine(exam: PastExam): string {
@@ -87,7 +51,8 @@ export function jobLine(exam: PastExam): string {
   const one = job.question_id > 0;
   const each =
     !one && job.questions > 0 ? ` · 문항당 약 ${Math.round(tokens / job.questions).toLocaleString('ko-KR')}` : '';
-  return `${one ? '문항 하나 다시 추출에' : '추출에'} ${tokens.toLocaleString('ko-KR')} 토큰(입력 ${job.input_tokens.toLocaleString('ko-KR')} · 출력 ${job.output_tokens.toLocaleString('ko-KR')})${each}${job.model ? ` · ${modelText(job.model)}` : ''}`;
+  const what = exam.origin === 'generated' ? '만드는 데' : one ? '문항 하나 다시 추출에' : '추출에';
+  return `${what} ${tokens.toLocaleString('ko-KR')} 토큰(입력 ${job.input_tokens.toLocaleString('ko-KR')} · 출력 ${job.output_tokens.toLocaleString('ko-KR')})${each}${job.model ? ` · ${modelText(job.model)}` : ''}`;
 }
 
 /** Whether the reading of a past exam's questions is in the job queue: waiting there to start, or running. */
@@ -102,17 +67,20 @@ function reading(exam: PastExam): boolean {
  */
 export function PastExamSection({
   courseId,
+  course,
   keys,
   providerLabel,
 }: {
   courseId: number;
+  /** The course with its weeks and materials, for the scope of expected questions; null while it is read. */
+  course: CourseHomeDetail | null;
   keys: StoredKey[];
   providerLabel: (name: string) => string;
 }) {
   const [overview, setOverview] = useState<PastOverview | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [dialog, setDialog] = useState<'upload' | 'mix' | null>(null);
+  const [dialog, setDialog] = useState<'upload' | 'mix' | 'predict' | null>(null);
   const [provider, setProvider] = usePastProvider(keys);
   const uploads = useSyncExternalStore(pastUploads.subscribe, pastUploads.snapshot).filter(
     (u) => u.courseId === courseId,
@@ -192,7 +160,8 @@ export function PastExamSection({
       }
       if (refused) throw refused;
     });
-  const unread = exams.filter((e) => e.questions === 0 && e.waiting === 0 && !reading(e));
+  const unread = exams.filter((e) => e.origin !== 'generated' && e.questions === 0 && e.waiting === 0 && !reading(e));
+  const pastQuestions = exams.reduce((n, e) => n + (e.origin === 'generated' ? 0 : e.questions), 0);
 
   return (
     <section className="card past-card" aria-label="기출문제">
@@ -202,6 +171,11 @@ export function PastExamSection({
           {overview !== null && overview.questions > 0 && (
             <button type="button" className="button" disabled={busy} onClick={() => setDialog('mix')}>
               섞어서 풀기
+            </button>
+          )}
+          {course && (
+            <button type="button" className="button" onClick={() => setDialog('predict')}>
+              예상 문제 만들기
             </button>
           )}
           <button type="button" className="button button-primary" onClick={() => setDialog('upload')}>
@@ -255,31 +229,46 @@ export function PastExamSection({
             const active = reading(exam);
             const waiting = exam.waiting > 0;
             const canceled = exam.job?.error?.code === 'canceled';
+            const generated = exam.origin === 'generated';
+            const work = generated ? '만들기' : '추출';
             return (
-              <li key={exam.id} className="row past-row">
+              <li key={exam.id} className={generated ? 'row past-row past-row-predicted' : 'row past-row'}>
                 <span className="past-row-text">
                   <span className="row-title">
-                    {exam.label} {exam.origin === 'paste' && <span className="badge badge-muted">붙여넣기</span>}{' '}
+                    {generated && <span className="badge badge-predict">예상</span>}{' '}
+                    {generated ? exam.name : exam.label}{' '}
+                    {exam.origin === 'paste' && <span className="badge badge-muted">붙여넣기</span>}{' '}
                     {exam.credit && <span className="badge badge-muted">출처 {exam.credit}</span>}
                   </span>
                   <span className="muted">
-                    {exam.label !== exam.name && `${exam.name} · `}
+                    {!generated && exam.label !== exam.name && `${exam.name} · `}
+                    {generated && exam.plan && `${predictPlanText(exam.plan, exam.questions === 0)} · `}
                     {exam.questions > 0
                       ? `문항 ${exam.questions}개 · ${accuracyText(exam.correct, exam.answered)}`
                       : waiting
-                        ? '추출 차례를 기다리는 중…'
+                        ? `${work} 차례를 기다리는 중…`
                         : active
-                          ? '문제를 추출하는 중…'
-                          : '아직 문제를 추출하지 않았습니다'}
+                          ? generated
+                            ? '예상 문제를 만드는 중…'
+                            : '문제를 추출하는 중…'
+                          : generated
+                            ? '아직 만들지 않았습니다'
+                            : '아직 문제를 추출하지 않았습니다'}
                   </span>
                   {exam.job?.status === 'failed' && !waiting && !active && canceled && (
-                    <span className="muted">추출을 취소했습니다.</span>
+                    <span className="muted">{generated ? '만들기를' : '추출을'} 취소했습니다.</span>
                   )}
                   {exam.job?.status === 'failed' && !waiting && !active && !canceled && (
-                    <span className="error">추출 실패: {failureText(exam.job)}</span>
+                    <span className="error">
+                      {work} 실패: {failureText(exam.job)}
+                    </span>
                   )}
                   {exam.job?.status === 'done' && exam.questions === 0 && !waiting && (
-                    <span className="muted">문항을 찾지 못했습니다. 검토 화면에서 직접 넣거나 다시 추출하세요.</span>
+                    <span className="muted">
+                      {generated
+                        ? '문항을 만들지 못했습니다. 다시 만들어 보세요.'
+                        : '문항을 찾지 못했습니다. 검토 화면에서 직접 넣거나 다시 추출하세요.'}
+                    </span>
                   )}
                   {exam.pictures && exam.questions === 0 && !active && !waiting && (
                     <span className="muted">그림으로 된 기출이라 그림을 읽는 모델로 추출해야 합니다.</span>
@@ -305,16 +294,20 @@ export function PastExamSection({
                       disabled={busy}
                       onClick={() => extract(exam)}
                     >
-                      {exam.job?.status === 'failed' ? '다시 추출' : '문제 추출'}
+                      {generated ? '다시 만들기' : exam.job?.status === 'failed' ? '다시 추출' : '문제 추출'}
                     </button>
                   )}
-                  {waiting && <span className="badge badge-queued">추출 대기 {exam.waiting}번째</span>}
-                  {active && <span className="badge badge-running">추출 중</span>}
+                  {waiting && (
+                    <span className="badge badge-queued">
+                      {work} 대기 {exam.waiting}번째
+                    </span>
+                  )}
+                  {active && <span className="badge badge-running">{generated ? '만드는 중' : '추출 중'}</span>}
                   {(waiting || active) && (
                     <button
                       type="button"
                       className="button button-quiet"
-                      aria-label={`${exam.label} 추출 취소`}
+                      aria-label={`${exam.label} ${work} 취소`}
                       disabled={busy}
                       onClick={() => void act(() => api.stopPastExtract(exam.id))}
                     >
@@ -339,7 +332,7 @@ export function PastExamSection({
           })}
         </ul>
       )}
-      {exams.some((e) => e.questions === 0) &&
+      {exams.some((e) => e.questions === 0 && e.origin !== 'generated') &&
         (keys.length === 0 ? (
           <p className="notice">
             문제를 추출하려면 API 키가 필요합니다. <a href="#/settings">설정에서 키 저장하기</a>
@@ -399,6 +392,17 @@ export function PastExamSection({
           onProvider={setProvider}
           onClose={() => setDialog(null)}
           onDone={() => {
+            setDialog(null);
+            void refresh();
+          }}
+        />
+      )}
+      {dialog === 'predict' && course && (
+        <PredictDialog
+          course={course}
+          pastQuestions={pastQuestions}
+          onClose={() => setDialog(null)}
+          onStarted={() => {
             setDialog(null);
             void refresh();
           }}

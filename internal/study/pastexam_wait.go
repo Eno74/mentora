@@ -18,7 +18,9 @@ import (
 // asked with. A student who uploads a dozen exams at once has them read one
 // after another without the page open, and the line never takes all of the
 // queue's room for the student's jobs (queue.Options.MaxPending): their
-// lecture notes and summaries still start.
+// lecture notes and summaries still start. A set of expected questions
+// (pastexam_predict.go) waits in the same line to be written, and counts
+// with the readings.
 
 const (
 	// pastAtOnce is how many readings of one user's past exams are in the
@@ -44,7 +46,7 @@ func (s *Service) startPastWaits(ctx context.Context, us *store.UserStore, excep
 	defer s.pastLine.Unlock()
 	jobs := s.Queue.ForUser(us.UserID())
 	for {
-		active, err := jobs.Active(ctx, PastExam.Name, except)
+		active, err := jobs.Active(ctx, except, PastExam.Name, PastPredict.Name)
 		if err != nil || active >= pastAtOnce {
 			return err
 		}
@@ -55,8 +57,13 @@ func (s *Service) startPastWaits(ctx context.Context, us *store.UserStore, excep
 		if err != nil {
 			return err
 		}
+		// A generated set is written, not read.
+		kind := PastExam.Name
+		if next.Origin == store.PastGenerated {
+			kind = PastPredict.Name
+		}
 		_, err = us.StartPastExamJob(ctx, next.ID, jobRunning(ctx, jobs), func(tx tenant.DB) (int64, error) {
-			job, err := jobs.In(tx).Enqueue(ctx, PastExam.Name, CourseSubject(next.CourseID),
+			job, err := jobs.In(tx).Enqueue(ctx, kind, CourseSubject(next.CourseID),
 				JobInput{CourseID: next.CourseID, MaterialIDs: []int64{}, Provider: next.WaitProvider, ExamID: next.ID, QuestionID: next.WaitQuestion})
 			return job.ID, err
 		})

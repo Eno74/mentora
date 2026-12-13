@@ -11,13 +11,17 @@ import type {
   PastQuestionKind,
   PastRegion,
 } from '../lib/model.ts';
+import { refHref, refLabel, refTitle } from '../lib/chat.ts';
 import { Notes } from '../lib/Notes.tsx';
+import { predictPlanText } from '../lib/PastPredict.tsx';
 import { figuresOf, PastFigureView, PastPagePicker, PastRegions } from '../lib/PastSource.tsx';
 import { linesOf, PAST_KINDS, PAST_TERMS, pageCount, QUESTION_KINDS, questionKindText } from '../lib/pastExams.ts';
 import { addFigure, removeFigure } from '../lib/pastMarks.ts';
 import { Dialog } from '../lib/popup.tsx';
+import { Glyph } from '../lib/shell.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
-import { jobLine, ProviderPick, usePastProvider } from './PastExams.tsx';
+import { ProviderPick, usePastProvider } from '../lib/ProviderPick.tsx';
+import { jobLine } from './PastExams.tsx';
 
 const POLL_MS = 2000;
 
@@ -78,7 +82,10 @@ export function PastExamPage({
   }, [polling, refresh]);
 
   if (!course) return <CourseLoading error={courseError} />;
-  const head = <CourseHeader id={id} name={course.name} title="기출 검토" current="exam" />;
+  const generated = detail?.exam.origin === 'generated';
+  const head = (
+    <CourseHeader id={id} name={course.name} title={generated ? '예상 문제 검토' : '기출 검토'} current="exam" />
+  );
   if (!detail) {
     return (
       <>
@@ -161,16 +168,59 @@ export function PastExamPage({
             )}
           </div>
         </div>
+        {generated && exam.plan && (
+          <p className="muted">
+            <span className="badge badge-predict">예상</span> {predictPlanText(exam.plan)}
+            {exam.plan.follow_past && ' (기출 유형 비율대로)'}
+          </p>
+        )}
         {active && !exam.job?.question_id && (
-          <p className="notice">문제를 추출하는 중입니다. 끝나면 여기에 나타납니다.</p>
+          <p className="notice">
+            {generated ? '예상 문제를 만드는 중입니다.' : '문제를 추출하는 중입니다.'} 끝나면 여기에 나타납니다.
+          </p>
         )}
         {exam.waiting > 0 && !exam.wait_question && (
-          <p className="notice">추출 차례를 기다리는 중입니다({exam.waiting}번째).</p>
+          <p className="notice">
+            {generated ? '만들' : '추출'} 차례를 기다리는 중입니다({exam.waiting}번째).
+          </p>
         )}
-        {exam.job?.status === 'failed' && <p className="error">추출 실패: {failureText(exam.job)}</p>}
+        {exam.job?.status === 'failed' && (
+          <p className="error">
+            {generated ? '만들기' : '추출'} 실패: {failureText(exam.job)}
+          </p>
+        )}
         {jobLine(exam) && <p className="muted">{jobLine(exam)}</p>}
         {exam.pictures && <p className="muted">그림으로 된 기출입니다. 그림을 읽는 모델로만 추출할 수 있습니다.</p>}
-        {keys.length === 0 ? (
+        {generated ? (
+          keys.length > 0 && (
+            <div className="inline-form past-extract">
+              <ProviderPick
+                keys={keys}
+                value={provider}
+                providerLabel={providerLabel}
+                onChange={setProvider}
+                label="만들 모델"
+              />
+              <button
+                type="button"
+                className="button"
+                disabled={busy || busyWith}
+                onClick={() => {
+                  if (
+                    questions.length === 0 ||
+                    window.confirm(
+                      '다시 만들면 문항이 새로 만든 것으로 바뀌고, 지금 문항의 풀이 기록은 지워집니다. 직접 고치거나 추가한 문항은 그대로 둡니다. 계속할까요?',
+                    )
+                  ) {
+                    void act(() => api.extractPastExam(exam.id, provider));
+                  }
+                }}
+              >
+                다시 만들기
+              </button>
+            </div>
+          )
+        ) : keys.length === 0 ? (
           <p className="notice">
             문제를 추출하려면 API 키가 필요합니다. <a href="#/settings">설정에서 키 저장하기</a>
           </p>
@@ -188,11 +238,18 @@ export function PastExamPage({
             </button>
           </div>
         )}
-        <p className="muted help">
-          추출한 문항은 틀릴 수 있습니다. 원본 영역과 나란히 보고 고치거나, 그 문항만 다시 추출하세요. 정답·해설은
-          자료에 있는 것만 가져오고, 없으면 비워 둡니다(풀 때 AI가 수업자료를 참고해 '추정' 답을 씁니다). 문제 속 그림은
-          원본에서 잘라 문제에 붙입니다.
-        </p>
+        {generated ? (
+          <p className="muted help">
+            AI가 이 과목의 기출과 범위 자료로 만든 예상 문제입니다. 모범 답안·해설도 AI가 쓴 것이라 틀릴 수 있으니 근거
+            자료와 견주어 보고 고치세요.
+          </p>
+        ) : (
+          <p className="muted help">
+            추출한 문항은 틀릴 수 있습니다. 원본 영역과 나란히 보고 고치거나, 그 문항만 다시 추출하세요. 정답·해설은
+            자료에 있는 것만 가져오고, 없으면 비워 둡니다(풀 때 AI가 수업자료를 참고해 '추정' 답을 씁니다). 문제 속
+            그림은 원본에서 잘라 문제에 붙입니다.
+          </p>
+        )}
       </section>
 
       {questions.map((q) =>
@@ -222,7 +279,8 @@ export function PastExamPage({
                 {rereading(q) ? (
                   <span className="badge badge-muted">{active ? '다시 추출 중' : '다시 추출 대기'}</span>
                 ) : (
-                  keys.length > 0 && (
+                  keys.length > 0 &&
+                  !generated && (
                     <button
                       type="button"
                       className="button button-quiet"
@@ -255,7 +313,8 @@ export function PastExamPage({
                     ))}
                   </ol>
                 )}
-                <AnswerBlock question={q} />
+                <AnswerBlock question={q} predicted={generated} />
+                <PastBasis question={q} />
               </div>
               {(q.regions.length > 0 || q.line_from > 0) && (
                 <div className="past-original">
@@ -304,8 +363,57 @@ export function PastExamPage({
   );
 }
 
+/**
+ * What a written ("예상") question stands on: the pages of the course's materials it is based on, as chips that open
+ * them, and the past questions it is most like, which open their set.
+ */
+export function PastBasis({ question }: { question: Pick<PastQuestion, 'refs' | 'similar'> }) {
+  if (question.refs.length === 0 && question.similar.length === 0) return null;
+  return (
+    <div className="past-answer past-basis">
+      <p className="past-answer-label">근거</p>
+      {question.refs.length > 0 && (
+        <div className="actions past-refs">
+          <span className="muted">자료</span>
+          {question.refs.map((r) => (
+            <a
+              key={`${r.material_id}/${r.page}`}
+              className="button chat-ref"
+              href={refHref(r)}
+              target="_blank"
+              rel="noopener"
+              title={`${refTitle(r)} · 새 탭에서 열기`}
+            >
+              <Glyph name="file" size={14} />
+              <span>{refLabel(r)}</span>
+            </a>
+          ))}
+        </div>
+      )}
+      {question.similar.length > 0 && (
+        <div className="actions past-refs">
+          <span className="muted">비슷한 기출</span>
+          {question.similar.map((s) => (
+            <a
+              key={s.question_id}
+              className="button chat-ref"
+              href={`#/past/${s.exam_id}`}
+              title="그 기출을 탭으로 열기"
+            >
+              <Glyph name="exam" size={14} />
+              <span>
+                {s.label} {s.number}번
+              </span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The answer and explanation of a question as kept: the exam's own, else a model's estimate, else none. */
-export function AnswerBlock({ question }: { question: PastQuestion }) {
+export function AnswerBlock({ question, predicted = false }: { question: PastQuestion; predicted?: boolean }) {
   const choice = (answer: string) => {
     const n = Number(answer);
     return question.kind === 'choice' && Number.isInteger(n) && n >= 1 && n <= question.choices.length
@@ -319,7 +427,7 @@ export function AnswerBlock({ question }: { question: PastQuestion }) {
     <div className="past-answer">
       {question.has_answer ? (
         <>
-          <p className="past-answer-label">정답</p>
+          <p className="past-answer-label">{predicted ? '모범 답안' : '정답'}</p>
           <Notes markdown={choice(question.answer)} />
         </>
       ) : (

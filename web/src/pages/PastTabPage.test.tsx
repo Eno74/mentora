@@ -92,6 +92,9 @@ const question = (id: number, body: string, line: number): PastSolveQuestion => 
   est_answer: '',
   exam_label: '2024 1학기 중간',
   exam_name: '2024 중간',
+  exam_origin: 'upload',
+  refs: [],
+  similar: [],
   files: exam.files,
   lines: '',
 });

@@ -126,6 +126,7 @@ export function CourseExamPage({ id, config }: { id: number; config: Config }) {
 
       <PastExamSection
         courseId={id}
+        course={course}
         keys={keys}
         providerLabel={(name) => config.providers.find((p) => p.name === name)?.label ?? name}
       />

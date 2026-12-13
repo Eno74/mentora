@@ -224,11 +224,35 @@ func transcriptPages(ctx context.Context, tx tenant.DB, materialID int64) ([]sea
 // user's pages, and each one found is joined to its material, of this user
 // and this course.
 func (u *UserStore) SearchCourse(ctx context.Context, courseID, exclude int64, match string, limit int) ([]SearchHit, error) {
-	rows, err := u.db.Query(ctx, `SELECT p.material_id, m.name, p.source, p.page, p.text, bm25(search_index) AS score
+	return u.searchHits(ctx, `SELECT p.material_id, m.name, p.source, p.page, p.text, bm25(search_index) AS score
 		FROM search_index CROSS JOIN search_pages p ON p.id = search_index.rowid
 		JOIN materials m ON m.user_id = p.user_id AND m.id = p.material_id
 		WHERE search_index MATCH ?2 AND p.user_id = ?1 AND m.course_id = ?3 AND p.material_id != ?4
 		ORDER BY score LIMIT ?5`, match, courseID, exclude, limit)
+}
+
+// SearchScope is SearchCourse over the pages of materials alone (the scope
+// of an exam), of the user's course.
+func (u *UserStore) SearchScope(ctx context.Context, courseID int64, materials []int64, match string, limit int) ([]SearchHit, error) {
+	return u.searchHits(ctx, `SELECT p.material_id, m.name, p.source, p.page, p.text, bm25(search_index) AS score
+		FROM search_index CROSS JOIN search_pages p ON p.id = search_index.rowid
+		JOIN materials m ON m.user_id = p.user_id AND m.id = p.material_id
+		WHERE search_index MATCH ?2 AND p.user_id = ?1 AND m.course_id = ?3 AND p.material_id IN (SELECT value FROM json_each(?4))
+		ORDER BY score LIMIT ?5`, match, courseID, jsonText(materials), limit)
+}
+
+// ScopePages returns every search page of materials of the user's course:
+// their text, lecture notes and what the class transcripts say on them, by
+// material, source and page. Score is 0.
+func (u *UserStore) ScopePages(ctx context.Context, courseID int64, materials []int64) ([]SearchHit, error) {
+	return u.searchHits(ctx, `SELECT p.material_id, m.name, p.source, p.page, p.text, 0
+		FROM search_pages p JOIN materials m ON m.user_id = p.user_id AND m.id = p.material_id
+		WHERE p.user_id = ?1 AND m.course_id = ?2 AND p.material_id IN (SELECT value FROM json_each(?3))
+		ORDER BY p.material_id, p.source, p.page, p.id`, courseID, jsonText(materials))
+}
+
+func (u *UserStore) searchHits(ctx context.Context, query string, args ...any) ([]SearchHit, error) {
+	rows, err := u.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

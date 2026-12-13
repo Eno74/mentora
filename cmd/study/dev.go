@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"harness/internal/agent"
 	"harness/internal/everytime"
@@ -98,6 +99,9 @@ func fakeProvider(key string) llm.Provider {
 		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"from_line"`) {
 			return pastQuestions(req.Messages[0].Text), nil
+		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"similar"`) {
+			return predictQuestions(req.Messages[0].Text), nil
 		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"model_answer"`) {
 			return pastMark(req.Messages[0].Text), nil
@@ -325,7 +329,7 @@ var (
 	devPastCovers  = regexp.MustCompile(`This run covers lines L(\d+) to L(\d+)`)
 	devPastMark    = regexp.MustCompile(`^(⟦[^⟧]*⟧) \(.*\)$`)
 	devPastPicture = regexp.MustCompile(`=== page (\d+) \(a picture: `)
-	devPastOwn     = regexp.MustCompile(`(?s)=== the exam's own answer ===\n(.*?)\n=== end of the exam's own answer ===`)
+	devPastOwn     = regexp.MustCompile(`(?s)=== (?:the exam's own answer|the model answer written with the question[^\n]*) ===\n(.*?)\n=== end of (?:the exam's own answer|the model answer) ===`)
 	devPastGiven   = regexp.MustCompile(`(?s)=== student's answer ===\n(.*?)\n=== end of student's answer ===`)
 )
 
@@ -414,6 +418,71 @@ func pastQuestions(task string) *llm.Response {
 		page, _ := strconv.Atoi(m[1])
 		questions = append(questions, question{Number: strconv.Itoa(i + 1), Kind: "essay", Choices: []string{},
 			Body: "개발용 가짜 제공자는 그림을 읽지 못해, 그림 쪽마다 문항 하나로 둡니다.", Page: page, Box: []int{60, 80, 940, 520}})
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"questions": questions}))
+}
+
+var (
+	devPredictAsk  = regexp.MustCompile(`(\d+) (choice|ox|short|essay|code_output)`)
+	devPredictPast = regexp.MustCompile(`\[(P\d+)\]`)
+)
+
+// predictQuestions writes the questions a plan asks for by rule, each from
+// the first line of an excerpt in turn, citing that excerpt and the first
+// past question given: enough to try the set, its basis and its marking
+// without a model.
+func predictQuestions(task string) *llm.Response {
+	ask, _, _ := strings.Cut(task[strings.LastIndex(task, "Write exactly"):], "\n")
+	type excerpt struct{ mark, line string }
+	var excerpts []excerpt
+	for _, m := range devExcerpt.FindAllStringSubmatch(task, -1) {
+		line := ""
+		for _, l := range strings.Split(m[2], "\n") {
+			if l = strings.Trim(strings.TrimSpace(l), "#*-…"); utf8.RuneCountInString(l) >= 8 {
+				line = l
+				break
+			}
+		}
+		if line != "" {
+			if r := []rune(line); len(r) > 60 {
+				line = string(r[:60])
+			}
+			excerpts = append(excerpts, excerpt{m[1], line})
+		}
+	}
+	if len(excerpts) == 0 {
+		excerpts = []excerpt{{"", "수업자료의 핵심 개념"}}
+	}
+	similar := []string{}
+	if m := devPredictPast.FindStringSubmatch(task); m != nil {
+		similar = []string{m[1]}
+	}
+	questions := []map[string]any{}
+	n := 0
+	for _, m := range devPredictAsk.FindAllStringSubmatch(ask, -1) {
+		count, _ := strconv.Atoi(m[1])
+		for range count {
+			e := excerpts[n%len(excerpts)]
+			n++
+			q := map[string]any{"kind": m[2], "topic": fmt.Sprintf("개발용 주제 %d", n), "points": 0, "choices": []string{},
+				"explanation": "개발용 가짜 제공자의 해설: " + e.mark + "에 나온 내용입니다.", "refs": []string{e.mark}, "similar": similar}
+			switch m[2] {
+			case "choice":
+				q["body"], q["answer"] = "다음 중 수업자료의 설명과 맞는 것은?", "1"
+				q["choices"] = []string{e.line, "자료와 다른 설명 하나", "자료와 다른 설명 둘", "자료와 다른 설명 셋"}
+			case "ox":
+				q["body"], q["answer"] = "다음 설명이 맞으면 O, 틀리면 X를 쓰시오.\n\n> "+e.line, "O"
+			case "short":
+				words := strings.Fields(e.line)
+				q["body"], q["answer"] = "다음 문장의 마지막 낱말을 쓰시오.\n\n> "+strings.Join(words[:len(words)-1], " ")+" ___", words[len(words)-1]
+			case "essay":
+				q["body"] = "다음을 수업자료에 비추어 설명하시오.\n\n> " + e.line
+				q["answer"] = "(개발용 가짜 제공자의 모범 답안) " + e.line + " — 정의와 예를 한두 문장으로 씁니다."
+			default:
+				q["kind"], q["body"], q["answer"] = "code_output", "다음 프로그램의 출력을 쓰시오.\n\n```c\n#include <stdio.h>\nint main(void) {\n    printf(\"%d\\n\", 2 + 3);\n    return 0;\n}\n```", "5"
+			}
+			questions = append(questions, q)
+		}
 	}
 	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"questions": questions}))
 }

@@ -1225,6 +1225,47 @@ export interface PastExam {
   correct: number;
   wrong: number;
   job: PastJob | null;
+  /** What the student asked of a generated set ("예상 문제"); absent for one uploaded or pasted. */
+  plan?: PredictPlan;
+}
+
+/** The kinds of question the mix of a generated set is picked by. */
+export type PredictGroup = 'choice' | 'ox' | 'short' | 'essay' | 'code';
+
+export type PredictDifficulty = 'easy' | 'similar' | 'hard';
+
+/** What the student asked of a generated set. */
+export interface PredictPlan {
+  weeks: number[];
+  material_ids: number[];
+  count: number;
+  /** How many questions of each kind; `follow_past`: as the course's past exams have them. */
+  mix: Partial<Record<PredictGroup, number>>;
+  follow_past: boolean;
+  difficulty: PredictDifficulty;
+  /** More questions on the concepts the student's memory says they know poorly. */
+  weak: boolean;
+}
+
+/** A generated set as the student asks for it: `mix` is the share of each kind, none to follow the past exams. */
+export interface PredictRequest {
+  provider: string;
+  kind: PastKind;
+  weeks: number[];
+  material_ids: number[];
+  count: number;
+  mix?: Partial<Record<PredictGroup, number>>;
+  difficulty: PredictDifficulty;
+  weak: boolean;
+}
+
+/** A past question a written one is most like, as it was called when it was written. */
+export interface PastSimilar {
+  exam_id: number;
+  question_id: number;
+  /** Of its set: "2023 2학기 기말". */
+  label: string;
+  number: string;
 }
 
 /** Where a question is on a page of its source: fractions of the page's width and height from its top left. */
@@ -1257,6 +1298,9 @@ export interface PastQuestion {
   /** Its lines of a text source, from 1, inclusive; 0 for none. */
   line_from: number;
   line_to: number;
+  /** Of a written ("예상") question: the pages of the course it is based on, and the past questions it is most like. */
+  refs: ChatRef[];
+  similar: PastSimilar[];
   edited: boolean;
   /** The exam gives an answer. */
   has_answer: boolean;
@@ -1273,6 +1317,8 @@ export interface PastQuestion {
 export interface PastSolveQuestion extends PastQuestion {
   exam_label: string;
   exam_name: string;
+  /** How its set came: 'generated' is a set of expected questions ("예상"). */
+  exam_origin: PastExam['origin'];
   files: PastFile[];
   /** Its lines of a text source, as they are in it. */
   lines: string;

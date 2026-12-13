@@ -50,8 +50,11 @@ type PastExam struct {
 	// (0: the whole set).
 	WaitQuestion int64
 	Waiting      int
-	CreatedAt    int64
-	Files        []PastExamFile
+	// Plan is what the student asked of a generated set, as JSON (study
+	// reads it); "" for one uploaded or pasted.
+	Plan      string
+	CreatedAt int64
+	Files     []PastExamFile
 	// Questions counts its questions (PastExams only).
 	Questions int
 }
@@ -106,17 +109,31 @@ type PastQuestion struct {
 	Figures []PastRegion
 	// LineFrom to LineTo are its lines in a text source; 0 when it has none.
 	LineFrom, LineTo int
-	Edited           bool
-	CreatedAt        int64
-	UpdatedAt        int64
+	// Refs are the pages of the course's materials a written question is
+	// based on, and Similar the past questions it is most like; empty for a
+	// question read out of an exam.
+	Refs      []ChatRef
+	Similar   []PastSimilar
+	Edited    bool
+	CreatedAt int64
+	UpdatedAt int64
 }
 
-const pastExamColumns = `id, course_id, name, year, term, kind, origin, credit, job_id, wait_at, wait_provider, wait_question, created_at`
+// PastSimilar is a past question a written question is most like, as it was
+// called when the question was written.
+type PastSimilar struct {
+	ExamID     int64  `json:"exam_id"`
+	QuestionID int64  `json:"question_id"`
+	Label      string `json:"label"` // of its set: "2023 2학기 기말"
+	Number     string `json:"number"`
+}
+
+const pastExamColumns = `id, course_id, name, year, term, kind, origin, credit, job_id, wait_at, wait_provider, wait_question, plan, created_at`
 
 func scanPastExam(row interface{ Scan(...any) error }, extra ...any) (PastExam, error) {
 	var e PastExam
 	err := row.Scan(append([]any{&e.ID, &e.CourseID, &e.Name, &e.Year, &e.Term, &e.Kind, &e.Origin, &e.Credit, &e.JobID, &e.WaitAt, &e.WaitProvider,
-		&e.WaitQuestion, &e.CreatedAt}, extra...)...)
+		&e.WaitQuestion, &e.Plan, &e.CreatedAt}, extra...)...)
 	return e, err
 }
 
@@ -148,9 +165,9 @@ func (u *UserStore) CreatePastExam(ctx context.Context, courseID int64, e PastEx
 		if stored > MaxAccountBytes {
 			return ErrFull
 		}
-		e, err = scanPastExam(tx.QueryRow(ctx, `INSERT INTO past_exams (user_id, course_id, name, year, term, kind, origin, credit, created_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) RETURNING `+pastExamColumns,
-			courseID, e.Name, e.Year, e.Term, e.Kind, e.Origin, e.Credit, now()))
+		e, err = scanPastExam(tx.QueryRow(ctx, `INSERT INTO past_exams (user_id, course_id, name, year, term, kind, origin, credit, plan, created_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) RETURNING `+pastExamColumns,
+			courseID, e.Name, e.Year, e.Term, e.Kind, e.Origin, e.Credit, e.Plan, now()))
 		if err != nil {
 			return err
 		}
@@ -294,11 +311,12 @@ func (u *UserStore) PastExamSources(ctx context.Context, id int64) (PastExam, er
 	return e, err
 }
 
-// PastExams lists the sets of the user's course, the newest exam first, with
-// their sources (without text) and how many questions each has.
+// PastExams lists the sets of the user's course, the newest exam first and
+// the generated ones after them, newest first, with their sources (without
+// text) and how many questions each has.
 func (u *UserStore) PastExams(ctx context.Context, courseID int64) ([]PastExam, error) {
 	rows, err := u.db.Query(ctx, `SELECT `+pastExamColumns+`, (SELECT COUNT(*) FROM past_questions q WHERE q.user_id = past_exams.user_id AND q.exam_id = past_exams.id)
-		FROM past_exams WHERE user_id = ?1 AND course_id = ?2 ORDER BY year DESC, id DESC`, courseID)
+		FROM past_exams WHERE user_id = ?1 AND course_id = ?2 ORDER BY origin = 'generated', year DESC, id DESC`, courseID)
 	if err != nil {
 		return nil, err
 	}
@@ -518,17 +536,18 @@ func (u *UserStore) PastExamFile(ctx context.Context, examID, fileID int64) (Pas
 }
 
 const pastQuestionColumns = `q.id, q.exam_id, q.position, q.number, q.kind, q.topic, q.points, q.body, q.choices, q.answer, q.explanation, q.est_answer,
-	q.regions, q.figures, q.line_from, q.line_to, q.edited, q.created_at, q.updated_at`
+	q.regions, q.figures, q.line_from, q.line_to, q.refs, q.similar, q.edited, q.created_at, q.updated_at`
 
 func scanPastQuestion(row interface{ Scan(...any) error }, extra ...any) (PastQuestion, error) {
 	var q PastQuestion
-	var choices, regions, figures string
+	var choices, regions, figures, refs, similar string
 	err := row.Scan(append([]any{&q.ID, &q.ExamID, &q.Position, &q.Number, &q.Kind, &q.Topic, &q.Points, &q.Body, &choices, &q.Answer, &q.Explanation, &q.EstAnswer,
-		&regions, &figures, &q.LineFrom, &q.LineTo, &q.Edited, &q.CreatedAt, &q.UpdatedAt}, extra...)...)
+		&regions, &figures, &q.LineFrom, &q.LineTo, &refs, &similar, &q.Edited, &q.CreatedAt, &q.UpdatedAt}, extra...)...)
 	if err != nil {
 		return PastQuestion{}, err
 	}
 	q.Choices, q.Regions, q.Figures = jsonList[string](choices), jsonList[PastRegion](regions), jsonList[PastRegion](figures)
+	q.Refs, q.Similar = jsonList[ChatRef](refs), jsonList[PastSimilar](similar)
 	return q, nil
 }
 
@@ -547,10 +566,10 @@ func toJSON(v any) string {
 func insertPastQuestion(ctx context.Context, tx tenant.DB, examID int64, q PastQuestion) (PastQuestion, error) {
 	t := now()
 	return scanPastQuestion(tx.QueryRow(ctx, `INSERT INTO past_questions (user_id, exam_id, position, number, kind, topic, points, body, choices, answer, explanation,
-			est_answer, regions, figures, line_from, line_to, edited, created_at, updated_at)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?18) RETURNING `+pastQuestionReturned,
+			est_answer, regions, figures, line_from, line_to, refs, similar, edited, created_at, updated_at)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?20) RETURNING `+pastQuestionReturned,
 		examID, q.Position, q.Number, q.Kind, q.Topic, q.Points, q.Body, toJSON(q.Choices), q.Answer, q.Explanation,
-		q.EstAnswer, toJSON(q.Regions), toJSON(q.Figures), q.LineFrom, q.LineTo, q.Edited, t))
+		q.EstAnswer, toJSON(q.Regions), toJSON(q.Figures), q.LineFrom, q.LineTo, toJSON(q.Refs), toJSON(q.Similar), q.Edited, t))
 }
 
 // rereadPastQuestion puts what a job read again in the place of what a

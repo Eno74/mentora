@@ -31,8 +31,8 @@ import {
 } from '../lib/pastExams.ts';
 import { Glyph } from '../lib/shell.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
-import { AnswerBlock } from './PastExamReviewPage.tsx';
-import { ProviderPick, usePastProvider } from './PastExams.tsx';
+import { AnswerBlock, PastBasis } from './PastExamReviewPage.tsx';
+import { ProviderPick, usePastProvider } from '../lib/ProviderPick.tsx';
 
 /**
  * Asks the AI tutor of a material about a question, with `quote` (the question and the answer given) attached. Without
@@ -195,7 +195,14 @@ function QuestionBody({
   return (
     <>
       <p className="past-question-meta">
-        <span className="badge badge-muted">{question.exam_label}</span>{' '}
+        {question.exam_origin === 'generated' ? (
+          <>
+            <span className="badge badge-predict">예상</span>{' '}
+            <span className="badge badge-muted">{question.exam_name}</span>
+          </>
+        ) : (
+          <span className="badge badge-muted">{question.exam_label}</span>
+        )}{' '}
         <strong>{question.number || question.position}번</strong>{' '}
         <span className="badge badge-muted">{questionKindText(question.kind)}</span>{' '}
         {question.topic && <span className="badge badge-note_rule">{question.topic}</span>}{' '}
@@ -236,7 +243,7 @@ function QuestionBody({
 const resultClass: Record<PastResult, string> = { correct: 'badge-ok', partial: 'badge-warn', wrong: 'badge-error' };
 
 /** How an answer was marked: the mark, the answer to compare with, the explanation and what a model said of it. */
-function ResultPanel({ question, attempt }: { question: PastQuestion; attempt: PastAttempt }) {
+function ResultPanel({ question, attempt }: { question: PastSolveQuestion; attempt: PastAttempt }) {
   return (
     <div className={`past-result past-result-${attempt.result}`}>
       <p className="past-result-head">
@@ -263,7 +270,8 @@ function ResultPanel({ question, attempt }: { question: PastQuestion; attempt: P
           </pre>
         )}
       </div>
-      <AnswerBlock question={question} />
+      <AnswerBlock question={question} predicted={question.exam_origin === 'generated'} />
+      <PastBasis question={question} />
       {attempt.feedback && (
         <div className="past-answer">
           <p className="past-answer-label">피드백</p>
