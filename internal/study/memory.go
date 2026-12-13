@@ -13,33 +13,51 @@ import (
 	"harness/internal/study/store"
 )
 
-// Memory is what the student wants the models to keep in mind, one short
-// sentence at a time, for every course or for one: how lecture notes are
-// written (note_rule), how the exam is made (exam: "자료 밖 내용도 시험에
-// 나옴"), any other preference (other). The memories that are on go with
-// every lecture note, transcript placement, chat answer and syllabus reading
-// of their course; a course's own come first and win over those for every
-// course.
+// Memory is what the models are given about the student, one short sentence
+// at a time, for every course or for one (migrations/032_memory_auto.sql):
+// for every course who they are (profile), how they like explanations
+// (style) and how they study (habit); for a course how well they know each
+// concept (concept, with a level), what they keep getting wrong (mistake) and
+// how the professor sets the exam (exam); for either how lecture notes are
+// written (note_rule) and anything else (other). The memories that are on go
+// with every chat answer, lecture note, past exam marking, transcript
+// placement and syllabus reading of their course, the course's own first, up
+// to a length; a course's own win over those for every course.
 //
-// The app also proposes memories: what the student asks a chat to keep in
-// mind, what a professor says in a transcript about off-material questions
-// (both found by their words, without a model), and what a model notices in a
-// lecture note or transcript job that runs anyway. A proposal is a suggestion
-// until the student accepts it; nothing is remembered on its own.
+// The student writes and changes memories themselves, and locks the ones the
+// AI must leave alone. The AI keeps the rest by itself (memory_auto.go):
+// after a conversation with the tutor ends and after past exam answers are
+// marked, in the background, and at once when the student asks a chat to
+// remember or forget something. The student can turn that off.
 
 // Bounds of memories.
 const (
-	MaxMemoryText = 500 // characters of one memory
+	MaxMemoryText    = 500 // characters of one memory
+	maxMemoryConcept = 80  // characters of a concept's name
 
-	memoryPromptChars    = 6_000 // characters of memory given to a model at most
-	maxSuggestionText    = 300
-	transcriptSuggestion = 2 // suggestions found by words in one transcript at most
+	memoryPromptChars = 6_000 // characters of memory given to a lecture note, transcript or syllabus model at most
+	chatMemoryChars   = 2_500 // given with a chat answer
+	gradeMemoryChars  = 1_500 // given with a past exam marking
+
+	// transcriptRemarks is how many remarks found by words in one transcript
+	// become memories at most.
+	transcriptRemarks = 2
+	maxRemarkText     = 300
 )
 
-// Kinds of memory.
-var memoryKinds = []string{"note_rule", "exam", "other"}
+// Kinds of memory, those for every course first; each says what it holds.
+var memoryKinds = []string{"profile", "style", "habit", "note_rule", "other", "concept", "mistake", "exam"}
 
-var memoryLabels = map[string]string{"note_rule": "note rule", "exam": "exam", "other": "preference"}
+// courseKinds are the kinds that are about one course only.
+var courseKinds = []string{"concept", "mistake", "exam"}
+
+// memoryLevels are how well a concept is understood.
+var memoryLevels = []string{"known", "confused", "unknown"}
+
+var memoryLabels = map[string]string{
+	"profile": "profile", "style": "explanations", "habit": "study habit", "note_rule": "note rule", "other": "preference",
+	"concept": "concept", "mistake": "mistake", "exam": "exam",
+}
 
 // The block a model is given its memory in.
 const (
@@ -48,41 +66,71 @@ const (
 )
 
 // memoryRule tells a model what the memory block is.
-const memoryRule = `The student's memory may come with the task, between "` + memoryStart + `" and "` + memoryEnd + `": what the student asked to keep in mind, in their own words, for this course and for every course. Where the two disagree, this course's memory wins.`
+const memoryRule = `The student's memory may come with the task, between "` + memoryStart + `" and "` + memoryEnd + `": what the app knows about the student and what they asked to keep in mind, for this course and for every course: who they are, how they like explanations, how they study, and for this course how well they know each concept (known, confused or unknown), the mistakes they keep making and how the exam is set. Where the two disagree, this course's memory wins.`
 
 // MemoryInput is a memory as the student writes or changes it.
 type MemoryInput struct {
 	CourseID int64 // 0: every course
 	Kind     string
+	Concept  string
+	Level    string
 	Text     string
 	Enabled  bool
+	Locked   bool
 }
 
+var errInvalidMemory = problem(http.StatusBadRequest, "invalid_memory", "Pick what the memory is about.")
+
+// checkMemory cleans a memory and refuses one that cannot be kept: a kind
+// that is not one, a course kind for every course, a level of anything but a
+// concept, no text or too long a text.
 func checkMemory(in MemoryInput) (store.Memory, error) {
-	text := strings.Join(strings.Fields(cleanText(in.Text, MaxMemoryText+1)), " ")
+	text := oneLine(cleanText(in.Text, MaxMemoryText+1))
+	concept := oneLine(cleanText(in.Concept, maxMemoryConcept))
 	switch {
-	case !slices.Contains(memoryKinds, in.Kind):
-		return store.Memory{}, problem(http.StatusBadRequest, "invalid_memory", "A memory is a note rule, about the exam, or another preference.")
+	case !slices.Contains(memoryKinds, in.Kind), in.CourseID == 0 && slices.Contains(courseKinds, in.Kind):
+		return store.Memory{}, errInvalidMemory
+	case in.Level != "" && (in.Kind != "concept" || !slices.Contains(memoryLevels, in.Level)):
+		return store.Memory{}, errInvalidMemory
 	case text == "":
 		return store.Memory{}, problem(http.StatusBadRequest, "empty_memory", "Write the memory.")
 	case utf8.RuneCountInString(text) > MaxMemoryText:
 		return store.Memory{}, problem(http.StatusBadRequest, "memory_too_long", "A memory may be at most %d characters.", MaxMemoryText)
 	}
-	return store.Memory{CourseID: in.CourseID, Kind: in.Kind, Text: text, Enabled: in.Enabled}, nil
+	if in.Kind != "concept" && in.Kind != "mistake" {
+		concept = ""
+	}
+	return store.Memory{CourseID: in.CourseID, Kind: in.Kind, Concept: concept, Level: in.Level, Text: text, Enabled: in.Enabled, Locked: in.Locked}, nil
 }
 
-// Memories lists the memories and the suggestions for every course
-// (courseID 0) or for one of the user's courses.
-func (s *Service) Memories(ctx context.Context, us *store.UserStore, courseID int64) ([]store.Memory, []store.MemorySuggestion, error) {
+// MemoryView is the memory of every course (courseID 0) or of one course as
+// its page shows it: the memories, whether the AI keeps them by itself, and
+// its latest changes.
+type MemoryView struct {
+	Memories []store.Memory
+	Auto     bool
+	Recent   []store.MemoryChange
+}
+
+// memoryRecent is how many of the AI's latest changes the memory page shows.
+const memoryRecent = 30
+
+// Memories reads the memory for every course (courseID 0) or of one of the
+// user's courses.
+func (s *Service) Memories(ctx context.Context, us *store.UserStore, courseID int64) (MemoryView, error) {
 	memories, err := us.Memories(ctx, courseID)
 	if err != nil {
-		return nil, nil, storeError(err)
+		return MemoryView{}, storeError(err)
 	}
-	suggestions, err := us.Suggestions(ctx, courseID)
+	state, err := us.MemoryState(ctx)
 	if err != nil {
-		return nil, nil, storeError(err)
+		return MemoryView{}, err
 	}
-	return memories, suggestions, nil
+	recent, err := us.MemoryLog(ctx, courseID, memoryRecent)
+	if err != nil {
+		return MemoryView{}, storeError(err)
+	}
+	return MemoryView{Memories: memories, Auto: state.Auto, Recent: recent}, nil
 }
 
 // AddMemory keeps a memory the student wrote.
@@ -111,116 +159,173 @@ func (s *Service) DeleteMemory(ctx context.Context, us *store.UserStore, id int6
 	return storeError(us.DeleteMemory(ctx, id))
 }
 
-// AcceptSuggestion makes one of the user's suggestions a memory, as the
-// student may have changed it (in.Enabled is ignored: an accepted memory is on).
-func (s *Service) AcceptSuggestion(ctx context.Context, us *store.UserStore, id int64, in MemoryInput) (store.Memory, error) {
-	in.Enabled = true
-	m, err := checkMemory(in)
-	if err != nil {
-		return store.Memory{}, err
-	}
-	m, err = us.AcceptSuggestion(ctx, id, m)
-	return m, storeError(err)
-}
-
-// DismissSuggestion deletes one of the user's suggestions.
-func (s *Service) DismissSuggestion(ctx context.Context, us *store.UserStore, id int64) error {
-	return storeError(us.DeleteSuggestion(ctx, id))
+// SetMemoryAuto turns the AI's keeping of the user's memory on or off. A
+// request in a chat to remember or forget is done either way.
+func (s *Service) SetMemoryAuto(ctx context.Context, us *store.UserStore, on bool) error {
+	return us.SetMemoryAuto(ctx, on)
 }
 
 // memory returns the memories of kinds that are on for a course as a model is
-// given them, or "" when there are none.
-func (s *Service) memory(ctx context.Context, us *store.UserStore, courseID int64, kinds ...string) (string, error) {
+// given them, up to budget characters, or "" when there are none. focus is
+// what the model reads with it: the concepts and mistakes it names come
+// before the others.
+func (s *Service) memory(ctx context.Context, us *store.UserStore, courseID int64, focus string, budget int, kinds ...string) (string, error) {
 	list, err := us.ActiveMemories(ctx, courseID)
 	if err != nil {
 		return "", err
 	}
-	return memoryBlock(list, kinds), nil
+	return memoryBlock(list, kinds, focus, budget), nil
+}
+
+// memoryRank orders memories for a model: the course's own rules and
+// facts, then the concepts and mistakes the focus names, then those for every
+// course, then the course's other mistakes and concepts it does not know,
+// then the concepts it knows.
+func memoryRank(m store.Memory, focus string) int {
+	switch {
+	case m.Kind != "concept" && m.Kind != "mistake":
+		if m.CourseID != 0 {
+			return 0
+		}
+		return 2
+	case focus != "" && mentions(focus, m.Concept):
+		return 1
+	case m.Level == "known":
+		return 4
+	}
+	return 3
+}
+
+// mentions reports whether text (lower case) names a concept: its name, or
+// the other name it gives in brackets ("가상 함수 (virtual function)").
+func mentions(text, concept string) bool {
+	concept = strings.ToLower(concept)
+	names := []string{concept}
+	if open := strings.IndexAny(concept, "(（"); open > 0 {
+		inner := strings.TrimRight(concept[open:], ")） ")
+		inner = strings.TrimLeft(inner, "(（ ")
+		names = []string{concept[:open], inner}
+	}
+	for _, n := range names {
+		if n = strings.Join(strings.Fields(n), " "); utf8.RuneCountInString(n) >= 2 && strings.Contains(text, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// memoryLine is one memory as a model reads it.
+func memoryLine(m store.Memory) string {
+	label := memoryLabels[m.Kind]
+	switch {
+	case m.Concept != "" && m.Level != "":
+		label += ": " + m.Concept + " — " + m.Level
+	case m.Concept != "":
+		label += ": " + m.Concept
+	}
+	return fmt.Sprintf("- [%s] %s\n", label, m.Text)
 }
 
 // memoryBlock writes the memories of kinds in list (a course's first, as
-// ActiveMemories gives them) for a model, up to memoryPromptChars: the
-// course's own are the last to be left out.
-func memoryBlock(list []store.Memory, kinds []string) string {
-	var b strings.Builder
-	heading := ""
-	used, left := 0, 0
+// ActiveMemories gives them) for a model, as many as budget characters hold,
+// in memoryRank's order: the course's own and those for every course apart.
+func memoryBlock(list []store.Memory, kinds []string, focus string, budget int) string {
+	focus = strings.Join(strings.Fields(strings.ToLower(focus)), " ")
+	var chosen []store.Memory
 	for _, m := range list {
-		if !slices.Contains(kinds, m.Kind) {
-			continue
+		if slices.Contains(kinds, m.Kind) {
+			chosen = append(chosen, m)
 		}
-		line := fmt.Sprintf("- [%s] %s\n", memoryLabels[m.Kind], m.Text)
-		if used += utf8.RuneCountInString(line); used > memoryPromptChars {
+	}
+	// Stable: in a rank, the order of list (oldest first), but the concepts
+	// and mistakes last seen first.
+	slices.SortStableFunc(chosen, func(a, b store.Memory) int {
+		ra, rb := memoryRank(a, focus), memoryRank(b, focus)
+		if ra != rb {
+			return ra - rb
+		}
+		if ra >= 1 && ra != 2 && a.UpdatedAt != b.UpdatedAt {
+			if a.UpdatedAt > b.UpdatedAt {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	var course, every strings.Builder
+	used, left := 0, 0
+	for _, m := range chosen {
+		line := memoryLine(m)
+		if used+utf8.RuneCountInString(line) > budget {
 			left++
 			continue
 		}
-		h := "This course:\n"
+		used += utf8.RuneCountInString(line)
 		if m.CourseID == 0 {
-			h = "Every course:\n"
+			every.WriteString(line)
+		} else {
+			course.WriteString(line)
 		}
-		if h != heading {
-			heading = h
-			b.WriteString(h)
-		}
-		b.WriteString(line)
 	}
-	if b.Len() == 0 {
+	if course.Len()+every.Len() == 0 {
 		return ""
+	}
+	var b strings.Builder
+	b.WriteString(memoryStart + "\n")
+	if course.Len() > 0 {
+		b.WriteString("This course:\n" + course.String())
+	}
+	if every.Len() > 0 {
+		b.WriteString("Every course:\n" + every.String())
 	}
 	if left > 0 {
 		fmt.Fprintf(&b, "(%d more memories are not given here.)\n", left)
 	}
-	return memoryStart + "\n" + b.String() + memoryEnd
+	return b.String() + memoryEnd
 }
 
-// suggest keeps a suggestion unless the same is remembered or proposed
-// already. A failure is logged and otherwise ignored: a suggestion is never
-// worth failing the work it was found in.
-func (s *Service) suggest(ctx context.Context, us *store.UserStore, sg store.MemorySuggestion) (store.MemorySuggestion, bool) {
-	sg.Text = strings.Join(strings.Fields(cleanText(sg.Text, maxSuggestionText)), " ")
-	sg.Origin = cleanName(sg.Origin, 200)
-	if sg.Text == "" {
-		return store.MemorySuggestion{}, false
+// noticeMemory keeps what a lecture note or transcript job found about the
+// course's exam as a memory of the course, when the AI keeps the memory and
+// no memory says the same. A failure is logged and otherwise ignored: it is
+// never worth failing the work it was found in.
+func (s *Service) noticeMemory(ctx context.Context, us *store.UserStore, courseID int64, source, text string) {
+	text = oneLine(cleanText(text, maxRemarkText))
+	if text == "" {
+		return
 	}
-	out, added, err := us.AddSuggestion(context.WithoutCancel(ctx), sg)
+	ctx = context.WithoutCancel(ctx)
+	state, err := us.MemoryState(ctx)
+	if err == nil && !state.Auto {
+		return
+	}
+	if err == nil {
+		_, err = us.ApplyMemory(ctx, courseID, []store.MemoryOp{{Op: "add", Memory: store.Memory{CourseID: courseID, Kind: "exam", Text: text, Source: source, Enabled: true}, From: store.MemoryFrom{Source: source}}})
+	}
 	if err != nil {
-		log.Printf("study: user %d: keep a memory suggestion: %v", us.UserID(), err)
-		return store.MemorySuggestion{}, false
+		log.Printf("study: user %d: keep what a %s job found about the exam: %v", us.UserID(), source, err)
 	}
-	return out, added
 }
 
 var (
 	sentence = regexp.MustCompile(`[^.!?。\n]+[.!?。]*`)
 	// A student asking to keep something in mind: "기억해 줘", "remember", or
-	// "앞으로/항상 … 해 줘".
+	// "앞으로/항상 … 해 줘"; or to forget it.
 	rememberTalk = regexp.MustCompile(`기억해|기억하고|(?i:\bremember\b|\bfrom now on\b)`)
+	forgetTalk   = regexp.MustCompile(`잊어|잊고|잊어버려|기억에서\s*(지워|빼)|메모리에서\s*(지워|빼)|(?i:\bforget\b)`)
 	fromNowOn    = regexp.MustCompile(`앞으로|항상|매번|언제나|(?i:\balways\b)`)
 	requestEnd   = regexp.MustCompile(`(줘|줘요|주세요|줄래|주라|줬으면|마|마세요|말아|말아줘|해라|할\s*것|부탁해|바래|바랍니다)\s*[.!?~]*$`)
-	noteTalk     = regexp.MustCompile(`노트|필기`)
 	// Talk about the exam.
 	examTalk = regexp.MustCompile(`시험|중간고사|기말고사|출제|기출|퀴즈|외워|외우세요|외울|암기|(?i:\bexams?\b|\bquiz|\bmidterms?\b)`)
 	// A professor on questions about what the material does not have.
 	offMaterialTalk = regexp.MustCompile(`자료\s*밖|(자료|교재|교과서|슬라이드|피피티|(?i:ppt)|강의안|책|프린트)(에|엔|에는|에서는)?\s*(없|안\s*나|나오지\s*않|안\s*들어)|수업\s*(시간)?에\s*(말한|말했던|설명한|얘기한|이야기한|한\s*말|한\s*얘기)|말로\s*(만\s*)?(한|설명한|했던)|필기한`)
 )
 
-// memoryKind guesses what a sentence to remember is about.
-func memoryKind(text string) string {
-	switch {
-	case noteTalk.MatchString(text):
-		return "note_rule"
-	case examTalk.MatchString(text):
-		return "exam"
-	}
-	return "other"
-}
-
-// chatRemember returns the sentence of a question in which the student asks
-// to keep something in mind, if there is one.
-func chatRemember(question string) (string, bool) {
+// memoryRequest returns the sentence of a question in which the student asks
+// to keep something in mind or to forget it, if there is one.
+func memoryRequest(question string) (string, bool) {
 	for _, s := range sentence.FindAllString(question, -1) {
 		s = strings.TrimSpace(s)
-		if rememberTalk.MatchString(s) || (fromNowOn.MatchString(s) && requestEnd.MatchString(s)) {
+		if rememberTalk.MatchString(s) || forgetTalk.MatchString(s) || (fromNowOn.MatchString(s) && requestEnd.MatchString(s)) {
 			return s, true
 		}
 	}
@@ -238,7 +343,7 @@ func offMaterialRemarks(paragraphs []string, limit int) []string {
 			if loc == nil || !examTalk.MatchString(s) {
 				continue
 			}
-			s = strings.TrimSpace(around(s, loc, maxSuggestionText/2-20))
+			s = strings.TrimSpace(around(s, loc, maxRemarkText/2-20))
 			if !slices.Contains(out, s) {
 				out = append(out, s)
 			}

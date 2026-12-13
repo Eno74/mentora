@@ -928,6 +928,8 @@ export interface ChatDetail {
   session: ChatSession;
   inherited: ChatMessage[];
   messages: ChatMessage[];
+  /** What the AI changed of the memory from this conversation. */
+  memory: MemoryChange[];
 }
 
 /** An attachment of a question not sent yet. */
@@ -941,48 +943,93 @@ export interface DraftAttachment {
   data?: string;
 }
 
-/** What a memory is about: how lecture notes are written, how the exam is made, any other preference. */
-export type MemoryKind = 'note_rule' | 'exam' | 'other';
+/**
+ * What a memory is about. For every course: who the student is (profile), how they like explanations (style), how and
+ * when they study (habit). For one course: how well a concept is understood (concept), what they keep getting wrong
+ * (mistake), how the exam is set (exam). For either: how lecture notes are written (note_rule), anything else (other).
+ */
+export type MemoryKind = 'profile' | 'style' | 'habit' | 'concept' | 'mistake' | 'exam' | 'note_rule' | 'other';
 
-/** Where a memory came from: the student wrote it, or accepted a suggestion found in a chat, a transcript or a note job. */
-export type MemorySource = 'user' | 'chat' | 'transcript' | 'note';
+/** How well a concept is understood: 앎, 헷갈림, 모름. */
+export type MemoryLevel = 'known' | 'confused' | 'unknown';
 
-/** One short sentence the models keep in mind, for every course (course_id 0) or for one. */
+/**
+ * Where a memory came from: the student wrote it, or the AI took it from a conversation, from marked past exam
+ * answers, from a transcript or from a lecture note job.
+ */
+export type MemorySource = 'user' | 'chat' | 'exam' | 'transcript' | 'note';
+
+/** What showed a memory: a conversation with the tutor (id: the session) or an answer to a past exam question (id: the question). */
+export interface MemoryRef {
+  kind: 'chat' | 'exam';
+  id: number;
+  /** A conversation's material, and the page it was started on. */
+  material?: number;
+  page?: number;
+  /** A question's past exam. */
+  exam?: number;
+  label: string;
+  at: number;
+}
+
+/** One short sentence the models are given about the student, for every course (course_id 0) or for one. */
 export interface Memory {
   id: number;
   course_id: number;
   kind: MemoryKind;
+  /** A concept or a mistake: what it is about. */
+  concept: string;
+  /** A concept: how well it is understood. */
+  level: MemoryLevel | '';
   text: string;
+  evidence: MemoryRef[];
   source: MemorySource;
+  /** The AI may not change or delete it. */
+  locked: boolean;
   /** Off: kept, but given to no model. */
   enabled: boolean;
   created_at: number;
   updated_at: number;
 }
 
-/** A memory the app proposes; nothing is remembered until the student accepts it. */
-export interface MemorySuggestion {
+/** A change the AI made to the memory. */
+export interface MemoryChange {
   id: number;
   course_id: number;
+  memory_id: number;
+  action: 'add' | 'update' | 'delete';
   kind: MemoryKind;
+  concept: string;
+  level: MemoryLevel | '';
+  /** After the change; of a deletion, what was deleted. */
   text: string;
+  /** What an update replaced: the text and the level it had. */
+  before: string;
+  before_level: MemoryLevel | '';
   source: Exclude<MemorySource, 'user'>;
-  /** Where it was found: the transcript, material or lecture it came from. */
-  origin: string;
+  /** The conversation it came from and the message it is shown under; 0 when it came from elsewhere. */
+  session_id: number;
+  message_id: number;
   created_at: number;
 }
 
 export interface MemoryList {
   memories: Memory[];
-  suggestions: MemorySuggestion[];
+  /** The AI keeps the memory by itself. */
+  auto: boolean;
+  /** The AI's latest changes, newest first. */
+  recent: MemoryChange[];
 }
 
 /** A memory as the page sends it. */
 export interface MemoryInput {
   course_id: number;
   kind: MemoryKind;
+  concept: string;
+  level: MemoryLevel | '';
   text: string;
   enabled: boolean;
+  locked: boolean;
 }
 
 /** What a dropped file is: lecture material, a class transcript, a syllabus or a timetable picture. */
@@ -1100,7 +1147,8 @@ export interface InboxResult {
 /** One line of an answer's stream. */
 export type ChatEvent =
   | { type: 'question'; message: ChatMessage }
-  | { type: 'suggestion'; suggestion: MemorySuggestion }
+  /** What the question changed of the memory (it asked to remember or forget something); it comes before the answer. */
+  | { type: 'memory'; memory: MemoryChange[] }
   | { type: 'text'; text: string }
   | { type: 'answer'; message: ChatMessage }
   /** The session, titled after its first answer; it comes a moment after the answer, which is complete without it. */

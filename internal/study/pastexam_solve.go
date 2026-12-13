@@ -65,7 +65,9 @@ The task gives the question, the answer and the explanation the exam itself give
 - score: 0 to 100, how much of the question's points the answer earns. 100 for correct, 0 for wrong.
 - Write in Korean, whatever the language of the question, the exam or the materials: the student reads Korean. A technical term goes in Korean with the English in parentheses the first time (교착 상태(deadlock)); code, identifiers, commands and a program's output stay exactly as they are.
 - feedback: for the student, in at most six sentences: what is right, what is wrong or missing, and why the answer is what it is. For a program, follow it line by line as far as needed. Markdown; formulas between $ signs. No HTML, no images.
-- model_answer: the answer the student should have given, as short as the question allows. The exam's own, as it is, when it gives one; else the one you worked out, in Korean as above (an answer that is itself a word of the question's language, a value, code or an output stays as it is).`,
+- model_answer: the answer the student should have given, as short as the question allows. The exam's own, as it is, when it gives one; else the one you worked out, in Korean as above (an answer that is itself a word of the question's language, a value, code or an output stays as it is).
+
+` + memoryRule + ` Use it only in the feedback: name a mistake they keep making when this is one, explain the way they like explanations, at their level. It never changes the result or the score.`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"result", "score", "feedback", "model_answer"},
@@ -551,6 +553,13 @@ func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam sto
 			}
 			given = strings.Join(named, "\n")
 		}
+	}
+	memory, err := s.memory(ctx, us, exam.CourseID, q.Topic+"\n"+q.Body, gradeMemoryChars, "profile", "style", "concept", "mistake", "exam")
+	if err != nil {
+		return a, err
+	}
+	if memory != "" {
+		b.WriteString(memory + "\n")
 	}
 	fmt.Fprintf(&b, "=== student's answer ===\n%s\n=== end of student's answer ===", given)
 

@@ -159,7 +159,12 @@ func (s *Service) StartLectureNote(ctx context.Context, us *store.UserStore, mat
 		return store.LectureNote{}, err
 	}
 	// The memory is kept with the version, so a resumed one goes on with it.
-	rules, err := s.memory(ctx, us, m.CourseID, memoryKinds...)
+	// The concepts and mistakes the material names come first.
+	texts, err := us.MaterialTexts(ctx, m.CourseID, []int64{materialID})
+	if err != nil {
+		return store.LectureNote{}, storeError(err)
+	}
+	rules, err := s.memory(ctx, us, m.CourseID, texts[0].Text, memoryPromptChars, memoryKinds...)
 	if err != nil {
 		return store.LectureNote{}, storeError(err)
 	}
@@ -329,7 +334,7 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 	}
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": m.Name, "pages": note.Pages})
 	w := &noteWriter{s: s, job: job, us: us, note: note, pages: lecture.Pages, jm: jm, images: jm.info.Images(jm.model), heading: string(heading),
-		course: in.CourseID, origin: m.Name, out: JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model}}
+		course: in.CourseID, out: JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model}}
 	planned := note.Format == store.NoteFormatSections || note.Format == store.NoteFormatStory
 	if planned {
 		if w.remarks, err = s.noteRemarks(ctx, us, m.ID); err != nil {
@@ -424,8 +429,7 @@ type noteWriter struct {
 	jm      jobModel
 	images  bool // whether the model sees the pictures
 	heading string
-	course  int64  // the course a memory the model suggests is for
-	origin  string // the material's name, where such a memory comes from
+	course  int64 // the course what the model finds about the exam is kept for
 	out     JobOutput
 	// plan and remarks are for a note written by sections or as a story: the
 	// plan of its first run, and what the class transcripts say on the
@@ -434,8 +438,8 @@ type noteWriter struct {
 	remarks []noteRemark
 	// spent is what the runs since the last save cost; the next save counts
 	// it, so a run whose answer was too long is in the note's tokens too.
-	spent     llm.Usage
-	suggested bool
+	spent   llm.Usage
+	noticed bool
 }
 
 // errPieceTooLong: the note of one piece of a page does not fit one answer.
@@ -581,7 +585,7 @@ func (w *noteWriter) run(ctx context.Context, part notePart, more, task string, 
 	if err != nil {
 		return noteResult{}, err
 	}
-	w.suggest(ctx, result.Memory)
+	w.notice(ctx, result.Memory)
 	return result, nil
 }
 
@@ -596,13 +600,14 @@ func (w *noteWriter) count(res *agent.Result) {
 	w.spent.OutputTokens += res.Usage.OutputTokens
 }
 
-// suggest proposes the first memory a run of the job suggested.
-func (w *noteWriter) suggest(ctx context.Context, memory string) {
-	if w.suggested || strings.TrimSpace(memory) == "" {
+// notice keeps the first thing a run of the job found about the course's
+// exam as a memory of the course.
+func (w *noteWriter) notice(ctx context.Context, memory string) {
+	if w.noticed || strings.TrimSpace(memory) == "" {
 		return
 	}
-	w.suggested = true
-	w.s.suggest(ctx, w.us, store.MemorySuggestion{CourseID: w.course, Kind: "exam", Text: memory, Source: "note", Origin: w.origin})
+	w.noticed = true
+	w.s.noticeMemory(ctx, w.us, w.course, "note", memory)
 }
 
 // save appends the blocks of the pages of part to the note, and with the

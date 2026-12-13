@@ -262,9 +262,9 @@ func TestTranscriptPlacementJob(t *testing.T) {
 	if !strings.Contains(last, "=== memory ===\nThis course:\n- [exam] 자료 밖 내용도 출제됨\n=== end of memory ===") || strings.Contains(last, "영어 병기") {
 		t.Errorf("the memory the model was given:\n%s", last)
 	}
-	// What the model noticed is proposed, not remembered.
+	// What the model noticed about the exam is kept, the AI's to change.
 	list := alice.memories(course)
-	if len(list.Memories) != 2 || len(list.Suggestions) != 1 || list.Suggestions[0].Text != model.memory || list.Suggestions[0].Source != "transcript" || list.Suggestions[0].Kind != "exam" {
+	if len(list.Memories) != 3 || list.Memories[2].Text != model.memory || list.Memories[2].Source != "transcript" || list.Memories[2].Kind != "exam" || list.Memories[2].Locked {
 		t.Errorf("memories after the job: %+v", list)
 	}
 	for _, task := range model.tasks {
@@ -291,7 +291,8 @@ func TestTranscriptPlacementJob(t *testing.T) {
 		Exam     []remark     `json:"exam"` // no longer sent
 	}
 	r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK)
-	if len(r.Memories) != 1 || r.Memories[0].Text != "자료 밖 내용도 출제됨" || r.Exam != nil || len(r.Extra) != pending {
+	// With what the job noticed about the exam, now a memory too.
+	if len(r.Memories) != 2 || r.Memories[0].Text != "자료 밖 내용도 출제됨" || r.Memories[1].Text != model.memory || r.Exam != nil || len(r.Extra) != pending {
 		t.Fatalf("remarks: %+v", r)
 	}
 	for _, x := range r.Extra {

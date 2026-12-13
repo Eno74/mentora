@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.ts';
 import { today } from '../lib/dates.ts';
 import { problemText } from '../lib/messages.ts';
-import { type ChatSession, type Config, type PlanItem, paged } from '../lib/model.ts';
+import { type ChatSession, type Config, type MemoryChange, type PlanItem, paged } from '../lib/model.ts';
 import { Glyph } from '../lib/shell.tsx';
 import { AddDialog, type AddTab } from './AddDialog.tsx';
 import { CourseLoading, CourseNav, useCourseDetail } from './CourseFrame.tsx';
@@ -16,7 +16,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
   const { course, keys, error, setError, refresh } = useCourseDetail(id);
   const [adding, setAdding] = useState<AddTab | null>(null);
   const [plan, setPlan] = useState<PlanItem[] | null>(null);
-  const [suggestions, setSuggestions] = useState(0);
+  const [memory, setMemory] = useState<MemoryChange[]>([]);
   const [chats, setChats] = useState<ChatSession[]>([]);
 
   const loadPlan = useCallback(async () => {
@@ -32,7 +32,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
   useEffect(() => {
     void loadPlan();
     api.memories(id).then(
-      (list) => setSuggestions(list.suggestions.filter((s) => s.course_id === id).length),
+      (list) => setMemory(list.recent),
       () => {},
     );
   }, [id, loadPlan]);
@@ -88,7 +88,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
           <CourseAside
             courseId={id}
             plan={plan}
-            recent={recentEntries(course, suggestions, chats, Date.now())}
+            recent={recentEntries(course, memory, chats, Date.now())}
             onToggle={toggle}
           />
         </aside>

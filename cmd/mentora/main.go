@@ -189,6 +189,7 @@ func run() error {
 	go func() { queueDone <- jobs.Run(ctx, svc.Handlers()) }()
 	go svc.RunSearchIndex(ctx)
 	go svc.RunPastExtracts(ctx)
+	go svc.RunMemory(ctx)
 	srv := &http.Server{
 		Handler:           server.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,

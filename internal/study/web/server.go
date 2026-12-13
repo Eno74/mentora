@@ -177,8 +177,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/memories", s.authed(s.addMemory))
 	mux.HandleFunc("PUT /api/memories/{id}", s.authed(s.updateMemory))
 	mux.HandleFunc("DELETE /api/memories/{id}", s.authed(s.deleteMemory))
-	mux.HandleFunc("POST /api/memory-suggestions/{id}/accept", s.authed(s.acceptSuggestion))
-	mux.HandleFunc("DELETE /api/memory-suggestions/{id}", s.authed(s.dismissSuggestion))
+	mux.HandleFunc("PUT /api/memory-settings", s.authed(s.setMemoryAuto))
 
 	mux.HandleFunc("PUT /api/courses/{id}/info", s.authed(s.saveCourseInfo))
 	mux.HandleFunc("POST /api/planner/importance", s.authed(s.setImportance))

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -8,53 +9,87 @@ import (
 	"harness/internal/study/store"
 )
 
-// Memory: what the student wants the models to keep in mind, for every course
-// (course_id 0) or for one, and what the app proposes to remember. See
-// internal/study/memory.go.
+// Memory: what the models are given about the student, for every course
+// (course_id 0) or for one, what the AI changed of it, and whether the AI
+// keeps it by itself. See internal/study/memory.go.
+
+type memoryRefView struct {
+	Kind     string `json:"kind"` // chat or exam
+	ID       int64  `json:"id"`   // chat: the session; exam: the question
+	Material int64  `json:"material,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	Exam     int64  `json:"exam,omitempty"`
+	Label    string `json:"label"`
+	At       int64  `json:"at"`
+}
 
 type memoryView struct {
-	ID        int64  `json:"id"`
-	CourseID  int64  `json:"course_id"`
-	Kind      string `json:"kind"`
-	Text      string `json:"text"`
-	Source    string `json:"source"`
-	Enabled   bool   `json:"enabled"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	ID        int64           `json:"id"`
+	CourseID  int64           `json:"course_id"`
+	Kind      string          `json:"kind"`
+	Concept   string          `json:"concept"`
+	Level     string          `json:"level"`
+	Text      string          `json:"text"`
+	Evidence  []memoryRefView `json:"evidence"`
+	Source    string          `json:"source"`
+	Locked    bool            `json:"locked"`
+	Enabled   bool            `json:"enabled"`
+	CreatedAt int64           `json:"created_at"`
+	UpdatedAt int64           `json:"updated_at"`
 }
 
 func viewMemory(m store.Memory) memoryView {
-	return memoryView{m.ID, m.CourseID, m.Kind, m.Text, m.Source, m.Enabled, m.CreatedAt, m.UpdatedAt}
+	refs := make([]memoryRefView, len(m.Evidence))
+	for i, r := range m.Evidence {
+		refs[i] = memoryRefView(r)
+	}
+	return memoryView{m.ID, m.CourseID, m.Kind, m.Concept, m.Level, m.Text, refs, m.Source, m.Locked, m.Enabled, m.CreatedAt, m.UpdatedAt}
 }
 
-type memorySuggestionView struct {
-	ID        int64  `json:"id"`
-	CourseID  int64  `json:"course_id"`
-	Kind      string `json:"kind"`
-	Text      string `json:"text"`
-	Source    string `json:"source"`
-	Origin    string `json:"origin"`
-	CreatedAt int64  `json:"created_at"`
+// memoryChangeView is a change the AI made to the memory.
+type memoryChangeView struct {
+	ID          int64  `json:"id"`
+	CourseID    int64  `json:"course_id"`
+	MemoryID    int64  `json:"memory_id"`
+	Action      string `json:"action"` // add, update or delete
+	Kind        string `json:"kind"`
+	Concept     string `json:"concept"`
+	Level       string `json:"level"`
+	Text        string `json:"text"`
+	Before      string `json:"before"`
+	BeforeLevel string `json:"before_level"`
+	Source      string `json:"source"`
+	SessionID   int64  `json:"session_id"`
+	MessageID   int64  `json:"message_id"`
+	CreatedAt   int64  `json:"created_at"`
 }
 
-func viewSuggestion(s store.MemorySuggestion) memorySuggestionView {
-	return memorySuggestionView{s.ID, s.CourseID, s.Kind, s.Text, s.Source, s.Origin, s.CreatedAt}
+func viewMemoryChanges(list []store.MemoryChange) []memoryChangeView {
+	out := make([]memoryChangeView, len(list))
+	for i, c := range list {
+		out[i] = memoryChangeView(c)
+	}
+	return out
 }
 
 // memoryBody is a memory as the page sends it.
 type memoryBody struct {
 	CourseID int64  `json:"course_id"`
 	Kind     string `json:"kind"`
+	Concept  string `json:"concept"`
+	Level    string `json:"level"`
 	Text     string `json:"text"`
 	Enabled  bool   `json:"enabled"`
+	Locked   bool   `json:"locked"`
 }
 
 func (b memoryBody) input() study.MemoryInput {
-	return study.MemoryInput{CourseID: b.CourseID, Kind: b.Kind, Text: b.Text, Enabled: b.Enabled}
+	return study.MemoryInput{CourseID: b.CourseID, Kind: b.Kind, Concept: b.Concept, Level: b.Level, Text: b.Text, Enabled: b.Enabled, Locked: b.Locked}
 }
 
-// listMemories lists the memories and suggestions of one course (?course=ID)
-// or, without it, those for every course.
+// listMemories lists the memories of one course (?course=ID) or, without it,
+// those for every course, with the AI's latest changes to them and whether
+// it keeps them by itself.
 func (s *Server) listMemories(w http.ResponseWriter, r *http.Request, a account) {
 	var course int64
 	if raw := r.URL.Query().Get("course"); raw != "" {
@@ -65,20 +100,18 @@ func (s *Server) listMemories(w http.ResponseWriter, r *http.Request, a account)
 		}
 		course = n
 	}
-	memories, suggestions, err := s.svc.Memories(r.Context(), a.us, course)
+	view, err := s.svc.Memories(r.Context(), a.us, course)
 	if err != nil {
 		fail(w, "list memories", err)
 		return
 	}
 	out := struct {
-		Memories    []memoryView           `json:"memories"`
-		Suggestions []memorySuggestionView `json:"suggestions"`
-	}{make([]memoryView, len(memories)), make([]memorySuggestionView, len(suggestions))}
-	for i, m := range memories {
+		Memories []memoryView       `json:"memories"`
+		Auto     bool               `json:"auto"`
+		Recent   []memoryChangeView `json:"recent"`
+	}{make([]memoryView, len(view.Memories)), view.Auto, viewMemoryChanges(view.Recent)}
+	for i, m := range view.Memories {
 		out.Memories[i] = viewMemory(m)
-	}
-	for i, sg := range suggestions {
-		out.Suggestions[i] = viewSuggestion(sg)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -125,33 +158,36 @@ func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request, a account)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// acceptSuggestion makes a suggestion a memory, with the course, kind and
-// text the student settled on.
-func (s *Server) acceptSuggestion(w http.ResponseWriter, r *http.Request, a account) {
-	id, ok := pathID(w, r, "id")
-	if !ok {
-		return
+// setMemoryAuto turns the AI's keeping of the memory on or off.
+func (s *Server) setMemoryAuto(w http.ResponseWriter, r *http.Request, a account) {
+	var in struct {
+		Auto bool `json:"auto"`
 	}
-	var in memoryBody
 	if !readJSON(w, r, &in) {
 		return
 	}
-	m, err := s.svc.AcceptSuggestion(r.Context(), a.us, id, in.input())
-	if err != nil {
-		fail(w, "accept memory suggestion", err)
+	if err := s.svc.SetMemoryAuto(r.Context(), a.us, in.Auto); err != nil {
+		fail(w, "set memory auto", err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, viewMemory(m))
+	writeJSON(w, http.StatusOK, in)
 }
 
-func (s *Server) dismissSuggestion(w http.ResponseWriter, r *http.Request, a account) {
+// chatMemory lists what the AI changed of the memory from one conversation,
+// for the marks under its messages.
+func (s *Server) chatMemory(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
-	if err := s.svc.DismissSuggestion(r.Context(), a.us, id); err != nil {
-		fail(w, "dismiss memory suggestion", err)
+	list, err := a.us.SessionMemoryLog(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "No such item.")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if err != nil {
+		fail(w, "chat memory", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewMemoryChanges(list))
 }

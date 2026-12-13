@@ -102,6 +102,9 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"model_answer"`) {
 			return pastMark(req.Messages[0].Text), nil
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"changes"`) {
+			return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"changes": devMemory(req.Messages[0].Text)})), nil
+		}
 		if len(req.Tools) == 1 {
 			// Only the submit tool is offered: this is a merge call.
 			return submit("합친 노트", mergedNotes(req.Messages[0].Text)), nil
@@ -130,6 +133,80 @@ func fakeProvider(key string) llm.Provider {
 		title, notes := notesFrom(text)
 		return submit(title, notes), nil
 	}), key}
+}
+
+var (
+	devAsked      = regexp.MustCompile(`(?s)\(chat:(\d+)\), the student just asked:\n<<<\n(.*?)\n>>>`)
+	devMemoryLine = regexp.MustCompile(`(?m)^#(\d+) \[[^\]]*\] (.*?)(?: \((?:locked|off)(?:, off)?\))?$`)
+	devStudent    = regexp.MustCompile(`(?m)^student \(on page \d+\): (.*)$`)
+	devChat       = regexp.MustCompile(`(?m)^=== conversation chat:(\d+):`)
+	devAttempt    = regexp.MustCompile(`(?m)^=== past exam answer exam:(\d+): (.*?) \(([a-z_]+)(?:; topic (.*?))?\) ===$`)
+	devMarked     = regexp.MustCompile(`(?m)^marked .*?: (correct|partial|wrong),`)
+)
+
+// devMemory keeps the memory as a careless model would, from the words of
+// the task: a request to remember becomes a style memory and one to forget
+// deletes the last memory that is not locked; a student who says they do not
+// get something makes a confused concept of the first word they asked
+// about; a wrong past exam answer a mistake about its topic, a right one a
+// known concept.
+func devMemory(task string) []map[string]any {
+	change := func(op string, id int64, scope, kind, concept, level, text string, evidence ...string) map[string]any {
+		return map[string]any{"op": op, "id": id, "scope": scope, "kind": kind, "concept": concept, "level": level, "text": text, "evidence": append([]string{}, evidence...)}
+	}
+	if m := devAsked.FindStringSubmatch(task); m != nil {
+		ref := "chat:" + m[1]
+		if strings.Contains(m[2], "잊어") || strings.Contains(strings.ToLower(m[2]), "forget") {
+			var last int64
+			for _, line := range devMemoryLine.FindAllStringSubmatch(task, -1) {
+				if !strings.Contains(line[0], "locked") {
+					last, _ = strconv.ParseInt(line[1], 10, 64)
+				}
+			}
+			if last == 0 {
+				return []map[string]any{}
+			}
+			return []map[string]any{change("delete", last, "common", "style", "", "", "", ref)}
+		}
+		return []map[string]any{change("add", 0, "common", "style", "", "", "가짜 모델: "+strings.TrimSpace(m[2]), ref)}
+	}
+	var out []map[string]any
+	if chat := devChat.FindStringSubmatch(task); chat != nil {
+		for _, said := range devStudent.FindAllStringSubmatch(task, -1) {
+			if !strings.Contains(said[1], "모르겠") && !strings.Contains(said[1], "헷갈") {
+				continue
+			}
+			concept := strings.Trim(strings.Fields(said[1])[0], "?.,!가이은는을를도")
+			out = append(out, change("add", 0, "course", "concept", concept, "confused", concept+"을(를) 헷갈려 함 (가짜 모델)", "chat:"+chat[1]))
+			break
+		}
+	}
+	attempts := devAttempt.FindAllStringSubmatchIndex(task, -1)
+	for i, at := range attempts {
+		end := len(task)
+		if i+1 < len(attempts) {
+			end = attempts[i+1][0]
+		}
+		piece := task[at[0]:end]
+		head := devAttempt.FindStringSubmatch(piece)
+		marked := devMarked.FindStringSubmatch(piece)
+		topic := head[4]
+		if topic == "" || marked == nil {
+			continue
+		}
+		if marked[1] == "correct" {
+			out = append(out, change("add", 0, "course", "concept", topic, "known", topic+" 문제를 맞힘 (가짜 모델)", "exam:"+head[1]))
+		} else {
+			out = append(out, change("add", 0, "course", "mistake", topic, "", head[2]+"에서 "+topic+" 문제를 틀림 (가짜 모델)", "exam:"+head[1]))
+		}
+		if len(out) == 8 {
+			break
+		}
+	}
+	if out == nil {
+		out = []map[string]any{}
+	}
+	return out
 }
 
 // notesOfClass answers which notes a class went through: those whose start

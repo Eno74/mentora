@@ -39,6 +39,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/{id}/branch", s.authed(s.branchChat))
 	mux.HandleFunc("POST /api/chats/{id}/reask", s.authed(s.reaskChat))
 	mux.HandleFunc("GET /api/chat-attachments/{id}", s.authed(s.chatAttachment))
+	mux.HandleFunc("GET /api/chats/{id}/memory", s.authed(s.chatMemory))
 }
 
 type chatSessionView struct {
@@ -189,11 +190,18 @@ func (s *Server) getChat(w http.ResponseWriter, r *http.Request, a account) {
 		fail(w, "read chat", err)
 		return
 	}
+	memory, err := a.us.SessionMemoryLog(r.Context(), id)
+	if err != nil {
+		fail(w, "read chat memory", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Session   chatSessionView   `json:"session"`
 		Inherited []chatMessageView `json:"inherited"`
 		Messages  []chatMessageView `json:"messages"`
-	}{viewChatSession(c), viewChatMessages(inherited), viewChatMessages(own)})
+		// Memory is what the AI changed of the memory from this conversation.
+		Memory []memoryChangeView `json:"memory"`
+	}{viewChatSession(c), viewChatMessages(inherited), viewChatMessages(own), viewMemoryChanges(memory)})
 }
 
 func (s *Server) updateChat(w http.ResponseWriter, r *http.Request, a account) {
@@ -363,12 +371,12 @@ func (s *Server) retryChat(w http.ResponseWriter, r *http.Request, a account) {
 }
 
 type chatEvent struct {
-	Type       string                `json:"type"`
-	Message    *chatMessageView      `json:"message,omitempty"`
-	Suggestion *memorySuggestionView `json:"suggestion,omitempty"`
-	Session    *chatSessionView      `json:"session,omitempty"`
-	Text       string                `json:"text,omitempty"`
-	Code       string                `json:"code,omitempty"`
+	Type    string             `json:"type"`
+	Message *chatMessageView   `json:"message,omitempty"`
+	Memory  []memoryChangeView `json:"memory,omitempty"`
+	Session *chatSessionView   `json:"session,omitempty"`
+	Text    string             `json:"text,omitempty"`
+	Code    string             `json:"code,omitempty"`
 }
 
 // streamAnswer runs one answer and streams it, then the session's title if
@@ -398,9 +406,8 @@ func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, a account,
 			send(chatEvent{Type: "question", Message: &v})
 		},
 		Text: func(t string) { send(chatEvent{Type: "text", Text: t}) },
-		Suggestion: func(sg store.MemorySuggestion) {
-			v := viewSuggestion(sg)
-			send(chatEvent{Type: "suggestion", Suggestion: &v})
+		Memory: func(changes []store.MemoryChange) {
+			send(chatEvent{Type: "memory", Memory: viewMemoryChanges(changes)})
 		},
 	})
 	if err != nil {

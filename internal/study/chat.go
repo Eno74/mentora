@@ -50,7 +50,7 @@ Pages of the lecture material are below, each between "=== page N ===" and "=== 
 - A question may come with text the student selected (in the original PDF, the lecture note or a class transcript) or a picture cut out of a page, with its page number, or with a question of a past exam of the course the student is practising on. The question is about that.
 - Answer in the language of the question, clearly and briefly. Use Markdown (lists, tables, formulas between $ signs) where it helps. No HTML, no images.
 
-` + memoryRule + ` Follow it where it bears on the question.`
+` + memoryRule + ` Follow it where it bears on the question: explain at the student's level, dwell on what they find confusing, the way they like explanations. Do not recite it. When the student asks you to remember or forget something, the app does that for them: say in a few words that it is noted.`
 
 // ChatAnswer is an answer handed whole to an AI CLI on the student's computer
 // (a local provider): the CLI writes it as one task and its result is the
@@ -98,9 +98,10 @@ type ChatStream struct {
 	Question func(store.ChatMessage)
 	// Text gets each piece of the answer's text.
 	Text func(string)
-	// Suggestion gets a memory proposed from the question, before the answer
-	// starts: the student asked to keep something in mind.
-	Suggestion func(store.MemorySuggestion)
+	// Memory gets what the question changed of the memory (the student asked
+	// to remember or forget something), after the answer is saved and before
+	// it is returned.
+	Memory func([]store.MemoryChange)
 }
 
 // chatRuns are the answers being written, by session, so a second question
@@ -291,13 +292,20 @@ func (s *Service) Ask(ctx context.Context, us *store.UserStore, sessionID int64,
 		return store.ChatMessage{}, storeError(err)
 	}
 	out.Question(saved)
-	if said, ok := chatRemember(question.Text); ok {
-		sg, added := s.suggest(ctx, us, store.MemorySuggestion{CourseID: session.CourseID, Kind: memoryKind(said), Text: said, Source: "chat", Origin: m.Name})
-		if added && out.Suggestion != nil {
-			out.Suggestion(sg)
+	// A request to remember or forget is done beside the answer, by the
+	// small model, and shown once the answer is in.
+	var remembered chan []store.MemoryChange
+	if _, ok := memoryRequest(question.Text); ok {
+		remembered = make(chan []store.MemoryChange, 1)
+		go func() { remembered <- s.rememberNow(ctx, us, session, m, saved, cm) }()
+	}
+	answer, err := s.answer(ctx, runCtx, us, session, m, cm, in.Page, in.Course, out.Text)
+	if remembered != nil {
+		if changes := <-remembered; len(changes) > 0 && out.Memory != nil {
+			out.Memory(changes)
 		}
 	}
-	return s.answer(ctx, runCtx, us, session, m, cm, in.Page, in.Course, out.Text)
+	return answer, err
 }
 
 // Reanswer answers the last question of one of the user's sessions again: one
@@ -474,7 +482,12 @@ func (s *Service) answer(ctx, run context.Context, us *store.UserStore, session 
 			focus = append(focus, a.Page)
 		}
 	}
-	memory, err := s.memory(ctx, us, session.CourseID, memoryKinds...)
+	// The memories the question and the page name come first.
+	about := conversation[len(conversation)-1].Text
+	for _, a := range conversation[len(conversation)-1].Attachments {
+		about += "\n" + a.Text
+	}
+	memory, err := s.memory(ctx, us, session.CourseID, about+"\n"+pageText(texts[0].Text, page), chatMemoryChars, memoryKinds...)
 	if err != nil {
 		return store.ChatMessage{}, err
 	}

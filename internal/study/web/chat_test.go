@@ -19,6 +19,7 @@ import (
 	"harness/internal/agent"
 	"harness/internal/extract/pdftest"
 	"harness/internal/llm"
+	"harness/internal/llm/fake"
 	"harness/internal/llm/providers"
 )
 
@@ -36,11 +37,26 @@ type chatModel struct {
 	title       string
 	beforeTitle func()
 	titles      []llm.Request
+	// The AI keeping the memory is asked without streaming too: memory gives
+	// the changes it submits for a task (none when nil).
+	memory      func(task string) []map[string]any
+	memoryCalls []llm.Request
 }
 
 func (m *chatModel) provider(string, string) (llm.Provider, error) { return m, nil }
 
 func (m *chatModel) Complete(_ context.Context, req llm.Request) (*llm.Response, error) {
+	if strings.HasPrefix(req.System, "You keep the memory") {
+		m.mu.Lock()
+		m.memoryCalls = append(m.memoryCalls, req)
+		script := m.memory
+		m.mu.Unlock()
+		changes := []map[string]any{}
+		if script != nil {
+			changes = script(req.Messages[0].Text)
+		}
+		return fake.Reply("", fake.Call("m", agent.SubmitTool, map[string]any{"changes": changes})), nil
+	}
 	m.mu.Lock()
 	m.titles = append(m.titles, req)
 	reply, hook := m.title, m.beforeTitle
@@ -52,6 +68,16 @@ func (m *chatModel) Complete(_ context.Context, req llm.Request) (*llm.Response,
 		return nil, &llm.Error{Provider: "anthropic", Kind: llm.KindUnavailable, Status: 529}
 	}
 	return &llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Text: reply}, Stop: llm.StopEnd, Usage: llm.Usage{InputTokens: 50, OutputTokens: 8}}, nil
+}
+
+func (m *chatModel) memoryTasks() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, req := range m.memoryCalls {
+		out = append(out, req.Messages[0].Text)
+	}
+	return out
 }
 
 func (m *chatModel) titleCalls() []llm.Request {
@@ -99,12 +125,12 @@ func turns(req llm.Request) []string {
 }
 
 type streamed struct {
-	question   *chatMessageView
-	suggestion *memorySuggestionView
-	text       string
-	answer     *chatMessageView
-	title      *chatSessionView
-	code       string
+	question *chatMessageView
+	memory   []memoryChangeView
+	text     string
+	answer   *chatMessageView
+	title    *chatSessionView
+	code     string
 }
 
 func readStream(t *testing.T, rec *httptest.ResponseRecorder) streamed {
@@ -122,8 +148,8 @@ func readStream(t *testing.T, rec *httptest.ResponseRecorder) streamed {
 		switch e.Type {
 		case "question":
 			out.question = e.Message
-		case "suggestion":
-			out.suggestion = e.Suggestion
+		case "memory":
+			out.memory = e.Memory
 		case "text":
 			out.text += e.Text
 		case "answer":
@@ -177,9 +203,10 @@ func (cl *client) ask(sessionID int64, body map[string]any) *httptest.ResponseRe
 }
 
 type chatDetail struct {
-	Session   chatSessionView   `json:"session"`
-	Inherited []chatMessageView `json:"inherited"`
-	Messages  []chatMessageView `json:"messages"`
+	Session   chatSessionView    `json:"session"`
+	Inherited []chatMessageView  `json:"inherited"`
+	Messages  []chatMessageView  `json:"messages"`
+	Memory    []memoryChangeView `json:"memory"`
 }
 
 func (cl *client) chat(sessionID int64) chatDetail {

@@ -14,6 +14,7 @@ import {
 } from '../lib/courseBoard.ts';
 import { clock, dayOf, dDay, shortDay, today, WEEKDAYS } from '../lib/dates.ts';
 import { CATEGORY_TEXT, HandPlaced, MaterialMenu, useAfterDelete, usePendingDeletes } from '../lib/MaterialMenu.tsx';
+import { memorySubject } from '../lib/memoryLabels.ts';
 import { isActive, problemText } from '../lib/messages.ts';
 import {
   type ChatSession,
@@ -23,6 +24,7 @@ import {
   documentType,
   type Job,
   type Meeting,
+  type MemoryChange,
   type PlanItem,
   paged,
 } from '../lib/model.ts';
@@ -777,7 +779,7 @@ export function CourseBoard({
   );
 }
 
-/** A recent thing in the course: a new material, memories waiting to be saved, a conversation. */
+/** A recent thing in the course: a new material, a change the AI made to the memory, a conversation. */
 export interface RecentEntry {
   key: string;
   glyph: GlyphName;
@@ -861,11 +863,11 @@ export function CourseAside({
 /** The newest things of the course for the right column, newest first. */
 export function recentEntries(
   course: CourseHomeDetail,
-  suggestions: number,
+  memory: MemoryChange[],
   chats: ChatSession[],
   now: number,
 ): RecentEntry[] {
-  const entries: RecentEntry[] = [
+  return [
     ...course.material_list
       .filter((m) => now - m.created_at < 14 * DAY_MS)
       .map((m) => ({
@@ -882,17 +884,18 @@ export function recentEntries(
       href: `#/materials/${c.material_id}/${c.start_page || 1}`,
       at: c.updated_at,
     })),
+    // The AI's newest change to the course's memory.
+    ...memory
+      .filter((c) => now - c.created_at < 14 * DAY_MS)
+      .slice(0, 1)
+      .map((c) => ({
+        key: `mem${c.id}`,
+        glyph: 'memory' as const,
+        title: `메모리 업데이트 · ${memorySubject(c)}`,
+        href: `#/courses/${course.id}/memory`,
+        at: c.created_at,
+      })),
   ]
     .sort((a, b) => b.at - a.at)
     .slice(0, 5);
-  if (suggestions > 0) {
-    entries.unshift({
-      key: 'suggestions',
-      glyph: 'memory',
-      title: `메모리 제안 ${suggestions}개 · 저장할지 골라 주세요`,
-      href: `#/courses/${course.id}/memory`,
-      at: 0,
-    });
-  }
-  return entries;
 }

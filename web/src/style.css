@@ -2989,7 +2989,7 @@ a.row-title:hover {
   text-align: right;
 }
 
-/* Memories: a switch turns each one on or off; a suggestion waits in a tinted box until it is saved or dropped. */
+/* Memories: a switch turns each one on or off; they are grouped by kind, with what showed them as small links. */
 .memory-row .switch {
   flex: 1;
   align-items: flex-start;
@@ -3008,30 +3008,142 @@ a.row-title:hover {
   gap: 0;
 }
 
-.memory-suggestion {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.memory-suggestion p {
-  margin: 0;
-  font-weight: 600;
-}
-
-.memory-add .field,
-.memory-suggestion > .field,
+.memory-form > .field,
 .key-form .field {
   flex: none;
 }
 
-.memory-add {
+.memory-form {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 0.6rem;
+}
+
+.memory-add {
   margin-top: 0.75rem;
   padding-top: 1rem;
   border-top: 1px solid var(--border);
+}
+
+.memory-add h3,
+.memory-group h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.memory-group {
+  margin-top: 0.9rem;
+}
+
+.memory-auto {
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  color: inherit;
+  font-weight: inherit;
+}
+
+.memory-auto > span,
+.memory-row .switch > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.memory-concept {
+  margin-right: 0.4rem;
+  font-weight: 600;
+}
+
+.memory-level-known {
+  color: var(--ok);
+}
+
+.memory-level-confused {
+  color: var(--warn);
+}
+
+.memory-level-unknown {
+  color: var(--danger);
+}
+
+.memory-evidence-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.memory-evidence {
+  padding: 0 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  text-decoration: none;
+}
+
+a.memory-evidence:hover {
+  border-color: var(--border-strong);
+  color: inherit;
+}
+
+.memory-locked {
+  color: var(--accent-ink);
+}
+
+.memory-recent {
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.memory-recent summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.memory-recent ul {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+}
+
+/* Under a message of the AI tutor whose memory changed there: a small folded mark. */
+.chat-memory {
+  align-self: flex-start;
+  margin: 0.15rem 0 0.35rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.chat-memory summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.chat-memory summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-memory ul {
+  margin: 0.35rem 0 0.25rem;
+  padding-left: 1.1rem;
+}
+
+.chat-turn-with-memory {
+  display: flex;
+  flex-direction: column;
 }
 
 /* Planner and course information: layout only; the look is the existing components'. */

@@ -15,7 +15,8 @@ import {
 } from './chat.ts';
 import { loadChatSession, saveChatSession } from './chatDraft.ts';
 import { copyText } from './clipboard.ts';
-import { SuggestionCard } from './Memory.tsx';
+import { MemoryMark } from './Memory.tsx';
+import { changesByMessage } from './memoryLabels.ts';
 import { Menu, type MenuItem } from './Menu.tsx';
 import { failureText, modelText, problemText } from './messages.ts';
 import type {
@@ -25,7 +26,6 @@ import type {
   ChatSession,
   DraftAttachment,
   MaterialDetail,
-  MemorySuggestion,
   StoredKey,
 } from './model.ts';
 import { Notes } from './Notes.tsx';
@@ -36,6 +36,12 @@ import { Glyph, type GlyphName } from './shell.tsx';
 import { readableText } from './textPick.ts';
 
 const PROVIDER_KEY = 'mentora.chat.provider';
+
+/**
+ * When to look again for what the AI changed of the memory after the last answer, in ms: it reads a conversation once
+ * none of the student's had a message for 3 minutes, every 30 seconds, and its call takes a while.
+ */
+const MEMORY_CHECKS = [4 * 60_000, 7 * 60_000];
 
 /**
  * The AI tutor, a tab of the lecture's panel. It shows one conversation (a session) and, from the tree button, the
@@ -105,8 +111,8 @@ export function ChatPanel({
   const runs = useRef(0);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  // Memories proposed from the student's questions, until saved or declined.
-  const [suggestions, setSuggestions] = useState<MemorySuggestion[]>([]);
+  // Looks for the memory's changes a while after the last answer (see MEMORY_CHECKS).
+  const memoryChecks = useRef<number[]>([]);
   // The last question being rewritten in its place ("수정").
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -194,6 +200,25 @@ export function ChatPanel({
     if (box && stick.current) box.scrollTop = box.scrollHeight;
   }, [detail, streaming?.text]);
 
+  const stopMemoryChecks = () => {
+    for (const t of memoryChecks.current) window.clearTimeout(t);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on unmount only
+  useEffect(() => stopMemoryChecks, []);
+
+  /** Once the conversation has ended, what the AI changed of the memory shows under the message it came from. */
+  const checkMemoryLater = (id: number) => {
+    stopMemoryChecks();
+    memoryChecks.current = MEMORY_CHECKS.map((ms) =>
+      window.setTimeout(() => {
+        api.chatMemory(id).then(
+          (memory) => setDetail((d) => (d && d.session.id === id ? { ...d, memory } : d)),
+          () => {},
+        );
+      }, ms),
+    );
+  };
+
   const show = (d: ChatDetail) => {
     detailRef.current = d;
     setDetail(d);
@@ -217,8 +242,8 @@ export function ChatPanel({
       case 'question':
         update((d) => ({ ...d, messages: [...d.messages, event.message] }));
         break;
-      case 'suggestion':
-        setSuggestions((list) => [...list, event.suggestion]);
+      case 'memory':
+        update((d) => ({ ...d, memory: [...d.memory, ...event.memory] }));
         break;
       case 'text':
         setStreaming((s) => (s && s.sessionId === id ? { ...s, text: s.text + event.text } : s));
@@ -255,7 +280,7 @@ export function ChatPanel({
         const session = await api.createChat(material.id, page);
         // The list may still be on its way: it must not open another session over this one.
         opened.current = true;
-        show({ session, inherited: [], messages: [] });
+        show({ session, inherited: [], messages: [], memory: [] });
         id = session.id;
       } catch (failure) {
         setError(problemText(failure));
@@ -269,6 +294,7 @@ export function ChatPanel({
     setStreaming({ sessionId: id, text: '', run });
     try {
       await api.ask(id, { text: question, provider: key.provider, page, attachments, course }, apply(id));
+      checkMemoryLater(id);
     } catch (failure) {
       // Refused before anything was saved: the question is still the student's to send.
       onText(question);
@@ -288,6 +314,7 @@ export function ChatPanel({
     setStreaming({ sessionId: id, text: '', run });
     try {
       await api.retryChat(id, key.provider, page, course, apply(id));
+      checkMemoryLater(id);
     } catch (failure) {
       setError(problemText(failure));
     } finally {
@@ -315,6 +342,7 @@ export function ChatPanel({
       stick.current = true;
       setStreaming((s) => (s?.run === run ? { ...s, sessionId: session.id } : s));
       await api.retryChat(session.id, key.provider, page, course, apply(session.id));
+      checkMemoryLater(session.id);
     } catch (failure) {
       // Refused before the new session was made: the rewritten question is still the student's.
       if (!made && text !== undefined) setEditing({ id: question.id, text });
@@ -352,6 +380,7 @@ export function ChatPanel({
 
   const current = detail && detail.session.id === sessionId ? detail : null;
   const own = current?.messages ?? [];
+  const memoryMarks = changesByMessage(current?.memory ?? []);
   const last = own.at(-1);
   const lastQuestion = own.findLast((m) => m.role === 'user');
   const answering = streaming !== null && streaming.sessionId === current?.session.id;
@@ -461,7 +490,8 @@ export function ChatPanel({
             {own.map((m) => {
               const isLastQuestion = m === lastQuestion;
               const isLastAnswer = m === last && m.role === 'assistant';
-              return (
+              const marks = memoryMarks.get(m.id);
+              const message = (
                 <Message
                   key={m.id}
                   message={m}
@@ -488,6 +518,13 @@ export function ChatPanel({
                   }
                 />
               );
+              if (!marks) return message;
+              return (
+                <div key={m.id} className="chat-turn-with-memory">
+                  {message}
+                  <MemoryMark changes={marks} courseId={material.course_id} />
+                </div>
+              );
             })}
             {answering && (
               <div className="chat-answer">
@@ -503,14 +540,6 @@ export function ChatPanel({
                 )}
               </div>
             )}
-            {suggestions.map((s) => (
-              <SuggestionCard
-                key={s.id}
-                suggestion={s}
-                courseId={material.course_id}
-                onDone={() => setSuggestions((list) => list.filter((x) => x.id !== s.id))}
-              />
-            ))}
             {unanswered && (
               <p className="notice">
                 {last.role === 'user' ? '이 질문의 답을 받지 못했습니다. ' : ''}
