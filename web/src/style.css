@@ -566,13 +566,9 @@ button.category-head:hover {
     width: min(var(--channels-w), calc(100vw - 3rem - var(--rail-w)));
   }
 
-  .nav-backdrop {
-    position: fixed;
-    z-index: 39;
-    inset: 0;
-    padding: 0;
-    border: 0;
-    background: rgb(0 0 0 / 0.55);
+  .page-wide {
+    height: calc(100dvh - var(--header-h));
+    padding: 0 0.5rem 0.5rem;
   }
 
   /* On a phone the lecture never folds the drawer. */
@@ -580,6 +576,16 @@ button.category-head:hover {
   .channels-head .icon-button {
     display: none;
   }
+}
+
+/* Behind the drawer on a phone, and behind the channel list opened over the lecture. */
+.nav-backdrop {
+  position: fixed;
+  z-index: 39;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: rgb(0 0 0 / 0.55);
 }
 
 /* A wide screen: the rail and the channels beside the page, as tall as the window. */
@@ -606,13 +612,29 @@ button.category-head:hover {
   }
 
   .page-wide {
-    padding: 0 1.25rem 2rem;
+    height: 100dvh;
+    padding: 0 0.625rem 0.625rem;
   }
 
-  /* The lecture folds the rail and the channels away: the page takes the whole window, and a button in the lecture's
-     tab row opens them again (the button in the channels' header folds them). */
-  .app.side-folded {
+  /* The lecture keeps the whole window: the rail and the channels are folded away, and the button in the lecture's
+     tab row slides them in over it, the lecture behind them dimmed a little and keeping its width (Esc, a press
+     beside them or the button in the channels' header folds them). */
+  .app.side-overlay {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .app.side-overlay > .app-nav {
+    position: fixed;
+    z-index: 40;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    height: auto;
+    box-shadow: var(--shadow-2);
+  }
+
+  .app.side-overlay > .nav-backdrop {
+    background: rgb(0 0 0 / 0.35);
   }
 
   .app.side-folded > .app-nav {
@@ -620,8 +642,11 @@ button.category-head:hover {
   }
 }
 
-/* The lecture takes the width it is given, up to a very wide screen. */
+/* The lecture takes the width it is given, up to a very wide screen, and the height of the window (under the phone's
+   top bar): the page does not scroll, the PDF, the note and the panel each scroll inside themselves. */
 .page-wide {
+  display: flex;
+  flex-direction: column;
   max-width: 96rem;
 }
 
@@ -2844,36 +2869,23 @@ a.row-title:hover {
   white-space: nowrap;
 }
 
-/* The original PDF and its note, as tabs or side by side: one thin tool bar that stays at the top of the window while
-   the page scrolls (the tab row above it scrolls away), with the views, the page, and asking about it. */
-.lecture-bar {
-  position: sticky;
-  z-index: 6;
-  top: 0;
+/* The original PDF and its note, as tabs or side by side. The tools (the views, the page, and asking about it) are in
+   the head line of the side on screen, to the right of its name: no bar above the sides. */
+.lecture-tools {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
   align-items: center;
-  gap: 0.375rem 0.75rem;
-  margin: 0 0 0.5rem;
-  padding: 0.375rem 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  gap: 0.5rem;
+  margin-left: auto;
 }
 
-@media (max-width: 959px) {
-  /* Under the phone's top bar. */
-  .lecture-bar {
-    top: var(--header-h);
-  }
-}
-
-.lecture-bar .button {
+.lecture-tools .button {
   min-height: 2rem;
-  padding: 0.2rem 0.75rem;
+  padding: 0.2rem 0.625rem;
   font-size: 0.875rem;
 }
 
-.lecture-bar .lecture-ask {
+.lecture-tools .lecture-ask {
   font-weight: 600;
 }
 
@@ -2897,14 +2909,84 @@ a.row-title:hover {
   font-size: 1.125rem;
 }
 
-.lecture-bar [aria-pressed="true"] {
+.lecture-tools [aria-pressed="true"] {
   color: var(--accent-ink);
 }
 
-/* On a phone the tabs are the switch; the bar keeps to the page and the buttons that act. */
-@media (max-width: 599px) {
-  .lecture-bar .lecture-switch {
+/* A narrower side: the Tab hint and the switch go (the tabs and the Tab key switch); narrower still, the buttons keep
+   their icons and their names only for screen readers and as tooltips. */
+@container side (max-width: 64rem) {
+  .lecture-tools .lecture-hint,
+  .lecture-tools .lecture-switch {
     display: none;
+  }
+}
+
+@container side (max-width: 48rem) {
+  .lecture-tools .tool-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .lecture-tools .button:has(> .tool-label) {
+    padding: 0.2rem 0.5rem;
+  }
+
+  .lecture-tools .lecture-split {
+    gap: 0;
+  }
+}
+
+/* Narrower still (the PDF beside the note on a laptop): the tools close up. */
+@container side (max-width: 32rem) {
+  .lecture-tools {
+    gap: 0.25rem;
+  }
+
+  .lecture-tools .lecture-tabs [role="tab"] {
+    padding: 0.3rem 0.5rem;
+  }
+
+  .lecture-tools .lecture-pager .button {
+    min-width: 1.375rem;
+  }
+
+  .lecture-tools .button:has(> .tool-label) {
+    padding: 0.2rem 0.375rem;
+  }
+
+  .lecture-side.lecture-pdf > .lecture-side-head {
+    padding: 0;
+    column-gap: 0.5rem;
+  }
+
+  .lecture-tools .tab-more {
+    display: none;
+  }
+}
+
+/* A phone, or the PDF at its least beside the note: the side's name goes (the open tab says it); it stays for screen
+   readers. */
+@container side (max-width: 27.5rem) {
+  .lecture-side-head:has(> .lecture-tools) > h2,
+  .lecture-side-head:has(> .lecture-tools) > .lecture-side-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .lecture-tools {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin-left: 0;
   }
 }
 
@@ -2921,7 +3003,6 @@ a.row-title:hover {
 }
 
 .lecture-hint {
-  margin-left: auto;
   font-size: 0.8125rem;
   white-space: nowrap;
 }
@@ -3002,14 +3083,14 @@ html.resizing * {
   user-select: none;
 }
 
-/* The PDF, the note and the bar between them fill the lecture area, so their tops and bottoms line up and each
-   scrolls inside itself. The area is taller than the window (owner, 12-13: the PDF about one and a half times what
-   it was when the area ended at the bottom of the window under the whole header); the page scrolls to its bottom. */
+/* The PDF, the note and the bar between them fill the lecture area down to the bottom of the window, so their tops
+   and bottoms line up and each scrolls inside itself. */
 .lecture {
-  height: max(24rem, 115svh);
+  min-height: 0;
 }
 
 .lecture-side {
+  container: side / inline-size;
   min-width: 0;
 }
 
@@ -3029,21 +3110,26 @@ html.resizing * {
   margin: 0;
 }
 
-/* What a side is, in one thin line above it. */
+/* What a side is and the tools, in one line above it. */
 .lecture-side-head {
   display: flex;
-  align-items: baseline;
-  gap: 0.625rem;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
   min-width: 0;
   margin-bottom: 0.5rem;
   white-space: nowrap;
 }
 
 .lecture-side-head h2 {
+  flex: none;
   font-size: 0.9375rem;
 }
 
-.lecture-side-head .muted {
+.lecture-side-head > .lecture-side-name {
+  flex: 1 1 0;
+  min-width: 0;
   overflow: hidden;
   font-size: 0.8125rem;
   text-overflow: ellipsis;
@@ -3190,12 +3276,20 @@ html.resizing * {
 
 .lecture-layout {
   display: flex;
-  align-items: flex-start;
+  flex: 1;
+  min-height: 0;
 }
 
 .lecture-main {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+
+.lecture-main > .lecture {
+  flex: 1;
 }
 
 /* The docked chat is fixed to the right edge of the window, from its top to its bottom, whatever the header above
@@ -3913,10 +4007,6 @@ a.chat-model {
   .note-block-current {
     margin-left: -1rem;
     padding-left: calc(1rem - 3px);
-  }
-
-  .lecture-hint {
-    display: none;
   }
 }
 

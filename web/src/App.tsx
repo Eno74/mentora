@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, api, SIGNED_OUT_EVENT, setCsrfToken } from './lib/api.ts';
 import type { Account, Config, Course, CourseHomeDetail } from './lib/model.ts';
 import { Channels, Rail } from './lib/Navigation.tsx';
@@ -119,15 +119,39 @@ export default function App() {
     };
   }, [signedIn, shownCourse, route.page]);
 
-  // Esc closes the drawer.
+  // On the lecture, the channel list opened slides over it (the lecture keeps its width) until Esc, a press beside
+  // it, or the fold button in its head closes it.
+  const overlay = route.page === 'material' && sideOpen;
+  const closeNav = useCallback(() => {
+    setDrawer(false);
+    setSideOpen(false);
+  }, []);
+
+  // Esc closes the drawer and the list over the lecture.
   useEffect(() => {
-    if (!drawer) return;
+    if (!drawer && !overlay) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setDrawer(false);
+      if (event.key === 'Escape') closeNav();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer]);
+  }, [drawer, overlay, closeNav]);
+
+  // The list over the lecture takes the focus as it opens and gives it back to the button that opens it as it closes
+  // (unless it was left for something else).
+  const wasOverlay = useRef(false);
+  useEffect(() => {
+    const nav = document.getElementById('app-nav');
+    if (overlay) {
+      nav?.querySelector<HTMLElement>('.channels-head .icon-button')?.focus();
+    } else if (wasOverlay.current) {
+      const at = document.activeElement;
+      if (at === null || at === document.body || nav?.contains(at)) {
+        document.querySelector<HTMLElement>('.side-unfold')?.focus();
+      }
+    }
+    wasOverlay.current = overlay;
+  }, [overlay]);
 
   const signOut = async () => {
     try {
@@ -172,7 +196,9 @@ export default function App() {
     route.page === 'material' ? 'page page-wide' : BROAD_PAGES.includes(route.page) ? 'page page-broad' : 'page';
   const openCourse = shownCourse !== 0 && course?.id === shownCourse ? course : null;
   const courseName = openCourse?.name ?? courses?.find((c) => c.id === shownCourse)?.name ?? '';
-  const appClass = ['app', folded && 'side-folded', drawer && 'drawer-open'].filter(Boolean).join(' ');
+  const appClass = ['app', lecture && 'side-overlay', folded && 'side-folded', drawer && 'drawer-open']
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div className={appClass}>
@@ -193,8 +219,8 @@ export default function App() {
           <span className="topbar-title">{courseName || 'Mentora'}</span>
         </a>
       </header>
-      {drawer && (
-        <button type="button" className="nav-backdrop" aria-label="메뉴 닫기" onClick={() => setDrawer(false)} />
+      {(drawer || overlay) && (
+        <button type="button" className="nav-backdrop" aria-label="메뉴 닫기" onClick={closeNav} />
       )}
       {/* A wide screen: the rail of courses and the open course's channels beside the page. */}
       <div className="app-nav" id="app-nav">
