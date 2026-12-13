@@ -348,3 +348,41 @@ describe('opening where the lecture was left', () => {
     expect(at({ block: 4, paragraph: 2 })).toEqual({ block: 4, paragraph: 2 });
   });
 });
+
+describe('a note of a story and pages', () => {
+  // The story at page 1, then pages 1 (cover), 2–3 and 4 one block each, and the page to review at page 4.
+  const story: NoteBlock[] = [
+    { from: 1, to: 1, markdown: '### 이 강의의 흐름', tag: 'story' },
+    { from: 1, to: 1, markdown: '### 표지', tag: 'meta' },
+    { from: 2, to: 2, markdown: '### 2쪽', tag: 'core' },
+    { from: 3, to: 3, markdown: '### 3쪽', tag: 'support' },
+    { from: 4, to: 4, markdown: '### 4쪽', tag: 'core' },
+    { from: 4, to: 4, markdown: '### 시험 직전 한 장', tag: 'closing' },
+  ];
+  const press = (split: boolean, view: 'pdf' | 'note', page: number) =>
+    lectureReducer(story, split, { ...initialLecture(view), page: 2 }, { type: 'open-part', page });
+
+  it('opens a step of the story at its first page’s own block, not the story or the page to review', () => {
+    expect(press(false, 'note', 1)).toMatchObject({
+      view: 'note',
+      page: 1,
+      place: { block: 1, paragraph: 0 },
+      scroll: { pane: 'note' },
+    });
+    expect(press(false, 'note', 4)).toMatchObject({ page: 4, place: { block: 4, paragraph: 0 } });
+  });
+
+  it('moves both sides side by side and keeps the side that leads', () => {
+    expect(press(true, 'pdf', 3)).toMatchObject({
+      view: 'pdf',
+      page: 3,
+      place: { block: 3, paragraph: 0 },
+      scroll: { pane: 'both' },
+    });
+    expect(press(true, 'note', 3)).toMatchObject({ view: 'note', page: 3, scroll: { pane: 'both' } });
+  });
+
+  it('still opens the note at the story for the first page', () => {
+    expect(blockForPage(story, 1)).toBe(0);
+  });
+});

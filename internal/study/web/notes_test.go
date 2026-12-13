@@ -19,9 +19,9 @@ import (
 )
 
 // noteModel plays a model writing a lecture note the way the instructions say:
-// a plan of one section per page with an overview and a last page, then one
-// block per page of the run, the page's text as it is. It also does what a
-// careless model does: it bolds a word the original does not.
+// a story of three beats with a last page, then every page of the run
+// explained by the page's text as it is. It also does what a careless model
+// does: it bolds a word the original does not.
 type noteModel struct {
 	mu    sync.Mutex
 	tasks []string // first message of every run
@@ -44,14 +44,8 @@ func (m *noteModel) provider(string, string) (llm.Provider, error) {
 	return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
 		task := req.Messages[0].Text
 		pages := pageText.FindAllStringSubmatch(task, -1)
-		if strings.HasPrefix(req.System, "You plan the study note") {
-			var sections []map[string]any
-			for _, p := range pages {
-				n, _ := strconv.Atoi(p[1])
-				sections = append(sections, map[string]any{"from": n, "to": n, "title": "Page " + p[1]})
-			}
-			return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Processes", "sections": sections,
-				"overview": "Overview [p.1]", "closing": "Remember [p.1]", "memory": ""})), nil
+		if strings.HasPrefix(req.System, storySystem) {
+			return fake.Reply("", fake.Call("s", agent.SubmitTool, story(len(pages)))), nil
 		}
 		m.mu.Lock()
 		if len(req.Messages) == 1 {
@@ -68,14 +62,33 @@ func (m *noteModel) provider(string, string) (llm.Provider, error) {
 		if m.skipFirst && len(req.Messages) == 1 {
 			pages = pages[:len(pages)-1]
 		}
-		var blocks []map[string]any
+		var explained []map[string]any
 		for _, p := range pages {
 			n, _ := strconv.Atoi(p[1])
-			text := strings.Replace(p[2], "Threads", "**Threads**", 1)
-			blocks = append(blocks, map[string]any{"from": n, "to": n, "markdown": "## Page\n\n" + text})
+			explained = append(explained, explainedPage(n, strings.Replace(p[2], "Threads", "**Threads**", 1)))
 		}
-		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Processes", "blocks": blocks, "skipped": []any{}})), nil
+		return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "Processes", "pages": explained})), nil
 	}), nil
+}
+
+// storySystem starts the instructions of the run that writes a note's story.
+const storySystem = "You write the opening and the closing part of the study note"
+
+// story is a story of a handout of n pages: three beats, the last of them
+// to its last page, and a last block.
+func story(n int) map[string]any {
+	beats := []any{}
+	for i, from := 0, 1; i < 3; i++ {
+		to := from + (n-from+1)/(3-i) - 1
+		beats = append(beats, map[string]any{"from": from, "to": to, "title": fmt.Sprintf("Beat %d", i+1), "problem": "P", "answer": "A", "tradeoff": "", "bridge": ""})
+		from = to + 1
+	}
+	return map[string]any{"title": "Processes", "question": "Q", "story": beats, "closing": "Remember [p.1]", "memory": ""}
+}
+
+// explainedPage is page n explained by explain, as a core page.
+func explainedPage(n int, explain string) map[string]any {
+	return map[string]any{"page": n, "tag": "core", "title": "Page", "explain": explain, "remarks": []string{}, "untaught": false, "extra": ""}
 }
 
 func (c *client) pdf(courseID int64, name string, data []byte) int64 {
@@ -134,22 +147,24 @@ func TestLectureNoteFromPDFToPageMappedBlocks(t *testing.T) {
 		t.Fatalf("started note: %+v", first)
 	}
 	note := alice.awaitNote(first.ID)
-	if note.Status != "done" || note.PagesDone != 3 || note.Title != "Processes" || note.Model != "claude-sonnet-5-5" || note.Format != 2 || len(note.Blocks) != 5 {
+	if note.Status != "done" || note.PagesDone != 3 || note.Title != "Processes" || note.Model != "claude-sonnet-5-5" || note.Format != 3 || len(note.Blocks) != 5 {
 		t.Fatalf("finished note: %+v", note)
 	}
-	// The plan's overview is the first block, at page 1, and its last page
-	// the last block, at the last page; the sections are in between.
-	if o, c := note.Blocks[0], note.Blocks[4]; o.From != 1 || o.Markdown != "### 이 강의 한눈에\n\nOverview [p.1]" || c.From != 3 || c.Markdown != "### 시험 직전 한 장\n\nRemember [p.1]" {
-		t.Fatalf("overview %+v, last page %+v", o, c)
+	// The story is the first block, at page 1, with a chip to each beat's
+	// pages, and the last page the last block, at the last page; the pages
+	// are in between, one block each.
+	if o, c := note.Blocks[0], note.Blocks[4]; o.From != 1 || o.Tag != "story" || !strings.HasPrefix(o.Markdown, "### 이 강의의 흐름\n\n이 강의가 답하는 질문: Q\n\n#### ① Beat 1 [p.1]\n\n- 문제: P\n- 해결: A") ||
+		c.From != 3 || c.Tag != "closing" || c.Markdown != "### 시험 직전 한 장\n\nRemember [p.1]" {
+		t.Fatalf("story %+v, last page %+v", o, c)
 	}
 	sections := note.Blocks[1:4]
 	for i, b := range sections {
-		if b.From != i+1 || b.To != i+1 {
-			t.Errorf("block %d has pages %d to %d", i, b.From, b.To)
+		if b.From != i+1 || b.To != i+1 || b.Tag != "core" {
+			t.Errorf("block %d has pages %d to %d, tag %q", i, b.From, b.To, b.Tag)
 		}
 	}
 	// The bold the model added ("**Threads**") is gone; the original's stays.
-	if want := "## Page\n\nA process is **a program in execution**. Threads share its memory."; sections[0].Markdown != want {
+	if want := "### Page\n\nA process is **a program in execution**. Threads share its memory."; sections[0].Markdown != want {
 		t.Fatalf("block 1: %q, want %q", sections[0].Markdown, want)
 	}
 	// The covered answers are restored as plain text, with no marks left.
@@ -193,11 +208,11 @@ func TestLectureNoteKeepsOnlyTheOriginalsBold(t *testing.T) {
 	e := newEnv(t, func(o *options) {
 		o.provider = func(string, string) (llm.Provider, error) {
 			return fake.Func(func(ctx context.Context, req llm.Request) (*llm.Response, error) {
-				if strings.HasPrefix(req.System, "You plan the study note") {
-					return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "T", "sections": []any{map[string]any{"from": 1, "to": 3, "title": "S"}}, "overview": "O", "closing": "C"})), nil
+				if strings.HasPrefix(req.System, storySystem) {
+					return fake.Reply("", fake.Call("s", agent.SubmitTool, story(3))), nil
 				}
 				md := "A process is **a program in execution**. **Threads** share its **memory**."
-				return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "T", "blocks": []any{map[string]any{"from": 1, "to": 3, "markdown": md}}, "skipped": []any{}})), nil
+				return fake.Reply("", fake.Call("s", agent.SubmitTool, map[string]any{"title": "T", "pages": []any{explainedPage(1, md), explainedPage(2, "b"), explainedPage(3, "c")}})), nil
 			}), nil
 		}
 	})
@@ -206,7 +221,7 @@ func TestLectureNoteKeepsOnlyTheOriginalsBold(t *testing.T) {
 	material := alice.pdf(course, "week1.pdf", handout())
 	alice.key("anthropic", testKey("alice"))
 	note := alice.awaitNote(alice.startNote(material, "anthropic").ID)
-	if len(note.Blocks) != 3 || note.Blocks[1].Markdown != "A process is **a program in execution**. Threads share its memory." {
+	if len(note.Blocks) != 5 || note.Blocks[1].Markdown != "### Page\n\nA process is **a program in execution**. Threads share its memory." {
 		t.Fatalf("blocks: %+v", note.Blocks)
 	}
 }
@@ -223,7 +238,7 @@ func TestLectureNoteRefusesAMissingPage(t *testing.T) {
 	if note.Status != "done" || len(note.Blocks) != 5 {
 		t.Fatalf("note: %+v", note)
 	}
-	if len(model.rejected) != 1 || !strings.Contains(model.rejected[0], "pages 3 are in no block") {
+	if len(model.rejected) != 1 || !strings.Contains(model.rejected[0], "pages has 2 entries; this run covers pages 1 to 3") {
 		t.Fatalf("what the model was told: %q", model.rejected)
 	}
 }

@@ -328,10 +328,19 @@ function Chip({ page, last, children }: { page: number; last: number; children: 
   );
 }
 
+/** The looks of a quote by its first words: the professor's words, a page the class did not explain, a supplement. */
+function quoteClass(text: string): string | undefined {
+  if (text.startsWith('「교수님')) return 'note-remark';
+  if (text.startsWith('수업에서 설명 안 함')) return 'note-untaught';
+  if (text.startsWith('보충 (')) return 'note-extra';
+  return undefined;
+}
+
 /**
  * What a lecture note shows besides Markdown: its page chips as buttons that open the page, its folded answers, the
- * professor's words (a quote that starts with 「교수님」) and its cue tables (단서 | 정리) in looks of their own. Only these
- * plugins make buttons and spans: HTML written in a note stays text.
+ * professor's words (a quote that starts with 「교수님」), a page the class did not explain, a supplement the handout and
+ * the class do not have, and its cue tables (단서 | 정리) in looks of their own. Only these plugins make buttons and
+ * spans: HTML written in a note stays text.
  */
 const lecture: Components = {
   ...base,
@@ -346,9 +355,7 @@ const lecture: Components = {
     ) : (
       <span>{children}</span>
     ),
-  blockquote: ({ node, children }) => (
-    <blockquote className={firstText(node).startsWith('「교수님') ? 'note-remark' : undefined}>{children}</blockquote>
-  ),
+  blockquote: ({ node, children }) => <blockquote className={quoteClass(firstText(node))}>{children}</blockquote>,
   table: ({ node, children }) => (
     <table className={firstText(node) === '단서' ? 'note-cues' : undefined}>{children}</table>
   ),

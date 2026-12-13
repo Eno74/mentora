@@ -187,12 +187,14 @@ type noteSection struct {
 	Title string `json:"title"`
 }
 
-// notePlan is what the planning run of a note written by sections decided,
-// as it is kept with the version (store.LectureNote.Outline): the sections,
-// and the last block, written out. A plan the model could not write has
-// neither, and the note is then written in parts of pages.
+// notePlan is what the planning run of a note written by sections or as a
+// story decided, as it is kept with the version (store.LectureNote.Outline):
+// the sections or the story's beats, and the last block, written out. A plan
+// the model could not write has none of them, and the note is then written in
+// parts of pages without a last block.
 type notePlan struct {
-	Sections []noteSection `json:"sections"`
+	Sections []noteSection `json:"sections,omitempty"`
+	Story    []storyBeat   `json:"story,omitempty"`
 	Closing  string        `json:"closing"`
 }
 
@@ -328,15 +330,10 @@ func (w *noteWriter) outline(ctx context.Context, budget int) error {
 	pages := len(w.pages)
 	res, err := agent.Run(ctx, w.jm.input(agent.Input{
 		Kind:  k,
-		Task:  fmt.Sprintf("%s\nThe handout has %d pages.\n\n%s", w.heading, pages, outlineTask(w.note.Rules, w.pages, w.remarks, budget)),
+		Task:  fmt.Sprintf("%s\nThe handout has %d pages.\n\n%s", w.heading, pages, outlineTask(w.note.Rules, w.pages, w.remarks, budget, memoryReminder)),
 		Check: func(raw json.RawMessage) error { return checkOutline(raw, pages) },
 	}))
-	if res != nil {
-		w.out.InputTokens += res.Usage.InputTokens
-		w.out.OutputTokens += res.Usage.OutputTokens
-		w.spent.InputTokens += res.Usage.InputTokens
-		w.spent.OutputTokens += res.Usage.OutputTokens
-	}
+	w.count(res)
 	var r outlineResult
 	var first []store.NoteBlock
 	switch {
@@ -349,17 +346,20 @@ func (w *noteWriter) outline(ctx context.Context, budget int) error {
 		}
 		w.plan = notePlan{Sections: r.Sections, Closing: closingHeading + "\n\n" + cleanNote(r.Closing, w.pages)}
 		first = []store.NoteBlock{{PageFrom: 1, PageTo: 1, Markdown: overviewHeading + "\n\n" + cleanNote(r.Overview, w.pages)}}
-		if !w.suggested && strings.TrimSpace(r.Memory) != "" {
-			w.suggested = true
-			w.s.suggest(ctx, w.us, store.MemorySuggestion{CourseID: w.course, Kind: "exam", Text: r.Memory, Source: "note", Origin: w.origin})
-		}
+		w.suggest(ctx, r.Memory)
 	}
+	return w.keepPlan(ctx, r.Title, first)
+}
+
+// keepPlan keeps the plan with the note, with the note's title and the blocks
+// the planning run wrote to go first, before any page is written.
+func (w *noteWriter) keepPlan(ctx context.Context, title string, first []store.NoteBlock) error {
 	plan, err := json.Marshal(w.plan)
 	if err != nil {
 		return err
 	}
 	saved, err := w.us.SetNoteOutline(ctx, w.note.ID, string(plan), store.NotePart{
-		JobID: w.job.ID, Title: cleanName(r.Title, 200), Model: w.jm.model, Blocks: first,
+		JobID: w.job.ID, Title: cleanName(title, 200), Model: w.jm.model, Blocks: first,
 		InputTokens: w.spent.InputTokens, OutputTokens: w.spent.OutputTokens,
 	})
 	if err := w.saved(saved, err); err != nil {
@@ -371,8 +371,9 @@ func (w *noteWriter) outline(ctx context.Context, budget int) error {
 
 // outlineTask writes the whole handout for the planning run: each page's
 // text, shortened alike when all of it is more than budget estimated tokens,
-// and what the professor stressed in class.
-func outlineTask(rules string, pages []extract.LecturePage, remarks []noteRemark, budget int) string {
+// and what the professor stressed in class; reminder ends it when it comes
+// with the student's memory.
+func outlineTask(rules string, pages []extract.LecturePage, remarks []noteRemark, budget int, reminder string) string {
 	var b strings.Builder
 	if rules != "" {
 		b.WriteString(rules + "\n\n")
@@ -403,7 +404,7 @@ func outlineTask(rules string, pages []extract.LecturePage, remarks []noteRemark
 	}
 	b.WriteString(remarkText(pickRemarks(stressed, 1, len(pages), noteStressTokens), "What the professor stressed in class"))
 	if rules != "" {
-		b.WriteString("\n" + memoryReminder)
+		b.WriteString("\n" + reminder)
 	}
 	return b.String()
 }

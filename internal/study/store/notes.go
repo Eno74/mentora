@@ -27,6 +27,18 @@ func (u *UserStore) MaterialFile(ctx context.Context, id int64) (Material, strin
 const (
 	NoteFormatPages    = 1 // page by page, as the handout says it
 	NoteFormatSections = 2 // by sections of pages, explained, with questions
+	NoteFormatStory    = 3 // a story of the lecture, then every page explained and tagged (031_note_tags.sql)
+)
+
+// Tags of the blocks of a NoteFormatStory version (031_note_tags.sql): its
+// story and its last block, and what a page is to the lecture.
+const (
+	TagStory      = "story"
+	TagClosing    = "closing"
+	TagCore       = "core"
+	TagSupport    = "support"
+	TagBackground = "background"
+	TagMeta       = "meta"
 )
 
 // LectureNote is one version of the lecture note of a material.
@@ -45,8 +57,8 @@ type LectureNote struct {
 	OutputTokens int
 	CreatedAt    int64
 	FinishedAt   int64
-	Format       int    // NoteFormatPages or NoteFormatSections
-	Outline      string // what the first run of a NoteFormatSections version planned; "" before
+	Format       int    // NoteFormatPages, NoteFormatSections or NoteFormatStory
+	Outline      string // what the first run of a NoteFormatSections or NoteFormatStory version planned; "" before
 }
 
 // NoteBlock is one block of a lecture note and the pages it was written from.
@@ -59,6 +71,9 @@ type NoteBlock struct {
 	// was too long even for that page alone. It holds the page's place
 	// (PageFrom = PageTo), with no Markdown, until a job writes it again.
 	Failed bool
+	// Tag is what the block is in a NoteFormatStory version (TagStory, …);
+	// "" in the others.
+	Tag string
 }
 
 const noteColumns = `id, material_id, version, job_id, pages, pages_done, title, provider, model, rules, input_tokens, output_tokens, created_at, finished_at, format, outline`
@@ -187,8 +202,8 @@ func (u *UserStore) WriteNotePage(ctx context.Context, noteID int64, block NoteB
 		if current.JobID != part.JobID || block.PageTo != block.PageFrom {
 			return ErrConflict
 		}
-		res, err := tx.Exec(ctx, `UPDATE lecture_note_blocks SET markdown = ?4, skipped = ?5, failed = ?6
-			WHERE user_id = ?1 AND note_id = ?2 AND page_from = ?3 AND failed = 1`, noteID, block.PageFrom, block.Markdown, block.Skipped, block.Failed)
+		res, err := tx.Exec(ctx, `UPDATE lecture_note_blocks SET markdown = ?4, skipped = ?5, failed = ?6, tag = ?7
+			WHERE user_id = ?1 AND note_id = ?2 AND page_from = ?3 AND failed = 1`, noteID, block.PageFrom, block.Markdown, block.Skipped, block.Failed, block.Tag)
 		if err != nil {
 			return err
 		}
@@ -226,8 +241,8 @@ func (u *UserStore) SetNoteOutline(ctx context.Context, noteID int64, outline st
 			return ErrConflict
 		}
 		for i, b := range part.Blocks {
-			if _, err := tx.Exec(ctx, `INSERT INTO lecture_note_blocks (user_id, note_id, seq, page_from, page_to, markdown, skipped, failed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
-				noteID, i+1, b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO lecture_note_blocks (user_id, note_id, seq, page_from, page_to, markdown, skipped, failed, tag) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+				noteID, i+1, b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed, b.Tag); err != nil {
 				return err
 			}
 		}
@@ -270,7 +285,7 @@ func (u *UserStore) LectureNotes(ctx context.Context, materialID int64) ([]Lectu
 
 // NoteBlocks returns the blocks of a lecture note in order.
 func (u *UserStore) NoteBlocks(ctx context.Context, noteID int64) ([]NoteBlock, error) {
-	rows, err := u.db.Query(ctx, `SELECT page_from, page_to, markdown, skipped, failed FROM lecture_note_blocks WHERE user_id = ?1 AND note_id = ?2 ORDER BY seq`, noteID)
+	rows, err := u.db.Query(ctx, `SELECT page_from, page_to, markdown, skipped, failed, tag FROM lecture_note_blocks WHERE user_id = ?1 AND note_id = ?2 ORDER BY seq`, noteID)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +293,7 @@ func (u *UserStore) NoteBlocks(ctx context.Context, noteID int64) ([]NoteBlock, 
 	var out []NoteBlock
 	for rows.Next() {
 		var b NoteBlock
-		if err := rows.Scan(&b.PageFrom, &b.PageTo, &b.Markdown, &b.Skipped, &b.Failed); err != nil {
+		if err := rows.Scan(&b.PageFrom, &b.PageTo, &b.Markdown, &b.Skipped, &b.Failed, &b.Tag); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -317,8 +332,8 @@ func (u *UserStore) AddNotePart(ctx context.Context, noteID int64, from int, par
 		}
 		for _, b := range part.Blocks {
 			seq++
-			if _, err := tx.Exec(ctx, `INSERT INTO lecture_note_blocks (user_id, note_id, seq, page_from, page_to, markdown, skipped, failed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
-				noteID, seq, b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO lecture_note_blocks (user_id, note_id, seq, page_from, page_to, markdown, skipped, failed, tag) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+				noteID, seq, b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed, b.Tag); err != nil {
 				return err
 			}
 		}

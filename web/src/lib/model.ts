@@ -738,7 +738,14 @@ export interface NoteBlock {
   skipped?: string;
   /** The page could not be written (the model's answer was too long even for it alone); it can be tried again. */
   failed?: boolean;
+  /**
+   * What the block is in a note of a story and pages (format 3): the story, the last page to review, or what its page is
+   * to the lecture. Background and meta pages are shown folded.
+   */
+  tag?: NoteTag;
 }
+
+export type NoteTag = 'story' | 'closing' | 'core' | 'support' | 'background' | 'meta';
 
 /** One version of the lecture note of a PDF material. */
 export interface LectureNote {

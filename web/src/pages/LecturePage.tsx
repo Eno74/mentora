@@ -42,6 +42,7 @@ import {
   type LectureNote,
   type MaterialDetail,
   type NoteBlock,
+  type NoteTag,
   type PlaceView,
   paged,
   type StoredKey,
@@ -240,6 +241,15 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const setShellCourse = useContext(ShellCourse);
 
   const blocks = note?.blocks ?? noBlocks;
+  // The folded pages (background, meta) of the note on screen that the reader opened.
+  const [unfolded, setUnfolded] = useState<{ note: number; blocks: ReadonlySet<number> }>(noUnfolded);
+  const opened = note && unfolded.note === note.id ? unfolded.blocks : noUnfolded.blocks;
+  const toggleFold = (index: number) => {
+    if (!note) return;
+    const next = new Set(opened);
+    if (!next.delete(index)) next.add(index);
+    setUnfolded({ note: note.id, blocks: next });
+  };
   const split = wide && splitWanted;
   const [state, dispatch] = useReducer(
     (s: LectureState, a: LectureAction) => lectureReducer(blocks, split, s, a),
@@ -1114,7 +1124,22 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                     >
                       원문 {pageLabel(block)}
                     </button>
-                    {block.failed ? (
+                    {block.tag && tagLabels[block.tag] && (
+                      <span className={`note-tag note-tag-${block.tag}`}>{tagLabels[block.tag]}</span>
+                    )}
+                    {foldable(block.tag) && (
+                      <button
+                        type="button"
+                        className="button button-quiet note-unfold"
+                        aria-expanded={opened.has(index)}
+                        onClick={() => toggleFold(index)}
+                      >
+                        {opened.has(index) ? '접기' : '펼치기'}
+                      </button>
+                    )}
+                    {foldable(block.tag) && !opened.has(index) ? (
+                      <p className="note-folded">{blockLabel(block)}</p>
+                    ) : block.failed ? (
                       <div className="note-failed">
                         <p className="error">
                           모델의 답이 한 번에 쓸 수 있는 길이를 넘어, 이 쪽을 문단으로 나눠서도 정리하지 못했습니다.
@@ -1135,10 +1160,19 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                     ) : (
                       <Notes
                         markdown={block.markdown}
-                        onPage={(page) => dispatch({ type: 'open-page', page, inNote: true })}
+                        onPage={(page) =>
+                          // A step of the story opens its part of the note; any other chip the page of the original.
+                          dispatch(
+                            block.tag === 'story'
+                              ? { type: 'open-part', page }
+                              : { type: 'open-page', page, inNote: true },
+                          )
+                        }
                       />
                     )}
-                    <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
+                    {!(foldable(block.tag) && !opened.has(index)) && (
+                      <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
+                    )}
                   </div>
                 ))}
               </div>
@@ -1228,6 +1262,21 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       )}
     </div>
   );
+}
+
+const noUnfolded = { note: 0, blocks: new Set<number>() as ReadonlySet<number> };
+
+/** What a page is to the lecture, in a note of a story and pages: shown beside the block's pages. */
+const tagLabels: Partial<Record<NoteTag, string>> = {
+  core: '핵심',
+  support: '보조',
+  background: '배경',
+  meta: '안내',
+};
+
+/** Whether pages of the tag are shown folded, by their title alone, until the reader opens them. */
+function foldable(tag: NoteTag | undefined): boolean {
+  return tag === 'background' || tag === 'meta';
 }
 
 /** The first heading of a note block (or its first line), as a short label for its pages in the page list. */

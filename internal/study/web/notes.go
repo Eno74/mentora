@@ -31,8 +31,8 @@ type noteView struct {
 	OutputTokens int       `json:"output_tokens"`
 	CreatedAt    int64     `json:"created_at"`
 	FinishedAt   int64     `json:"finished_at"`
-	// Format is how the version is written: 1 page by page, 2 by sections
-	// (store.NoteFormatPages, store.NoteFormatSections).
+	// Format is how the version is written: 1 page by page, 2 by sections,
+	// 3 a story and every page explained (store.NoteFormatPages, …).
 	Format int         `json:"format"`
 	Blocks []blockView `json:"blocks,omitempty"`
 }
@@ -44,6 +44,9 @@ type blockView struct {
 	Skipped  string `json:"skipped,omitempty"`
 	// Failed: the page could not be written, and can be tried again.
 	Failed bool `json:"failed,omitempty"`
+	// Tag is what the block is in a version of format 3: story, closing, or
+	// its page's core, support, background or meta (store.TagStory, …).
+	Tag string `json:"tag,omitempty"`
 }
 
 // noteFields is a note without the state of its job.
@@ -314,7 +317,7 @@ func (s *Server) getNote(w http.ResponseWriter, r *http.Request, a account) {
 		}
 		v.Blocks = make([]blockView, len(list))
 		for i, b := range list {
-			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed}
+			v.Blocks[i] = blockView{b.PageFrom, b.PageTo, b.Markdown, b.Skipped, b.Failed, b.Tag}
 		}
 		return nil
 	})

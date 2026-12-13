@@ -123,6 +123,15 @@ describe('Notes of a lecture', () => {
     expect(html).toContain('<table class="note-cues">');
   });
 
+  it('sets apart a page the class did not explain and a supplement, and leaves other quotes plain', () => {
+    const html = lecture(
+      '> 수업에서 설명 안 함\n\n> 보충 (자료·수업에 없음)\n>\n> 표준 사실\n\n> "A process is a program"',
+    );
+    expect(html).toContain('<blockquote class="note-untaught">');
+    expect(html).toContain('<blockquote class="note-extra">');
+    expect(html).toContain('<blockquote>\n<p>&quot;A process');
+  });
+
   it('leaves chips and signs as text outside a lecture note', () => {
     expect(render('본문 [p.3] ‖답‖')).toContain('본문 [p.3] ‖답‖');
   });
