@@ -1080,4 +1080,6 @@ export type ChatEvent =
   | { type: 'suggestion'; suggestion: MemorySuggestion }
   | { type: 'text'; text: string }
   | { type: 'answer'; message: ChatMessage }
+  /** The session, titled after its first answer; it comes a moment after the answer, which is complete without it. */
+  | { type: 'title'; session: ChatSession }
   | { type: 'error'; code: string };

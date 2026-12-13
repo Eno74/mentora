@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -32,12 +31,33 @@ type chatModel struct {
 	// held, when set, is closed once the first piece of the next answer is
 	// out; the answer then waits until it is stopped.
 	held chan struct{}
+	// Titles are asked for without streaming. title is the reply to each;
+	// "" fails the call. beforeTitle, when set, runs as a call comes in.
+	title       string
+	beforeTitle func()
+	titles      []llm.Request
 }
 
 func (m *chatModel) provider(string, string) (llm.Provider, error) { return m, nil }
 
-func (m *chatModel) Complete(context.Context, llm.Request) (*llm.Response, error) {
-	return nil, errors.New("chat answers are streamed")
+func (m *chatModel) Complete(_ context.Context, req llm.Request) (*llm.Response, error) {
+	m.mu.Lock()
+	m.titles = append(m.titles, req)
+	reply, hook := m.title, m.beforeTitle
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if reply == "" {
+		return nil, &llm.Error{Provider: "anthropic", Kind: llm.KindUnavailable, Status: 529}
+	}
+	return &llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Text: reply}, Stop: llm.StopEnd, Usage: llm.Usage{InputTokens: 50, OutputTokens: 8}}, nil
+}
+
+func (m *chatModel) titleCalls() []llm.Request {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]llm.Request(nil), m.titles...)
 }
 
 func (m *chatModel) Stream(ctx context.Context, req llm.Request, text func(string)) (*llm.Response, error) {
@@ -83,6 +103,7 @@ type streamed struct {
 	suggestion *memorySuggestionView
 	text       string
 	answer     *chatMessageView
+	title      *chatSessionView
 	code       string
 }
 
@@ -107,6 +128,8 @@ func readStream(t *testing.T, rec *httptest.ResponseRecorder) streamed {
 			out.text += e.Text
 		case "answer":
 			out.answer = e.Message
+		case "title":
+			out.title = e.Session
 		case "error":
 			out.code = e.Code
 		}

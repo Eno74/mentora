@@ -19,10 +19,13 @@ import (
 //	{"type":"suggestion","suggestion":{...}} a memory proposed from the question (the student asked to keep something in mind)
 //	{"type":"text","text":"..."}          a piece of the answer, as it is written
 //	{"type":"answer","message":{...}}     the answer as saved: done, stopped or failed
+//	{"type":"title","session":{...}}      the session, titled after its first answer (see study.TitleChat)
 //	{"type":"error","code":"..."}         the stream broke off; nothing more follows
 //
 // A question that cannot be asked is refused with an ordinary JSON error
-// before the stream starts.
+// before the stream starts. The answer is complete at its "answer" event and
+// another question may be asked then; a title may follow a first answer a
+// moment later, on the same stream.
 
 func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/materials/{id}/chats", s.authed(s.listChats))
@@ -286,7 +289,7 @@ func (s *Server) askChat(w http.ResponseWriter, r *http.Request, a account) {
 	for _, at := range in.Attachments {
 		ask.Attachments = append(ask.Attachments, study.ChatAttachmentInput{Kind: at.Kind, Source: at.Source, Page: at.Page, Text: at.Text, MediaType: at.MediaType, Data: at.Data})
 	}
-	s.streamAnswer(w, func(out study.ChatStream) (store.ChatMessage, error) {
+	s.streamAnswer(w, r, a, func(out study.ChatStream) (store.ChatMessage, error) {
 		return s.svc.Ask(r.Context(), a.us, id, ask, out)
 	})
 }
@@ -307,7 +310,7 @@ func (s *Server) retryChat(w http.ResponseWriter, r *http.Request, a account) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	s.streamAnswer(w, func(out study.ChatStream) (store.ChatMessage, error) {
+	s.streamAnswer(w, r, a, func(out study.ChatStream) (store.ChatMessage, error) {
 		return s.svc.Reanswer(r.Context(), a.us, id, in.Provider, in.Page, out)
 	})
 }
@@ -316,13 +319,15 @@ type chatEvent struct {
 	Type       string                `json:"type"`
 	Message    *chatMessageView      `json:"message,omitempty"`
 	Suggestion *memorySuggestionView `json:"suggestion,omitempty"`
+	Session    *chatSessionView      `json:"session,omitempty"`
 	Text       string                `json:"text,omitempty"`
 	Code       string                `json:"code,omitempty"`
 }
 
-// streamAnswer runs one answer and streams it. The stream starts with the
-// first event; a refusal before that is an ordinary error response.
-func (s *Server) streamAnswer(w http.ResponseWriter, run func(study.ChatStream) (store.ChatMessage, error)) {
+// streamAnswer runs one answer and streams it, then the session's title if
+// the answer was its first. The stream starts with the first event; a refusal
+// before that is an ordinary error response.
+func (s *Server) streamAnswer(w http.ResponseWriter, r *http.Request, a account, run func(study.ChatStream) (store.ChatMessage, error)) {
 	rc := http.NewResponseController(w)
 	// An answer may take longer than the server's write timeout allows a response.
 	_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Minute))
@@ -368,6 +373,10 @@ func (s *Server) streamAnswer(w http.ResponseWriter, run func(study.ChatStream) 
 	}
 	v := viewChatMessage(answer)
 	send(chatEvent{Type: "answer", Message: &v})
+	if titled, ok := s.svc.TitleChat(r.Context(), a.us, answer); ok && r.Context().Err() == nil {
+		sv := viewChatSession(titled)
+		send(chatEvent{Type: "title", Session: &sv})
+	}
 }
 
 // chatAttachment sends a picture attached to a question, for the page to show.

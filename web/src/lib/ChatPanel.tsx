@@ -71,7 +71,10 @@ export function ChatPanel({
   const [detail, setDetail] = useState<ChatDetail | null>(null);
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [provider, setProvider] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
-  const [streaming, setStreaming] = useState<{ sessionId: number; text: string } | null>(null);
+  // run tells the requests apart: a request stays open past its answer while the session's title is made, and
+  // the next question may be asked meanwhile.
+  const [streaming, setStreaming] = useState<{ sessionId: number; text: string; run: number } | null>(null);
+  const runs = useRef(0);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   // Memories proposed from the student's questions, until saved or declined.
@@ -196,6 +199,12 @@ export function ChatPanel({
         });
         setStreaming(null);
         break;
+      case 'title': {
+        const titled = event.session;
+        setDetail((d) => (d && d.session.id === titled.id ? { ...d, session: titled } : d));
+        setSessions((list) => list?.map((s) => (s.id === titled.id ? titled : s)) ?? list);
+        break;
+      }
       case 'error':
         setError(problemText(new ApiError(0, event.code)));
         break;
@@ -224,7 +233,8 @@ export function ChatPanel({
     onText('');
     onDrafts([]);
     stick.current = true;
-    setStreaming({ sessionId: id, text: '' });
+    const run = ++runs.current;
+    setStreaming({ sessionId: id, text: '', run });
     try {
       await api.ask(id, { text: question, provider: key.provider, page, attachments }, apply(id));
     } catch (failure) {
@@ -233,7 +243,7 @@ export function ChatPanel({
       onDrafts(attachments);
       setError(problemText(failure));
     } finally {
-      setStreaming(null);
+      setStreaming((s) => (s?.run === run ? null : s));
       setReload((n) => n + 1);
     }
   };
@@ -242,13 +252,14 @@ export function ChatPanel({
     if (!key || !detail || streaming) return;
     const id = detail.session.id;
     setError('');
-    setStreaming({ sessionId: id, text: '' });
+    const run = ++runs.current;
+    setStreaming({ sessionId: id, text: '', run });
     try {
       await api.retryChat(id, key.provider, page, apply(id));
     } catch (failure) {
       setError(problemText(failure));
     } finally {
-      setStreaming(null);
+      setStreaming((s) => (s?.run === run ? null : s));
     }
   };
 
