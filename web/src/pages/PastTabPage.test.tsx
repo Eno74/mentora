@@ -4,8 +4,10 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { api } from '../lib/api.ts';
 import { loadTabs } from '../lib/materialTabs.ts';
 import type {
+  ChatRef,
   Config,
   CourseHomeDetail,
+  MaterialDetail,
   PastExam,
   PastExamDetail,
   PastSitting,
@@ -136,10 +138,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function open() {
+function open(inCourse: CourseHomeDetail = course) {
   return render(
     <ShellCourse.Provider value={() => {}}>
-      <LectureCourse.Provider value={course}>
+      <LectureCourse.Provider value={inCourse}>
         <PastTabPage examId={5} config={config} />
       </LectureCourse.Provider>
     </ShellCourse.Provider>,
@@ -196,5 +198,39 @@ describe('PastTabPage', () => {
       await new Promise((r) => setTimeout(r, 450));
     });
     expect(loadPastTab(5)).toMatchObject({ run: 9, at: 0, drafts: {} });
+  });
+
+  it("quotes the question on screen in its tutor's question, with no button to ask, and offers questions about it", async () => {
+    // Made-up materials: the repository is public.
+    const material = { id: 31, course_id: 2, name: '가짜 강의 3주차', pages: 12 } as unknown as MaterialDetail;
+    const withMaterial = { ...course, material_list: [material] } as unknown as CourseHomeDetail;
+    const refs: ChatRef[] = [{ material_id: 31, name: '가짜 강의 3주차', page: 4, source: 'material' }];
+    vi.spyOn(api, 'startPastRun').mockResolvedValue(sitting.run);
+    vi.spyOn(api, 'pastRun').mockResolvedValue(sitting);
+    vi.spyOn(api, 'pastRefs').mockResolvedValue({ refs });
+    vi.spyOn(api, 'material').mockResolvedValue(material);
+    vi.spyOn(api, 'chats').mockResolvedValue([]);
+    localStorage.setItem('mentora.past.panelTab', 'tutor');
+    open(withMaterial);
+    expect(await screen.findByText('프로세스를 만드는 호출은?', { selector: '.past-question p' })).toBeTruthy();
+    const panel = screen.queryByRole('button', { name: '패널 열기' });
+    if (panel && !panel.hidden) fireEvent.click(panel);
+
+    // The tutor is the material the question is about, the question is quoted, and nothing asks to quote it.
+    const chip = () => document.querySelector('.chat-composer')?.textContent ?? '';
+    await waitFor(() => expect(chip()).toContain('프로세스를 만드는 호출은?'));
+    expect(api.material).toHaveBeenCalledWith(31);
+    expect(screen.queryByRole('button', { name: 'AI 튜터에 묻기' })).toBeNull();
+    expect(screen.getByRole('button', { name: '이 문제 풀이 방향 알려 줘' })).toBeTruthy();
+    expect(screen.queryByText(/쪽 핵심 개념/)).toBeNull();
+    // The related pages are one line under the head.
+    expect(document.querySelector('.past-related summary')?.textContent).toContain('관련 수업자료 1');
+
+    // Another question takes the place of the first.
+    fireEvent.click(screen.getByRole('button', { name: '2번째 문항' }));
+    await waitFor(() => expect(sessionStorage.getItem('mentora.chat.draft.31')).toContain('스레드가 나눠 쓰는 것은?'));
+    expect(sessionStorage.getItem('mentora.chat.draft.31')).not.toContain('프로세스를 만드는 호출은?');
+    await waitFor(() => expect(chip()).toContain('스레드가 나눠 쓰는 것은?'));
+    expect(document.querySelectorAll('.chat-composer .chat-reply, .chat-composer .chat-chip')).toHaveLength(1);
   });
 });

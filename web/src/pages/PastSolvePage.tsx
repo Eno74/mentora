@@ -50,29 +50,16 @@ export function tutorTarget(refs: ChatRef[], course: CourseHomeDetail): { materi
 }
 
 /**
- * The pages of the course's materials a question is about, as chips that open them, and "AI 튜터에 묻기": the lecture
- * of the best match opens on its AI tutor with the question quoted, as "질문하기" quotes a selection.
+ * The pages of the course's materials a question is about: those `given` (by its marking) first, then those found for
+ * it; null until they are found (and for no question, 0).
  */
-export function QuestionHelp({
-  question,
-  answer,
-  given,
-  course,
-  onAsk,
-}: {
-  question: PastSolveQuestion;
-  /** The student's answer, quoted with the question. */
-  answer: string;
-  /** The pages the marking was given, shown first. */
-  given: ChatRef[];
-  course: CourseHomeDetail;
-  onAsk?: AskTutor;
-}) {
+export function useQuestionRefs(questionId: number, given: ChatRef[]): ChatRef[] | null {
   const [found, setFound] = useState<ChatRef[] | null>(null);
   useEffect(() => {
     let current = true;
     setFound(null);
-    api.pastRefs(question.id).then(
+    if (questionId === 0) return;
+    api.pastRefs(questionId).then(
       (out) => {
         if (current) setFound(out.refs);
       },
@@ -83,11 +70,38 @@ export function QuestionHelp({
     return () => {
       current = false;
     };
-  }, [question.id]);
+  }, [questionId]);
+  if (found === null) return null;
   const refs = [...given];
-  for (const r of found ?? []) {
+  for (const r of found) {
     if (!refs.some((x) => x.material_id === r.material_id && x.page === r.page)) refs.push(r);
   }
+  return refs;
+}
+
+/**
+ * The pages of the course's materials a question is about, as chips that open them, and "AI 튜터에 묻기": the lecture
+ * of the best match opens on its AI tutor with the question quoted, as "질문하기" quotes a selection. Without `ask`
+ * (in a past exam's tab, whose tutor has the question on screen quoted already) only the chips.
+ */
+export function QuestionHelp({
+  question,
+  answer,
+  given,
+  course,
+  onAsk,
+  ask: withAsk = true,
+}: {
+  question: PastSolveQuestion;
+  /** The student's answer, quoted with the question. */
+  answer: string;
+  /** The pages the marking was given, shown first. */
+  given: ChatRef[];
+  course: CourseHomeDetail;
+  onAsk?: AskTutor;
+  ask?: boolean;
+}) {
+  const refs = useQuestionRefs(question.id, given) ?? given;
   const target = tutorTarget(refs, course);
   const ask = () => {
     if (!target) return;
@@ -119,17 +133,21 @@ export function QuestionHelp({
           ))}
         </div>
       )}
-      <button
-        type="button"
-        className="button"
-        disabled={!target}
-        title={
-          target ? '관련 강의자료의 AI 튜터에 이 문제를 인용해 묻습니다' : '과목에 강의자료를 올리면 물어볼 수 있습니다'
-        }
-        onClick={ask}
-      >
-        AI 튜터에 묻기
-      </button>
+      {withAsk && (
+        <button
+          type="button"
+          className="button"
+          disabled={!target}
+          title={
+            target
+              ? '관련 강의자료의 AI 튜터에 이 문제를 인용해 묻습니다'
+              : '과목에 강의자료를 올리면 물어볼 수 있습니다'
+          }
+          onClick={ask}
+        >
+          AI 튜터에 묻기
+        </button>
+      )}
     </div>
   );
 }
@@ -656,6 +674,7 @@ function QuestionCard({
             given={attempt.refs}
             course={course}
             onAsk={onAsk}
+            ask={!beside}
           />
           {error && <p className="error">{error}</p>}
           <div className="actions past-next">
