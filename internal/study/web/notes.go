@@ -16,22 +16,25 @@ import (
 // noteView is one version of a lecture note. Blocks are there only when one
 // note is read.
 type noteView struct {
-	ID           int64       `json:"id"`
-	MaterialID   int64       `json:"material_id"`
-	Version      int         `json:"version"`
-	JobID        int64       `json:"job_id"`
-	Status       string      `json:"status"` // queued, running, done or failed
-	Error        *jobError   `json:"error,omitempty"`
-	Title        string      `json:"title"`
-	Pages        int         `json:"pages"`
-	PagesDone    int         `json:"pages_done"`
-	Provider     string      `json:"provider"`
-	Model        string      `json:"model"`
-	InputTokens  int         `json:"input_tokens"`
-	OutputTokens int         `json:"output_tokens"`
-	CreatedAt    int64       `json:"created_at"`
-	FinishedAt   int64       `json:"finished_at"`
-	Blocks       []blockView `json:"blocks,omitempty"`
+	ID           int64     `json:"id"`
+	MaterialID   int64     `json:"material_id"`
+	Version      int       `json:"version"`
+	JobID        int64     `json:"job_id"`
+	Status       string    `json:"status"` // queued, running, done or failed
+	Error        *jobError `json:"error,omitempty"`
+	Title        string    `json:"title"`
+	Pages        int       `json:"pages"`
+	PagesDone    int       `json:"pages_done"`
+	Provider     string    `json:"provider"`
+	Model        string    `json:"model"`
+	InputTokens  int       `json:"input_tokens"`
+	OutputTokens int       `json:"output_tokens"`
+	CreatedAt    int64     `json:"created_at"`
+	FinishedAt   int64     `json:"finished_at"`
+	// Format is how the version is written: 1 page by page, 2 by sections
+	// (store.NoteFormatPages, store.NoteFormatSections).
+	Format int         `json:"format"`
+	Blocks []blockView `json:"blocks,omitempty"`
 }
 
 type blockView struct {
@@ -48,6 +51,7 @@ func noteFields(n store.LectureNote) noteView {
 	return noteView{
 		ID: n.ID, MaterialID: n.MaterialID, Version: n.Version, JobID: n.JobID, Title: n.Title, Pages: n.Pages, PagesDone: n.PagesDone,
 		Provider: n.Provider, Model: n.Model, InputTokens: n.InputTokens, OutputTokens: n.OutputTokens, CreatedAt: n.CreatedAt, FinishedAt: n.FinishedAt,
+		Format: n.Format,
 	}
 }
 

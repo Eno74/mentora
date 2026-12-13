@@ -4,6 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 
 	"harness/internal/study/search"
 	"harness/internal/tenant"
@@ -125,7 +129,8 @@ type searchPage struct {
 
 // notePages are the blocks of a material's lecture note as the lecture
 // screen opens it: the newest finished version, else the newest. A block is
-// found at its first page; skipped and failed blocks have nothing to find.
+// found at its first page, or by its page chips (notePieces); skipped and
+// failed blocks have nothing to find.
 func notePages(ctx context.Context, tx tenant.DB, materialID int64) ([]searchPage, error) {
 	rows, err := tx.Query(ctx, `SELECT page_from, markdown FROM lecture_note_blocks
 		WHERE user_id = ?1 AND note_id = (SELECT id FROM lecture_notes WHERE user_id = ?1 AND material_id = ?2 ORDER BY finished_at > 0 DESC, version DESC LIMIT 1)
@@ -136,13 +141,47 @@ func notePages(ctx context.Context, tx tenant.DB, materialID int64) ([]searchPag
 	defer rows.Close()
 	var out []searchPage
 	for rows.Next() {
-		p := searchPage{source: SearchNote}
-		if err := rows.Scan(&p.page, &p.text); err != nil {
+		var from int
+		var markdown string
+		if err := rows.Scan(&from, &markdown); err != nil {
 			return nil, err
 		}
-		out = append(out, p)
+		out = append(out, notePieces(from, markdown)...)
 	}
 	return out, rows.Err()
+}
+
+// notePageChip is a page chip of a lecture note written by sections: [p.N],
+// [p.N–M], or several in one, [p.N, p.M–K].
+var notePageChip = regexp.MustCompile(`\[p\.\s?(\d+)(?:\s?[–-]\s?\d+)?(?:\s?,\s?p\.\s?\d+(?:\s?[–-]\s?\d+)?)*\]`)
+
+// notePieces are the search pages of a lecture note block whose first page
+// is from. A line with a page chip is found at the page of its first chip, a
+// line without one with the line before it (at from before any chip), so a
+// hit in a section of several pages is found at the page that says it. The
+// chips and the marks of folded answers (‖) are not searched. A block
+// without chips is one page, at from.
+func notePieces(from int, markdown string) []searchPage {
+	if !strings.Contains(markdown, "[p.") {
+		return []searchPage{{SearchNote, from, markdown}}
+	}
+	var out []searchPage
+	page := from
+	for _, line := range strings.Split(markdown, "\n") {
+		if m := notePageChip.FindStringSubmatch(line); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+				page = n
+			}
+			line = notePageChip.ReplaceAllString(line, "")
+		}
+		line = strings.ReplaceAll(line, "‖", " ")
+		if n := len(out); n > 0 && out[n-1].page == page {
+			out[n-1].text += "\n" + line
+			continue
+		}
+		out = append(out, searchPage{SearchNote, page, line})
+	}
+	return slices.DeleteFunc(out, func(p searchPage) bool { return strings.TrimSpace(p.text) == "" })
 }
 
 // transcriptPages are what the class transcripts on a material say on each of

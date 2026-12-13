@@ -97,3 +97,33 @@ describe('highlight', () => {
     expect(html).toContain('지구는 <mark>구형</mark>이다. a == b, <code>==x==</code>');
   });
 });
+
+describe('Notes of a lecture', () => {
+  const lecture = (markdown: string) => renderToStaticMarkup(<Notes markdown={markdown} onPage={() => {}} />);
+
+  it('turns page chips into buttons, one per reference, and leaves code alone', () => {
+    const html = lecture('정의 [p.3] 그리고 [p.4–5, p.8]\n\n`a[p.9]`');
+    expect(html).toContain('data-chip-page="3" data-chip-last="3"');
+    expect(html).toContain('>p.4–5</button>');
+    expect(html).toContain('data-chip-page="8"');
+    expect(html).not.toContain('[p.3]');
+    expect(html).toContain('<code>a[p.9]</code>');
+  });
+
+  it('folds an answer, even one with code in it, and keeps an unpaired sign', () => {
+    const html = lecture('질문? ‖`(time_t)-1` 반환‖ 끝\n\n홀로 ‖ 남은 표');
+    expect(html).toContain('답 보기');
+    expect(html).not.toContain('(time_t)-1');
+    expect(html).toContain('홀로 ‖ 남은 표');
+  });
+
+  it('marks the professor’s words and the cue table', () => {
+    const html = lecture('> 「교수님」 시험에 나온다\n\n| 단서 | 정리 |\n|---|---|\n| 왜? | 그래서 |');
+    expect(html).toContain('<blockquote class="note-remark">');
+    expect(html).toContain('<table class="note-cues">');
+  });
+
+  it('leaves chips and signs as text outside a lecture note', () => {
+    expect(render('본문 [p.3] ‖답‖')).toContain('본문 [p.3] ‖답‖');
+  });
+});

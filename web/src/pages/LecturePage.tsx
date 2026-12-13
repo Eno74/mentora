@@ -1133,7 +1133,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
                     ) : block.skipped ? (
                       <p className="muted">생략: {block.skipped}</p>
                     ) : (
-                      <Notes markdown={block.markdown} />
+                      <Notes
+                        markdown={block.markdown}
+                        onPage={(page) => dispatch({ type: 'open-page', page, inNote: true })}
+                      />
                     )}
                     <BlockRemarks remarks={pageRemarks(transcripts, id, block.from, block.to)} />
                   </div>

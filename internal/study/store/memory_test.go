@@ -58,7 +58,7 @@ func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
 	empty, _ := alice.CreateCourse(ctx, "Empty")
 	bobs, _ := bob.CreateCourse(ctx, "Bob's")
 	m := add(t, alice, stats.ID, "f1", "text")
-	note, err := alice.CreateLectureNote(ctx, m.ID, 1, "anthropic", "Use 반말.", func(tenant.DB, int64) (int64, error) { return 0, nil })
+	note, err := alice.CreateLectureNote(ctx, m.ID, 1, "anthropic", "Use 반말.", NoteFormatPages, func(tenant.DB, int64) (int64, error) { return 0, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

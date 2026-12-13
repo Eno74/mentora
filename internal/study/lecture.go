@@ -20,12 +20,14 @@ import (
 	"harness/internal/tenant"
 )
 
-// A lecture note is the whole of one lecture PDF as a study note, written page
-// by page (the owner's rules for it: every page, text inside pictures as text,
-// covered blanks restored, bold only where the original is bold, guessed
-// blanks highlighted). Every block of the note keeps the pages it was written
-// from, so the page can show the PDF and the note side by side and switch
-// between them at the same place.
+// A lecture note is the whole of one lecture PDF as a study note. Every block
+// of the note keeps the pages it was written from, so the page can show the
+// PDF and the note side by side and switch between them at the same place.
+// New versions are written by sections and explain the handout
+// (lecture_sections.go). Versions made before were written page by page
+// (store.NoteFormatPages: every page, text inside pictures as text, covered
+// blanks restored, bold only where the original is bold, guessed blanks
+// highlighted) and are resumed and retried that way.
 //
 // The PDF is read again for the note (extract.ReadLecture): bold, covered text
 // and pictures are not in the stored text a summary reads. It is read in parts
@@ -55,8 +57,9 @@ const (
 	noteImageBytes = 48 << 20 // bytes of those pictures
 )
 
-// LectureNote writes the note of one part of a lecture PDF. It has no tools:
-// the part's pages and pictures are in the first message.
+// LectureNote writes the note of one part of a lecture PDF page by page, for
+// a version of store.NoteFormatPages. It has no tools: the part's pages and
+// pictures are in the first message. Its name is also the job's.
 var LectureNote = agent.Kind{
 	Name: "lecture_note",
 	System: `You turn the pages of a lecture handout (slides exported to PDF) into a study note that a student reads instead of the handout.
@@ -135,7 +138,8 @@ type noteResult struct {
 }
 
 // StartLectureNote starts a new version of the lecture note of the user's PDF
-// or HWP material. Earlier versions stay as they are.
+// or HWP material, written by sections (lecture_sections.go). Earlier
+// versions stay as they are.
 func (s *Service) StartLectureNote(ctx context.Context, us *store.UserStore, materialID int64, provider string) (store.LectureNote, error) {
 	m, _, err := us.MaterialFile(ctx, materialID)
 	if err != nil {
@@ -152,7 +156,7 @@ func (s *Service) StartLectureNote(ctx context.Context, us *store.UserStore, mat
 	if err != nil {
 		return store.LectureNote{}, storeError(err)
 	}
-	note, err := us.CreateLectureNote(ctx, materialID, m.Pages, provider, rules, func(tx tenant.DB, noteID int64) (int64, error) {
+	note, err := us.CreateLectureNote(ctx, materialID, m.Pages, provider, rules, store.NoteFormatSections, func(tx tenant.DB, noteID int64) (int64, error) {
 		job, err := s.Queue.ForUser(us.UserID()).In(tx).Enqueue(ctx, LectureNote.Name, CourseSubject(m.CourseID),
 			JobInput{CourseID: m.CourseID, MaterialIDs: []int64{materialID}, Provider: provider, NoteID: noteID})
 		return job.ID, err
@@ -319,6 +323,15 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 	heading, _ := json.Marshal(map[string]any{"course": course.Name, "material": m.Name, "pages": note.Pages})
 	w := &noteWriter{s: s, job: job, us: us, note: note, pages: lecture.Pages, jm: jm, images: jm.info.Images(jm.model), heading: string(heading),
 		course: in.CourseID, origin: m.Name, out: JobOutput{Title: note.Title, Provider: in.Provider, Model: jm.model}}
+	sections := note.Format == store.NoteFormatSections
+	if sections {
+		if w.remarks, err = s.noteRemarks(ctx, us, m.ID); err != nil {
+			return nil, err
+		}
+		// A plan that does not read is no plan: the note goes on in parts of
+		// pages, as when the plan could not be written.
+		_ = json.Unmarshal([]byte(note.Outline), &w.plan)
+	}
 	if in.Page > 0 {
 		if err := w.retry(ctx, in.Page); err != nil {
 			return nil, failure(job, err)
@@ -326,8 +339,18 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 	}
 	if note.FinishedAt == 0 {
 		maxOutput := jm.maxOutput()
-		budget := min(partBudget(jm.info.ContextWindow(jm.model), maxOutput), notePartTokens)
-		for _, part := range planNote(lecture.Pages, note.PagesDone+1, budget, min(maxOutput/outputShare, noteOutputTokens), w.images) {
+		window := partBudget(jm.info.ContextWindow(jm.model), maxOutput)
+		budget, output := min(window, notePartTokens), min(maxOutput/outputShare, noteOutputTokens)
+		parts := planNote(lecture.Pages, note.PagesDone+1, budget, output, w.images)
+		if sections {
+			if note.Outline == "" {
+				if err := w.outline(ctx, min(window, noteOutlineTokens)); err != nil {
+					return nil, failure(job, err)
+				}
+			}
+			parts = planSections(lecture.Pages, w.plan.Sections, note.PagesDone+1, budget, output, w.images)
+		}
+		for _, part := range parts {
 			if err := w.write(ctx, part); err != nil {
 				return nil, failure(job, err)
 			}
@@ -386,6 +409,10 @@ type noteWriter struct {
 	course  int64  // the course a memory the model suggests is for
 	origin  string // the material's name, where such a memory comes from
 	out     JobOutput
+	// plan and remarks are for a note written by sections: the plan of its
+	// first run, and what the class transcripts say on the material's pages.
+	plan    notePlan
+	remarks []noteRemark
 	// spent is what the runs since the last save cost; the next save counts
 	// it, so a run whose answer was too long is in the note's tokens too.
 	spent     llm.Usage
@@ -406,7 +433,7 @@ func (w *noteWriter) write(ctx context.Context, part notePart) error {
 		}
 		return w.save(ctx, part, []store.NoteBlock{block}, title)
 	}
-	task, pictures := noteTask(w.note.Rules, w.pages, part, w.images)
+	task, pictures := w.task(part)
 	result, err := w.run(ctx, part, "", task, pictures)
 	if agent.TooLong(err) {
 		mid := (part.from + part.to) / 2
@@ -427,7 +454,7 @@ func (w *noteWriter) write(ctx context.Context, part notePart) error {
 // piece does not fit either becomes a failed block.
 func (w *noteWriter) pageNote(ctx context.Context, n int) (store.NoteBlock, string, error) {
 	part := notePart{n, n}
-	task, pictures := noteTask(w.note.Rules, w.pages, part, w.images)
+	task, pictures := w.task(part)
 	result, err := w.run(ctx, part, "", task, pictures)
 	if err == nil {
 		return pageBlock(n, []noteResult{result}, w.pages), result.Title, nil
@@ -475,11 +502,22 @@ func (w *noteWriter) pieces(ctx context.Context, n int, all []piece, lo, hi int)
 	return append(first, rest...), nil
 }
 
+// task writes the pages of part for a run of the note's format.
+func (w *noteWriter) task(part notePart) (string, []llm.Image) {
+	if w.note.Format == store.NoteFormatSections {
+		return w.sectionTask(part)
+	}
+	return noteTask(w.note.Rules, w.pages, part, w.images)
+}
+
 // run asks the model for the note of the pages of part, given as task; more
 // says what is special about this run. What the run cost is counted whether it
 // succeeds or not.
 func (w *noteWriter) run(ctx context.Context, part notePart, more, task string, pictures []llm.Image) (noteResult, error) {
-	k := LectureNote
+	k, check := LectureNote, checkNote
+	if w.note.Format == store.NoteFormatSections {
+		k, check = SectionNote, checkSectionNote
+	}
 	k.Limits.MaxTokens = min(k.Limits.MaxTokens, jobTokenLimit-w.out.InputTokens-w.out.OutputTokens)
 	if k.Limits.MaxTokens <= 0 {
 		return noteResult{}, &agent.StopError{Reason: agent.ReasonTokens}
@@ -488,7 +526,7 @@ func (w *noteWriter) run(ctx context.Context, part notePart, more, task string, 
 		Kind:   k,
 		Task:   fmt.Sprintf("%s\nThis run covers pages %d to %d of %d.%s\n\n%s", w.heading, part.from, part.to, len(w.pages), more, task),
 		Images: pictures,
-		Check:  func(raw json.RawMessage) error { return checkNote(raw, part.from, part.to) },
+		Check:  func(raw json.RawMessage) error { return check(raw, part.from, part.to) },
 	}))
 	if res != nil {
 		w.out.InputTokens += res.Usage.InputTokens
@@ -510,8 +548,12 @@ func (w *noteWriter) run(ctx context.Context, part notePart, more, task string, 
 	return result, nil
 }
 
-// save appends the blocks of the pages of part to the note.
+// save appends the blocks of the pages of part to the note, and with the
+// last page the last block its plan wrote, if any.
 func (w *noteWriter) save(ctx context.Context, part notePart, blocks []store.NoteBlock, title string) error {
+	if part.to == len(w.pages) && w.plan.Closing != "" {
+		blocks = append(blocks, store.NoteBlock{PageFrom: part.to, PageTo: part.to, Markdown: w.plan.Closing})
+	}
 	saved, err := w.us.AddNotePart(ctx, w.note.ID, part.from, store.NotePart{
 		JobID: w.job.ID, Title: cleanName(title, 200), Model: w.jm.model, Blocks: blocks,
 		PagesDone: part.to, InputTokens: w.spent.InputTokens, OutputTokens: w.spent.OutputTokens,
