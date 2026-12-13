@@ -78,6 +78,8 @@ type chatMessageView struct {
 	Error       string               `json:"error,omitempty"`
 	ReadPages   []int                `json:"read_pages"`
 	Cites       []int                `json:"cites"`
+	Refs        []chatRefView        `json:"refs"`      // excerpts of the course's other materials the model was given
+	RefCites    []chatRefView        `json:"ref_cites"` // those the answer cites
 	Model       string               `json:"model,omitempty"`
 	CreatedAt   int64                `json:"created_at"`
 	Attachments []chatAttachmentView `json:"attachments"`
@@ -85,7 +87,8 @@ type chatMessageView struct {
 
 func viewChatMessage(m store.ChatMessage) chatMessageView {
 	v := chatMessageView{ID: m.ID, SessionID: m.SessionID, Role: m.Role, Text: m.Text, Page: m.Page, Status: m.Status, Error: m.Error,
-		ReadPages: nonNilPages(m.ReadPages), Cites: nonNilPages(m.Cites), Model: m.Model, CreatedAt: m.CreatedAt, Attachments: []chatAttachmentView{}}
+		ReadPages: nonNilPages(m.ReadPages), Cites: nonNilPages(m.Cites), Refs: viewChatRefs(m.Refs), RefCites: viewChatRefs(m.RefCites),
+		Model: m.Model, CreatedAt: m.CreatedAt, Attachments: []chatAttachmentView{}}
 	for _, a := range m.Attachments {
 		v.Attachments = append(v.Attachments, chatAttachmentView{a.ID, a.Kind, a.Source, a.Page, a.Text, a.MediaType})
 	}
@@ -105,6 +108,23 @@ func nonNilPages(p []int) []int {
 		return []int{}
 	}
 	return p
+}
+
+// chatRefView is an excerpt of another material of the course: a citation
+// of it opens the material on that page.
+type chatRefView struct {
+	MaterialID int64  `json:"material_id"`
+	Name       string `json:"name"`
+	Page       int    `json:"page"`   // 0: a part of a text file, which has no pages
+	Source     string `json:"source"` // material (its text), note or transcript
+}
+
+func viewChatRefs(list []store.ChatRef) []chatRefView {
+	out := make([]chatRefView, len(list))
+	for i, r := range list {
+		out[i] = chatRefView{r.MaterialID, r.Name, r.Page, r.Source}
+	}
+	return out
 }
 
 // listChats lists the sessions of a material, its session tree, the one
@@ -281,11 +301,13 @@ func (s *Server) askChat(w http.ResponseWriter, r *http.Request, a account) {
 			MediaType string `json:"media_type"`
 			Data      []byte `json:"data"` // base64
 		} `json:"attachments"`
+		// Course: "과목 전체 참고", on unless false.
+		Course *bool `json:"course"`
 	}
 	if !readJSONUpTo(w, r, &in, maxChatBody) {
 		return
 	}
-	ask := study.ChatAsk{Text: in.Text, Provider: in.Provider, Page: in.Page}
+	ask := study.ChatAsk{Text: in.Text, Provider: in.Provider, Page: in.Page, Course: in.Course == nil || *in.Course}
 	for _, at := range in.Attachments {
 		ask.Attachments = append(ask.Attachments, study.ChatAttachmentInput{Kind: at.Kind, Source: at.Source, Page: at.Page, Text: at.Text, MediaType: at.MediaType, Data: at.Data})
 	}
@@ -306,12 +328,13 @@ func (s *Server) retryChat(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct {
 		Provider string `json:"provider"`
 		Page     int    `json:"page"`
+		Course   *bool  `json:"course"` // as in askChat
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
 	s.streamAnswer(w, r, a, func(out study.ChatStream) (store.ChatMessage, error) {
-		return s.svc.Reanswer(r.Context(), a.us, id, in.Provider, in.Page, out)
+		return s.svc.Reanswer(r.Context(), a.us, id, in.Provider, in.Page, in.Course == nil || *in.Course, out)
 	})
 }
 

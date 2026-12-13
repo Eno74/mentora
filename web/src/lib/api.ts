@@ -215,6 +215,8 @@ export interface AskBody {
   /** The page on screen. */
   page: number;
   attachments: DraftAttachment[];
+  /** "과목 전체 참고": excerpts of the course's other materials go with the question too. */
+  course: boolean;
 }
 
 export const api = {
@@ -420,8 +422,8 @@ export const api = {
   ask: (id: number, body: AskBody, onEvent: (event: ChatEvent) => void) =>
     stream(`/api/chats/${id}/messages`, body, onEvent),
   /** Answers the last question again, after its answer failed. */
-  retryChat: (id: number, provider: string, page: number, onEvent: (event: ChatEvent) => void) =>
-    stream(`/api/chats/${id}/retry`, { provider, page }, onEvent),
+  retryChat: (id: number, provider: string, page: number, course: boolean, onEvent: (event: ChatEvent) => void) =>
+    stream(`/api/chats/${id}/retry`, { provider, page, course }, onEvent),
   attachmentUrl: (id: number) => `/api/chat-attachments/${id}`,
 
   tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),

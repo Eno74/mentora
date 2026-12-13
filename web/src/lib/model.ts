@@ -895,9 +895,23 @@ export interface ChatMessage {
   read_pages: number[];
   /** The pages the answer cites, every one of them among read_pages. */
   cites: number[];
+  /** Excerpts of the course's other materials the model was given ("과목 전체 참고"). */
+  refs: ChatRef[];
+  /** The excerpts the answer cites ([#12 p.3]), every one of them among refs, in the order first cited. */
+  ref_cites: ChatRef[];
   model?: string;
   created_at: number;
   attachments: ChatAttachment[];
+}
+
+/** An excerpt of another material of the course, given with a question: a page of its text, its note or a transcript. */
+export interface ChatRef {
+  material_id: number;
+  /** The material's name when it was given. */
+  name: string;
+  /** 0: a part of a text file, which has no pages. */
+  page: number;
+  source: 'material' | 'note' | 'transcript';
 }
 
 /** A session with its conversation: what it inherits from the session it branched from, and its own. */

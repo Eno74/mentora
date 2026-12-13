@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chipLabel, citeMarkdown, layoutTree, splitLines } from './chat.ts';
+import { chipLabel, citeMarkdown, layoutTree, loadCourseScope, refHref, refLabel, splitLines } from './chat.ts';
 import type { ChatSession } from './model.ts';
 
 const session = (id: number, parent: number, extra: Partial<ChatSession> = {}): ChatSession => ({
@@ -55,6 +55,25 @@ describe('session tree layout', () => {
 describe('answers and attachments', () => {
   it('shows citation marks as pages', () => {
     expect(citeMarkdown('줄어든다 [p.5][p.12], [p. 3]')).toBe('줄어든다 (5쪽)(12쪽), (3쪽)');
+  });
+
+  it('shows citations of other materials by name, only those that were given', () => {
+    const refs = [
+      { material_id: 12, name: '3주차 스택.pdf', page: 5, source: 'material' as const },
+      { material_id: 4, name: '요약.md', page: 0, source: 'material' as const },
+    ];
+    expect(citeMarkdown('[p.2] 또 [#12 p.5], [#12, p. 5] [#4] [#12 p.6] [#9]', refs)).toBe(
+      '(2쪽) 또 (3주차 스택 p.5), (3주차 스택 p.5) (요약) (다른 자료 p.6) (다른 자료)',
+    );
+    expect(refs.map(refLabel)).toEqual(['3주차 스택 p.5', '요약']);
+    expect(refs.map(refHref)).toEqual(['#/materials/12/5', '#/materials/4']);
+  });
+
+  it('looks in the whole course unless turned off', () => {
+    const store = (value: string | null) => ({ getItem: () => value });
+    expect(loadCourseScope(store(null))).toBe(true);
+    expect(loadCourseScope(store('1'))).toBe(true);
+    expect(loadCourseScope(store('0'))).toBe(false);
   });
 
   it('labels a draft attachment briefly', () => {

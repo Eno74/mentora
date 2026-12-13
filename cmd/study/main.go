@@ -117,6 +117,7 @@ func run() error {
 	go func() { queueDone <- jobs.Run(ctx, svc.Handlers()) }()
 	go svc.RunLMSSchedule(ctx)
 	go svc.RunConversions(ctx)
+	go svc.RunSearchIndex(ctx)
 
 	// An upload may take minutes on a slow link, and its answer waits for the
 	// text extraction; the header timeout still stops idle connections.

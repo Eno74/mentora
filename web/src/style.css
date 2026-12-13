@@ -3993,6 +3993,46 @@ html.resizing * {
   border-radius: 999px;
 }
 
+/* "과목 전체 참고": a small pill that is the accent's colour while on. */
+.chat-scope {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.2rem;
+  min-height: 1.5rem;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chat-scope:hover {
+  color: var(--text);
+}
+
+.chat-scope[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+/* An excerpt of another material an answer cites: it opens that material in a new tab. */
+.chat-answer .button.chat-ref {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--accent-ink);
+}
+
+.chat-ref span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .chat-model {
   margin-left: auto;
   min-width: 0;

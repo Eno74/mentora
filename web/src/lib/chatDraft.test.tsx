@@ -20,6 +20,8 @@ const message = (id: number, role: ChatMessage['role'], text: string): ChatMessa
   status: 'done',
   read_pages: [],
   cites: [],
+  refs: [],
+  ref_cites: [],
   attachments: [],
   created_at: id,
 });
@@ -95,6 +97,7 @@ const chip = () => screen.queryByRole('button', { name: /첨부 빼기/ });
 
 beforeEach(() => {
   sessionStorage.clear();
+  localStorage.clear();
   vi.spyOn(api, 'chats').mockResolvedValue([]);
 });
 
@@ -155,7 +158,7 @@ describe('the tutor draft', () => {
 
     expect(ask).toHaveBeenCalledWith(
       5,
-      { text: '극한이 뭐야', provider: 'openai', page: 1, attachments: [quote] },
+      { text: '극한이 뭐야', provider: 'openai', page: 1, attachments: [quote], course: true },
       expect.any(Function),
     );
     expect(box().value).toBe('');
@@ -264,6 +267,54 @@ describe('the tutor draft', () => {
     await act(async () => {});
     expect(screen.getByRole('heading', { name: '새 대화' })).not.toBeNull();
     expect(box().value).toBe('새로 묻기');
+  });
+});
+
+describe('과목 전체 참고', () => {
+  const scope = () => screen.getByRole('button', { name: '과목 전체 참고' });
+
+  it('is on at first, and turned off it stays off for every material and goes with the question', async () => {
+    vi.spyOn(api, 'createChat').mockResolvedValue(session(5, '새 대화'));
+    const ask = vi.spyOn(api, 'ask').mockResolvedValue(undefined);
+    const first = render(<Lecture materialId={7} />);
+    expect(scope().getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(scope());
+    expect(scope().getAttribute('aria-pressed')).toBe('false');
+    first.unmount();
+
+    render(<Lecture materialId={8} />);
+    expect(scope().getAttribute('aria-pressed')).toBe('false');
+    type('스택이 뭐야');
+    await act(async () => {
+      fireEvent.keyDown(box(), { key: 'Enter' });
+    });
+    expect(ask).toHaveBeenCalledWith(5, expect.objectContaining({ course: false }), expect.any(Function));
+  });
+
+  it('shows the excerpts an answer cites as chips that open the material on that page in a new tab', async () => {
+    const ref = { material_id: 12, name: '3주차 스택.pdf', page: 5, source: 'note' as const };
+    const answer: ChatMessage = {
+      ...message(21, 'assistant', `LIFO다 [p.1]. 지난주에도 나왔다 [#12 p.5]. [#99 p.2]`),
+      cites: [1],
+      refs: [ref, { ...ref, page: 6 }],
+      ref_cites: [ref],
+    };
+    vi.mocked(api.chats).mockResolvedValue([session(2, '스택')]);
+    vi.spyOn(api, 'chat').mockResolvedValue({
+      session: session(2, '스택'),
+      inherited: [],
+      messages: [message(20, 'user', '스택이 뭐야'), answer],
+    });
+    render(<Lecture materialId={7} />);
+    await act(async () => {});
+
+    const chip = screen.getByRole('link', { name: '3주차 스택 p.5' });
+    expect(chip.getAttribute('href')).toBe('#/materials/12/5');
+    expect(chip.getAttribute('target')).toBe('_blank');
+    expect(chip.getAttribute('title')).toContain('정리 노트 5쪽');
+    expect(screen.queryByRole('link', { name: '3주차 스택 p.6' })).toBeNull();
+    expect(screen.getByText(/지난주에도 나왔다 \(3주차 스택 p\.5\)\. \(다른 자료 p\.2\)/)).not.toBeNull();
+    expect(screen.getByRole('button', { name: '근거 · 원문 1쪽' })).not.toBeNull();
   });
 });
 

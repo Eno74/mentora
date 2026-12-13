@@ -218,12 +218,21 @@ func chatAnswer(req llm.Request) *llm.Response {
 		line, _, _ := strings.Cut(strings.TrimSpace(pages[page]), "\n")
 		fmt.Fprintf(&b, "%s쪽 첫 줄: %s [p.%s]\n\n", page, line, page)
 	}
+	// "과목 전체 참고": the first line of each excerpt of another material, cited.
+	if excerpts := devExcerpt.FindAllStringSubmatch(req.System, -1); excerpts != nil {
+		for _, m := range excerpts {
+			line, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(m[2]), "…\n"), "\n")
+			fmt.Fprintf(&b, "- 다른 자료: %s %s\n", line, m[1])
+		}
+		b.WriteString("\n")
+	}
 	fmt.Fprintf(&b, "앞선 대화 %d개, 그림 %d개를 받았습니다. 받지 않은 쪽 인용은 버튼이 되지 않습니다 [p.9999].", len(req.Messages)-1, len(last.Images))
 	return fake.Reply(b.String())
 }
 
 var (
 	devChatPage = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n=== end of page \d+ ===`)
+	devExcerpt  = regexp.MustCompile(`(?s)=== excerpt (\[#\d+(?: p\.\d+)?\]): [^\n]*===\n(.*?)\n=== end of excerpt ===`)
 	devPage     = regexp.MustCompile(`(?s)=== page (\d+) ===\n(.*?)\n=== end of page \d+ ===`)
 	devCovered  = regexp.MustCompile(`\[\[covered: ([^\]]*)\]\]`)
 )

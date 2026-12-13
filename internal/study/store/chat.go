@@ -48,17 +48,29 @@ type ChatMessage struct {
 	SessionID    int64
 	Role         string // user or assistant
 	Text         string
-	Page         int    // a question: the page on screen when it was asked
-	Status       string // done, stopped or failed
-	Error        string // a failed answer: the reason code
-	ReadPages    []int  // an answer: the pages of the material the model was given
-	Cites        []int  // an answer: the pages it cites, every one in ReadPages
+	Page         int       // a question: the page on screen when it was asked
+	Status       string    // done, stopped or failed
+	Error        string    // a failed answer: the reason code
+	ReadPages    []int     // an answer: the pages of the material the model was given
+	Cites        []int     // an answer: the pages it cites, every one in ReadPages
+	Refs         []ChatRef // an answer: the excerpts of the course's other materials it was given
+	RefCites     []ChatRef // an answer: the excerpts it cites, every one in Refs
 	Provider     string
 	Model        string
 	InputTokens  int
 	OutputTokens int
 	CreatedAt    int64
 	Attachments  []ChatAttachment
+}
+
+// ChatRef is an excerpt of another material of the course given with a
+// question: a page of its text, of its lecture note or of what a transcript
+// says on it.
+type ChatRef struct {
+	MaterialID int64  `json:"material_id"`
+	Name       string `json:"name"`   // the material's name when it was given
+	Page       int    `json:"page"`   // 0: a piece of a text file, which has no pages
+	Source     string `json:"source"` // material, note or transcript (SearchMaterial, ...)
 }
 
 // ChatAttachment is what a question was asked about.
@@ -230,7 +242,7 @@ func (u *UserStore) ChatSessions(ctx context.Context, materialID int64) ([]ChatS
 	return out, rows.Err()
 }
 
-const chatMessageColumns = `id, session_id, role, text, page, status, error, read_pages, cites, provider, model, input_tokens, output_tokens, created_at`
+const chatMessageColumns = `id, session_id, role, text, page, status, error, read_pages, cites, refs, ref_cites, provider, model, input_tokens, output_tokens, created_at`
 
 // chatMessages returns the messages of a session up to and with upTo, in
 // order, with their attachments; data says whether pictures come with their bytes.
@@ -243,14 +255,16 @@ func chatMessages(ctx context.Context, db tenant.DB, sessionID, upTo int64, data
 	index := map[int64]int{}
 	for rows.Next() {
 		var m ChatMessage
-		var read, cites string
-		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Text, &m.Page, &m.Status, &m.Error, &read, &cites, &m.Provider, &m.Model,
+		var read, cites, refs, refCites string
+		if err := rows.Scan(&m.ID, &m.SessionID, &m.Role, &m.Text, &m.Page, &m.Status, &m.Error, &read, &cites, &refs, &refCites, &m.Provider, &m.Model,
 			&m.InputTokens, &m.OutputTokens, &m.CreatedAt); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(read), &m.ReadPages)
 		_ = json.Unmarshal([]byte(cites), &m.Cites)
+		_ = json.Unmarshal([]byte(refs), &m.Refs)
+		_ = json.Unmarshal([]byte(refCites), &m.RefCites)
 		index[m.ID] = len(out)
 		out = append(out, m)
 	}
@@ -367,15 +381,17 @@ func (u *UserStore) AddChatMessage(ctx context.Context, sessionID int64, m ChatM
 		}
 		read, _ := json.Marshal(nonNil(m.ReadPages))
 		cites, _ := json.Marshal(nonNil(m.Cites))
+		refs, _ := json.Marshal(nonNilRefs(m.Refs))
+		refCites, _ := json.Marshal(nonNilRefs(m.RefCites))
 		status := m.Status
 		if status == "" {
 			status = "done"
 		}
 		t := now()
 		var id int64
-		if err := tx.QueryRow(ctx, `INSERT INTO chat_messages (user_id, session_id, role, text, page, status, error, read_pages, cites, provider, model, input_tokens, output_tokens, created_at)
-			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) RETURNING id`,
-			sessionID, m.Role, m.Text, m.Page, status, m.Error, string(read), string(cites), m.Provider, m.Model, m.InputTokens, m.OutputTokens, t).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO chat_messages (user_id, session_id, role, text, page, status, error, read_pages, cites, refs, ref_cites, provider, model, input_tokens, output_tokens, created_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING id`,
+			sessionID, m.Role, m.Text, m.Page, status, m.Error, string(read), string(cites), string(refs), string(refCites), m.Provider, m.Model, m.InputTokens, m.OutputTokens, t).Scan(&id); err != nil {
 			return err
 		}
 		for _, a := range m.Attachments {
@@ -408,6 +424,13 @@ func nonNil(pages []int) []int {
 		return []int{}
 	}
 	return pages
+}
+
+func nonNilRefs(refs []ChatRef) []ChatRef {
+	if refs == nil {
+		return []ChatRef{}
+	}
+	return refs
 }
 
 // DropFailedAnswer deletes the last message of one of the user's sessions if
