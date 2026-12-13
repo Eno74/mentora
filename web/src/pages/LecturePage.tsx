@@ -13,7 +13,7 @@ import { api } from '../lib/api.ts';
 import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
 import { useChatDraft } from '../lib/chatDraft.ts';
-import { MAX_QUOTE } from '../lib/chat.ts';
+import { MAX_DRAFTS, MAX_QUOTE } from '../lib/chat.ts';
 import {
   blockAtLine,
   blocksOfPage,
@@ -100,8 +100,6 @@ const PLACE_SAVE_MS = 3000;
 /** Steps of the arrow keys on a bar, in pixels (with Shift: the big step). */
 const KEY_STEP = 24;
 const KEY_STEP_BIG = 96;
-/** A question carries at most this many attachments (the server's limit). */
-const MAX_DRAFTS = 4;
 
 /**
  * A selection or a cut-out region that can be asked about. Its "질문하기" button stays beside it, also while it is

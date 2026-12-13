@@ -3888,6 +3888,99 @@ html.resizing * {
   font-size: 0.8125rem;
 }
 
+/* A question with its small buttons under it, both on the right. */
+.chat-turn-question {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+/* The small buttons under a message (copy, reply, rewrite, answer again, branch). With a mouse they show under the
+   pointer or the focus, and always on the last message; on a touch screen always. Hidden ones keep their room, so
+   nothing moves when they show. */
+.chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  margin-top: 0.2rem;
+}
+
+.chat-answer .chat-actions {
+  margin-left: -0.4rem;
+}
+
+.chat-turn-question .chat-actions {
+  margin-right: -0.4rem;
+}
+
+.icon-button.chat-action {
+  width: 1.875rem;
+  height: 1.875rem;
+  color: var(--muted);
+}
+
+.icon-button.chat-action:disabled {
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-turn:not(.chat-turn-last) .chat-actions {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
+
+  .chat-turn:hover .chat-actions,
+  .chat-turn:focus-within .chat-actions {
+    opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .icon-button.chat-action {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+}
+
+/* The last question rewritten in its place: its bubble widens to a box with cancel and save under it. */
+.chat-question.chat-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  width: 100%;
+  max-width: 100%;
+}
+
+.chat-edit textarea {
+  width: 100%;
+  min-height: 0;
+  max-height: calc(10 * 1.5em + 1rem);
+  margin: 0;
+  padding: 0.4rem 0.55rem;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.5;
+  resize: none;
+}
+
+.chat-edit-note {
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.chat-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
 .chat-inherited {
   display: flex;
   flex-direction: column;

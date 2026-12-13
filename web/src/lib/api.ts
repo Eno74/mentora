@@ -419,6 +419,12 @@ export const api = {
   branchChat: (id: number, messageId: number) =>
     json<ChatSession>('POST', `/api/chats/${id}/branch`, { message_id: messageId }),
   stopChat: (id: number) => send<void>('POST', `/api/chats/${id}/stop`),
+  /**
+   * Asks the last question of a session again in a new session beside the old answer, rewritten when `text` is given.
+   * The new session has the question unanswered; retryChat answers it.
+   */
+  reaskChat: (id: number, messageId: number, text?: string) =>
+    json<ChatSession>('POST', `/api/chats/${id}/reask`, { message_id: messageId, text }),
   ask: (id: number, body: AskBody, onEvent: (event: ChatEvent) => void) =>
     stream(`/api/chats/${id}/messages`, body, onEvent),
   /** Answers the last question again, after its answer failed. */

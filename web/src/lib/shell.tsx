@@ -181,6 +181,14 @@ const glyphs = {
   upload: <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 13.5v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2" />,
   region: <path d="M3.5 6.5v-3h3M13.5 3.5h3v3M16.5 13.5v3h-3M6.5 16.5h-3v-3M9 3.5h2M9 16.5h2M3.5 9v2M16.5 9v2" />,
   pencil: <path d="M12.5 4.5l3 3M4 16l1-4L13.5 3.5a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2L8 15z" />,
+  copy: (
+    <>
+      <rect x="7" y="7" width="9.5" height="9.5" rx="2" />
+      <path d="M13 7V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v6.5A1.5 1.5 0 0 0 5 13h2" />
+    </>
+  ),
+  reply: <path d="M8 5.5 3.5 10 8 14.5M3.5 10H12a4.5 4.5 0 0 1 4.5 4.5V16" />,
+  retry: <path d="M16.5 10a6.5 6.5 0 1 1-6.5-6.5c1.8 0 3.5.7 4.75 2l1.75 1.7M16.5 3.5v3.7h-3.7" />,
   /** A branch of a conversation, like a fork of a repository. */
   fork: (
     <>

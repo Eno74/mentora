@@ -37,6 +37,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/chats/{id}/retry", s.authed(s.retryChat))
 	mux.HandleFunc("POST /api/chats/{id}/stop", s.authed(s.stopChat))
 	mux.HandleFunc("POST /api/chats/{id}/branch", s.authed(s.branchChat))
+	mux.HandleFunc("POST /api/chats/{id}/reask", s.authed(s.reaskChat))
 	mux.HandleFunc("GET /api/chat-attachments/{id}", s.authed(s.chatAttachment))
 }
 
@@ -260,6 +261,29 @@ func (s *Server) branchChat(w http.ResponseWriter, r *http.Request, a account) {
 	c, err := s.svc.BranchChat(r.Context(), a.us, id, in.MessageID)
 	if err != nil {
 		fail(w, "branch chat", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, viewChatSession(c))
+}
+
+// reaskChat asks the last question of a session again in a new session, as
+// it was or rewritten (text), keeping the session as it is. The new session
+// comes back with the question unanswered; its retry answers it.
+func (s *Server) reaskChat(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		MessageID int64   `json:"message_id"`
+		Text      *string `json:"text"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	c, err := s.svc.ReaskChat(r.Context(), a.us, id, in.MessageID, in.Text)
+	if err != nil {
+		fail(w, "reask chat", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewChatSession(c))

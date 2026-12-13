@@ -214,3 +214,21 @@ export function chipLabel(a: DraftAttachment): string {
 
 /** Selected text is cut to what the server takes for one attachment. */
 export const MAX_QUOTE = 4000;
+
+/** A question carries at most this many attachments (the server's limit). */
+export const MAX_DRAFTS = 4;
+
+/**
+ * A whole message quoted in the next question ("답장"): its text, cut to what the server takes for a quote, with an
+ * ellipsis where it was cut. Null for a message with no text.
+ */
+export function replyDraft(text: string): DraftAttachment | null {
+  const quote = text.trim();
+  if (quote === '') return null;
+  return {
+    kind: 'text',
+    source: 'chat',
+    page: 0,
+    text: quote.length > MAX_QUOTE ? `${quote.slice(0, MAX_QUOTE - 1)}…` : quote,
+  };
+}
