@@ -16,6 +16,8 @@ const layers: object[] = [];
 /** The press landed outside `box`. A modal dialog takes the presses on its backdrop itself, outside its own box. */
 function outside(box: HTMLElement, event: MouseEvent): boolean {
   const target = event.target as Node | null;
+  // A control floating over popups (the lecture's "질문하기") acts on the popup under it.
+  if (target instanceof Element && target.closest('[data-over-popups]')) return false;
   if (target === null || !box.contains(target)) return true;
   if (target !== box) return false;
   const r = box.getBoundingClientRect();

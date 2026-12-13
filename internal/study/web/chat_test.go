@@ -209,6 +209,32 @@ func TestChatStreamsAnAnswerFromThePagesAndCitesOnlyPagesItRead(t *testing.T) {
 	}
 }
 
+func TestChatQuestionMayQuoteTheConversation(t *testing.T) {
+	c := newChatEnv(t)
+	c.model.answers = []string{"It is the value f(x) comes near.", "Because the limit looks only near a."}
+	s := c.session(c.alice, 1)
+	readStream(t, c.alice.ask(s.ID, map[string]any{"text": "극한이 뭐야?"}))
+
+	quote := map[string]any{"kind": "text", "source": "chat", "page": 0, "text": "the value f(x) comes near"}
+	refused(t, "quote of a page", c.alice.ask(s.ID, map[string]any{"text": "x", "attachments": []any{
+		map[string]any{"kind": "text", "source": "chat", "page": 1, "text": "y"}}}), http.StatusBadRequest, "invalid_attachment")
+	refused(t, "picture of the conversation", c.alice.ask(s.ID, map[string]any{"text": "x", "attachments": []any{
+		map[string]any{"kind": "image", "source": "chat", "page": 0, "media_type": "image/png", "data": pngPicture(t)}}}),
+		http.StatusBadRequest, "invalid_attachment")
+
+	got := readStream(t, c.alice.ask(s.ID, map[string]any{"text": "왜?", "attachments": []any{quote}}))
+	if got.answer == nil || got.answer.Status != "done" {
+		t.Fatalf("answer: %+v", got)
+	}
+	if q := c.model.last().Messages; !strings.Contains(q[len(q)-1].Text, "selected in an earlier message of this conversation:]\n<<<\nthe value f(x) comes near\n>>>") {
+		t.Errorf("the question as sent: %q", q[len(q)-1].Text)
+	}
+	saved := c.alice.chat(s.ID).Messages
+	if a := saved[len(saved)-2].Attachments; len(a) != 1 || a[0].Source != "chat" || a[0].Page != 0 || a[0].Text != "the value f(x) comes near" {
+		t.Errorf("saved quote: %+v", a)
+	}
+}
+
 func pngPicture(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer

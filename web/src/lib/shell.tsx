@@ -164,6 +164,15 @@ const glyphs = {
   stop: <rect x="6" y="6" width="8" height="8" rx="1.5" />,
   upload: <path d="M10 13V3.5M6 7.5l4-4 4 4M3.5 13.5v2a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-2" />,
   region: <path d="M3.5 6.5v-3h3M13.5 3.5h3v3M16.5 13.5v3h-3M6.5 16.5h-3v-3M9 3.5h2M9 16.5h2M3.5 9v2M16.5 9v2" />,
+  /** A branch of a conversation, like a fork of a repository. */
+  fork: (
+    <>
+      <circle cx="6" cy="4.5" r="1.75" />
+      <circle cx="14" cy="4.5" r="1.75" />
+      <circle cx="10" cy="15.5" r="1.75" />
+      <path d="M6 6.25v1.25a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V6.25M10 9.5v4.25" />
+    </>
+  ),
 };
 
 export type GlyphName = keyof typeof glyphs;

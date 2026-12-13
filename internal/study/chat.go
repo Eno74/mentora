@@ -75,10 +75,11 @@ type ChatAsk struct {
 	Attachments []ChatAttachmentInput
 }
 
-// ChatAttachmentInput is text selected or a picture cut out of a page.
+// ChatAttachmentInput is text selected or a picture cut out of a page, or
+// text quoted from the conversation.
 type ChatAttachmentInput struct {
 	Kind      string // text or image
-	Source    string // pdf, note or transcript
+	Source    string // pdf, note, transcript or chat (the conversation; text, page 0)
 	Page      int
 	Text      string
 	MediaType string
@@ -348,12 +349,16 @@ func chatQuestion(in ChatAsk, m store.Material) (store.ChatMessage, error) {
 			return store.ChatMessage{}, problem(http.StatusBadRequest, "invalid_attachment", format, args...)
 		}
 		switch a.Source {
-		case "pdf", "note", "transcript":
+		case "pdf", "note", "transcript", "chat":
 		default:
-			return bad("An attachment comes from the PDF, the note or a transcript.")
+			return bad("An attachment comes from the PDF, the note, a transcript or the conversation.")
 		}
-		// A transcript is not paged by the material; 0 says so.
-		if a.Page < 0 || a.Page > pages || (a.Page == 0 && a.Source != "transcript") {
+		// A transcript is not paged by the material; 0 says so. A quote of the
+		// conversation is text, of no page.
+		if a.Source == "chat" && (a.Kind != "text" || a.Page != 0) {
+			return bad("A quote of the conversation is text of no page.")
+		}
+		if a.Page < 0 || a.Page > pages || (a.Page == 0 && a.Source != "transcript" && a.Source != "chat") {
 			return bad("The material has no such page.")
 		}
 		stored := store.ChatAttachment{Kind: a.Kind, Source: a.Source, Page: a.Page}
@@ -603,7 +608,8 @@ func chatTask(turns []llm.Message) string {
 	return b.String()
 }
 
-var sourceNames = map[string]string{"pdf": "the original PDF", "note": "the lecture note", "transcript": "the class transcript"}
+var sourceNames = map[string]string{"pdf": "the original PDF", "note": "the lecture note", "transcript": "the class transcript",
+	"chat": "an earlier message of this conversation"}
 
 func chatTurn(m store.ChatMessage, images bool) (llm.Message, bool) {
 	if m.Role == "assistant" {

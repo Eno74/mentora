@@ -79,7 +79,12 @@ export function splitLines(buffer: string): [string[], string] {
   return [parts.filter((line) => line.trim() !== ''), rest];
 }
 
-const sources: Record<ChatSource, string> = { pdf: '원문 PDF', note: '정리 노트', transcript: '녹취' };
+const sources: Record<ChatSource, string> = {
+  pdf: '원문 PDF',
+  note: '정리 노트',
+  transcript: '녹취',
+  chat: '대화 인용',
+};
 
 /** Where an attachment comes from: "원문 PDF · 5쪽". */
 export function sourceLabel(a: Pick<ChatAttachment, 'source' | 'page'>): string {
