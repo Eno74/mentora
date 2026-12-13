@@ -13,6 +13,7 @@ import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
 import { MAX_QUOTE } from '../lib/chat.ts';
 import {
+  blockAtLine,
   blocksOfPage,
   initialLecture,
   type LectureAction,
@@ -20,9 +21,11 @@ import {
   lectureReducer,
   type NotePlace,
   pageLabel,
+  readingLine,
   scrollsPane,
   type View,
 } from '../lib/lecture.ts';
+import type { MenuItem } from '../lib/Menu.tsx';
 import { dateTime, failureText, modelText, pdfReasonText, problemText, statusText } from '../lib/messages.ts';
 import {
   type ChatSource,
@@ -37,7 +40,6 @@ import {
   type StoredKey,
   type Transcript,
 } from '../lib/model.ts';
-import type { MenuItem } from '../lib/Menu.tsx';
 import { Notes } from '../lib/Notes.tsx';
 import { PdfView, type Region, type RegionMark } from '../lib/PdfView.tsx';
 import { Dialog } from '../lib/popup.tsx';
@@ -57,9 +59,9 @@ import {
   saveShare,
   splitAt,
 } from '../lib/resize.ts';
+import { PanelBody, type PanelTab, type PanelTabInfo, SidePanel } from '../lib/SidePanel.tsx';
 import { Splitter } from '../lib/Splitter.tsx';
 import { Glyph, ShellCourse, SidebarFold } from '../lib/shell.tsx';
-import { PanelBody, type PanelTab, type PanelTabInfo, SidePanel } from '../lib/SidePanel.tsx';
 import { classPages, classPagesText, isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
 
@@ -507,21 +509,26 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     return () => observer.disconnect();
   }, [loaded]);
 
-  // The paragraph at the top of the note pane. A block's first paragraph starts at the block, with its page label.
+  // The paragraph at the top of the note pane (a block's first paragraph starts at the block, with its page label),
+  // and the block on the reading line, which the PDF follows.
   const onNoteScroll = () => {
     const box = notePane.current;
     if (!box || blocks.length === 0) return;
     const line = box.scrollTop + 8;
+    const elements = [...box.querySelectorAll<HTMLElement>('[data-block]')];
+    const tops = elements.map((el) => offsetIn(box, el));
     let place: NotePlace = { block: 0, paragraph: 0 };
-    for (const block of box.querySelectorAll<HTMLElement>('[data-block]')) {
-      if (offsetIn(box, block) > line) break;
+    elements.forEach((block, i) => {
+      if ((tops[i] ?? line + 1) > line) return;
       const index = Number(block.dataset.block);
       place = { block: index, paragraph: 0 };
       paragraphs(box, index).forEach((p, paragraph) => {
         if (paragraph > 0 && offsetIn(box, p) <= line) place = { block: index, paragraph };
       });
-    }
-    dispatch({ type: 'note-scrolled', place });
+    });
+    const at = blockAtLine(tops, readingLine(box.scrollTop, box.clientHeight, box.scrollHeight));
+    const reading = Number(elements[at]?.dataset.block ?? 0);
+    dispatch({ type: 'note-scrolled', place, reading });
   };
 
   if (material === null) {

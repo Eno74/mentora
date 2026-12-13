@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  blockAtLine,
   blockForPage,
   blocksOfPage,
   initialLecture,
@@ -7,6 +8,7 @@ import {
   type LectureState,
   lectureReducer,
   pageLabel,
+  readingLine,
 } from './lecture.ts';
 import type { NoteBlock } from './model.ts';
 
@@ -57,7 +59,7 @@ describe('switching between the PDF and the note', () => {
     const state = run(
       false,
       { type: 'switch', to: 'note' },
-      { type: 'note-scrolled', place: { block: 5, paragraph: 0 } },
+      { type: 'note-scrolled', place: { block: 5, paragraph: 0 }, reading: 5 },
       { type: 'switch', to: 'pdf' },
     );
     expect(state.view).toBe('pdf');
@@ -70,7 +72,7 @@ describe('switching between the PDF and the note', () => {
       false,
       { type: 'pdf-scrolled', page: 5 },
       { type: 'switch', to: 'note' },
-      { type: 'note-scrolled', place: { block: 4, paragraph: 2 } },
+      { type: 'note-scrolled', place: { block: 4, paragraph: 2 }, reading: 4 },
       { type: 'switch', to: 'pdf' },
       { type: 'switch', to: 'note' },
     );
@@ -83,7 +85,7 @@ describe('switching between the PDF and the note', () => {
       false,
       { type: 'pdf-scrolled', page: 4 },
       { type: 'switch', to: 'note' },
-      { type: 'note-scrolled', place: { block: 2, paragraph: 1 } },
+      { type: 'note-scrolled', place: { block: 2, paragraph: 1 }, reading: 2 },
       { type: 'switch', to: 'pdf' },
     );
     expect(state.page).toBe(4);
@@ -93,7 +95,7 @@ describe('switching between the PDF and the note', () => {
     const state = run(
       false,
       { type: 'switch', to: 'note' },
-      { type: 'note-scrolled', place: { block: 4, paragraph: 2 } },
+      { type: 'note-scrolled', place: { block: 4, paragraph: 2 }, reading: 4 },
       { type: 'switch', to: 'pdf' },
       { type: 'pdf-scrolled', page: 2 },
       { type: 'switch', to: 'note' },
@@ -115,19 +117,81 @@ describe('side by side', () => {
   });
 
   it('moves the PDF along with the note while the note leads, and only when the page changes', () => {
-    let state = run(true, { type: 'lead', view: 'note' }, { type: 'note-scrolled', place: { block: 2, paragraph: 0 } });
+    let state = run(
+      true,
+      { type: 'lead', view: 'note' },
+      { type: 'note-scrolled', place: { block: 2, paragraph: 0 }, reading: 2 },
+    );
     expect(state.page).toBe(3);
     expect(state.scroll?.pane).toBe('pdf');
     const seq = state.scroll?.seq;
-    state = lectureReducer(blocks, true, state, { type: 'note-scrolled', place: { block: 2, paragraph: 1 } });
+    state = lectureReducer(blocks, true, state, {
+      type: 'note-scrolled',
+      place: { block: 2, paragraph: 1 },
+      reading: 2,
+    });
     expect(state.page).toBe(3);
     expect(state.scroll?.seq).toBe(seq);
+  });
+
+  it('moves the PDF to the block on the reading line, not the one at the top of the note', () => {
+    const state = run(
+      true,
+      { type: 'lead', view: 'note' },
+      { type: 'note-scrolled', place: { block: 2, paragraph: 1 }, reading: 4 },
+    );
+    expect(state.place).toEqual({ block: 2, paragraph: 1 });
+    expect(state.page).toBe(5);
+    expect(state.scroll?.pane).toBe('pdf');
   });
 
   it('does not move the other side while it is not following', () => {
     const state = run(false, { type: 'pdf-scrolled', page: 6 });
     expect(state.place).toBeNull();
     expect(state.scroll).toBeNull();
+  });
+});
+
+describe('the block being read in the note', () => {
+  const height = 400;
+  /** The block read at `scrollTop`, for blocks starting at `tops` in a note `scrollHeight` long. */
+  const read = (tops: number[], scrollHeight: number, scrollTop: number) =>
+    blockAtLine(tops, readingLine(scrollTop, height, scrollHeight));
+  /** Every block read while the note is scrolled from its top to its bottom a pixel at a time, in order. */
+  const sweep = (tops: number[], scrollHeight: number) => {
+    const seen: number[] = [];
+    for (let top = 0; top <= Math.max(0, scrollHeight - height); top++) {
+      const block = read(tops, scrollHeight, top);
+      if (seen.at(-1) !== block) seen.push(block);
+    }
+    return seen;
+  };
+
+  it('takes the block three quarters down the pane, away from the ends', () => {
+    const tops = [0, 500, 1000, 1500, 2000];
+    expect(read(tops, 2500, 1000)).toBe(2);
+    // Block 2 still fills the top of the pane; block 3 has reached the line.
+    expect(read(tops, 2500, 1250)).toBe(3);
+  });
+
+  it('reads the first block at the top even when it is shorter than the pane', () => {
+    const tops = [0, 100, 200, 300, 1000];
+    expect(read(tops, 2000, 0)).toBe(0);
+    expect(sweep(tops, 2000)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('reads the last block at the bottom even when it is shorter than the pane', () => {
+    const tops = [0, 1000, 1900, 1950];
+    expect(read(tops, 2000, 1400)).toBe(1);
+    expect(read(tops, 2000, 1600)).toBe(3);
+    // A browser stops a fraction of a pixel short of the end.
+    expect(read(tops, 2000, 1599.6)).toBe(3);
+    expect(sweep(tops, 2000)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('passes every block when the whole note is about as long as the pane', () => {
+    expect(sweep([0, 150, 300, 450], 500)).toEqual([0, 1, 2, 3]);
+    expect(read([0, 100, 200], 300, 0)).toBe(0);
   });
 });
 
@@ -142,6 +206,9 @@ describe('opening where the lecture was left', () => {
       block: 2,
       paragraph: 0,
     });
-    expect(run(false, { type: 'restore', page: 6, place: null, view: 'pdf' }).place).toEqual({ block: 5, paragraph: 0 });
+    expect(run(false, { type: 'restore', page: 6, place: null, view: 'pdf' }).place).toEqual({
+      block: 5,
+      paragraph: 0,
+    });
   });
 });

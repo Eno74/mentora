@@ -27,6 +27,40 @@ export function pageLabel(block: NoteBlock): string {
   return block.from === block.to ? `${block.from}쪽` : `${block.from}–${block.to}쪽`;
 }
 
+/**
+ * How far down the note pane, as a fraction of its height, the line is that says which block is being read while the
+ * note leads side by side (the PDF shows that block's page).
+ */
+export const NOTE_READ_LINE = 0.75;
+
+/**
+ * Where the reading line of a scrolling pane is, in the pane's scroll coordinates: `at` of the pane's height below its
+ * top, except that it slides up to the very top of the content as the pane is scrolled to its top and down to the very
+ * bottom as it is scrolled to its bottom. So the first and the last blocks are read too, even when they are shorter
+ * than the part of the pane above or below the line, and every block between is passed by the line once.
+ */
+export function readingLine(scrollTop: number, height: number, scrollHeight: number, at = NOTE_READ_LINE): number {
+  const end = Math.max(0, scrollHeight - height);
+  // Browsers stop a fraction of a pixel short of the end.
+  const top = end - scrollTop < 1 ? end : Math.max(0, scrollTop);
+  const ramp = Math.min(height, end);
+  if (ramp === 0) return top;
+  const head = at * ramp;
+  const tail = (1 - at) * ramp;
+  if (top < head) return top + (top / head) * at * height;
+  if (top > end - tail) return top + height - ((end - top) / tail) * (1 - at) * height;
+  return top + at * height;
+}
+
+/** The block under `line`: the last whose top (in the same coordinates, in order) is on or above it; 0 for none. */
+export function blockAtLine(tops: readonly number[], line: number): number {
+  let block = 0;
+  tops.forEach((top, i) => {
+    if (top <= line) block = i;
+  });
+  return block;
+}
+
 /** Every block that holds `page`, for showing which part of the note belongs to the PDF page on screen. */
 export function blocksOfPage(blocks: readonly NoteBlock[], page: number): number[] {
   return blocks.flatMap((b, i) => (b.from <= page && page <= b.to ? [i] : []));
@@ -53,8 +87,11 @@ export function scrollsPane(state: LectureState, pane: View): boolean {
 export type LectureAction =
   /** The PDF was scrolled to a page by the reader. */
   | { type: 'pdf-scrolled'; page: number }
-  /** The note was scrolled to a paragraph by the reader. */
-  | { type: 'note-scrolled'; place: NotePlace }
+  /**
+   * The note was scrolled by the reader: `place` is the paragraph at its top (kept, and kept at the top as the note
+   * reflows), `reading` the block on its reading line (the one the PDF follows).
+   */
+  | { type: 'note-scrolled'; place: NotePlace; reading: number }
   /** The other tab, at the same place (the shortcut, or a tab button). */
   | { type: 'switch'; to: View }
   /** A page label in the note was pressed: show that page of the PDF. */
@@ -105,10 +142,10 @@ export function lectureReducer(
       return next;
     }
     case 'note-scrolled': {
-      if (state.place?.block === action.place.block && state.place.paragraph === action.place.paragraph) return state;
-      const next = { ...state, place: action.place };
+      const same = state.place?.block === action.place.block && state.place.paragraph === action.place.paragraph;
+      const next = same ? state : { ...state, place: action.place };
       if (split && state.view === 'note') {
-        const page = pageForPlace(blocks, action.place, state.page);
+        const page = pageForPlace(blocks, { block: action.reading, paragraph: 0 }, state.page);
         if (page !== state.page) return { ...next, page, scroll: { pane: 'pdf', seq } };
       }
       return next;
