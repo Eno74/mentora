@@ -2,10 +2,12 @@
 // words for attachments.
 import type { ChatAttachment, ChatRef, ChatSession, ChatSource, DraftAttachment } from './model.ts';
 
-/** A session placed in the tree. `x` is in columns (a leaf takes one), `depth` in rows from the top. */
+/** A session placed in the tree, in pixels of the tree at 100%: its box's top left, width and depth (0 for a root). */
 export interface TreeNode {
   session: ChatSession;
   x: number;
+  y: number;
+  width: number;
   depth: number;
   /** Sessions below it, folded away. */
   hidden: number;
@@ -16,16 +18,45 @@ export interface TreeLayout {
   nodes: TreeNode[];
   /** Lines from a session to each of its branches shown. */
   edges: { from: TreeNode; to: TreeNode }[];
-  columns: number;
-  rows: number;
+  width: number;
+  height: number;
+}
+
+/** The tree's measures at 100%, in CSS pixels; style.css draws a node to them. */
+export const TREE = {
+  nodeHeight: 36,
+  rowGap: 12,
+  /** Right of a node with branches: its fold button. */
+  fold: 30,
+  /** From the fold button to the branches. */
+  branchGap: 36,
+  minWidth: 80,
+  maxWidth: 240,
+} as const;
+
+/**
+ * A node's width for its title: the title at the tree's 13px type, a little wide (a Hangul or CJK letter 13px, a space
+ * 4.5px, any other 8.5px), and 50px for the room before it, the ⋯ after it and the border. A longer title is cut with an
+ * ellipsis.
+ */
+export function nodeWidth(title: string): number {
+  let text = 0;
+  for (const letter of title) {
+    const code = letter.codePointAt(0) ?? 0;
+    text += code >= 0x1100 ? 13 : letter === ' ' ? 4.5 : 8.5;
+  }
+  return Math.round(Math.min(TREE.maxWidth, Math.max(TREE.minWidth, text + 50)));
 }
 
 /**
- * Lays sessions out top to bottom: a root at the top, its branches in the row below, oldest on the left, each session
- * centred over its branches. The branches of a folded session are left out and counted on it. A session whose parent is
- * not among `sessions` is a root.
+ * Lays sessions out as a mind map, roots on the left and branches spreading right, oldest at the top, each session
+ * level with the middle of its branches. The branches of a folded session are left out and counted on it. A session
+ * whose parent is not among `sessions` is a root; roots stack top to bottom.
  */
-export function layoutTree(sessions: readonly ChatSession[]): TreeLayout {
+export function layoutTree(
+  sessions: readonly ChatSession[],
+  widthOf: (title: string) => number = nodeWidth,
+): TreeLayout {
   const ids = new Set(sessions.map((s) => s.id));
   const children = new Map<number, ChatSession[]>();
   const roots: ChatSession[] = [];
@@ -42,27 +73,69 @@ export function layoutTree(sessions: readonly ChatSession[]): TreeLayout {
   const count = (s: ChatSession): number =>
     (children.get(s.id) ?? []).reduce((sum, child) => sum + 1 + count(child), 0);
 
+  const pitch = TREE.nodeHeight + TREE.rowGap;
   const nodes: TreeNode[] = [];
   const edges: TreeLayout['edges'] = [];
-  let next = 0; // the next free column for a leaf
-  let rows = 0;
-  const place = (s: ChatSession, depth: number): TreeNode => {
-    rows = Math.max(rows, depth + 1);
+  let next = 0; // the next free row for a leaf
+  let width = 0;
+  const place = (s: ChatSession, depth: number, x: number): TreeNode => {
     const below = children.get(s.id) ?? [];
-    const node: TreeNode = { session: s, x: 0, depth, hidden: 0, children: below.length };
+    const node: TreeNode = { session: s, x, y: 0, width: widthOf(s.title), depth, hidden: 0, children: below.length };
     nodes.push(node);
+    const right = x + node.width + (below.length > 0 ? TREE.fold : 0);
+    width = Math.max(width, right);
     if (s.collapsed || below.length === 0) {
-      node.x = next++;
+      node.y = next++ * pitch;
       node.hidden = s.collapsed ? count(s) : 0;
       return node;
     }
-    const placed = below.map((child) => place(child, depth + 1));
-    node.x = ((placed[0]?.x ?? 0) + (placed[placed.length - 1]?.x ?? 0)) / 2;
+    const placed = below.map((child) => place(child, depth + 1, right + TREE.branchGap));
+    node.y = ((placed[0]?.y ?? 0) + (placed[placed.length - 1]?.y ?? 0)) / 2;
     for (const child of placed) edges.push({ from: node, to: child });
     return node;
   };
-  for (const root of roots) place(root, 0);
-  return { nodes, edges, columns: next, rows };
+  for (const root of roots) place(root, 0, 0);
+  return { nodes, edges, width, height: Math.max(0, next * pitch - TREE.rowGap) };
+}
+
+/** The curve from a session's fold button to one of its branches. */
+export function edgePath(from: TreeNode, to: TreeNode): string {
+  const sx = from.x + from.width + TREE.fold - 4;
+  const sy = from.y + TREE.nodeHeight / 2;
+  const ex = to.x;
+  const ey = to.y + TREE.nodeHeight / 2;
+  const mx = (sx + ex) / 2;
+  return `M${sx} ${sy}C${mx} ${sy} ${mx} ${ey} ${ex} ${ey}`;
+}
+
+/** How the tree sits in its window: drawn at scale `k`, its top left `x`, `y` pixels from the window's. */
+export interface TreeView {
+  x: number;
+  y: number;
+  k: number;
+}
+
+export const ZOOM = { min: 0.25, max: 2.5, step: 1.25 } as const;
+
+const clampZoom = (k: number) => Math.min(ZOOM.max, Math.max(ZOOM.min, k));
+
+/** The view zoomed to `k`, the point (px, py) of the window staying over the same spot of the tree. */
+export function zoomAt(view: TreeView, k: number, px: number, py: number): TreeView {
+  const next = clampZoom(k);
+  const ratio = next / view.k;
+  return { k: next, x: px - (px - view.x) * ratio, y: py - (py - view.y) * ratio };
+}
+
+/** The whole tree in the middle of a `w`×`h` window, at 100% or smaller to fit. */
+export function fitView(layout: Pick<TreeLayout, 'width' | 'height'>, w: number, h: number): TreeView {
+  const margin = 24;
+  const k = clampZoom(Math.min(1, (w - 2 * margin) / layout.width, (h - 2 * margin) / layout.height));
+  return { k, x: (w - layout.width * k) / 2, y: (h - layout.height * k) / 2 };
+}
+
+/** The view at scale `k` with `node` in the middle of a `w`×`h` window. */
+export function centreView(node: TreeNode, w: number, h: number, k: number): TreeView {
+  return { k, x: w / 2 - (node.x + node.width / 2) * k, y: h / 2 - (node.y + TREE.nodeHeight / 2) * k };
 }
 
 const citation = /\[p\.\s?(\d{1,4})\]/g;

@@ -99,6 +99,14 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   vi.spyOn(api, 'chats').mockResolvedValue([]);
+  // jsdom lays nothing out: the session tree's map waits for a size that never comes.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
 });
 
 afterEach(() => {

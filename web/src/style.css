@@ -4145,193 +4145,280 @@ a.chat-model {
   overflow-wrap: anywhere;
 }
 
-.chat-tree-box {
+/* The session tree, a mind map: a window the map moves and zooms in (a transform on the canvas), the −/+ and 맞춤 at
+   its bottom right. A node is drawn to TREE in chat.ts: 36px high, its width from its title. */
+.session-map {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
   min-height: 0;
-  overflow: auto;
+  margin: 0;
 }
 
-.chat-tree {
+.session-map-note {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.session-map-stage {
   position: relative;
-  margin: 1rem auto 0;
+  display: flex;
+  flex: 1;
+  min-height: 16rem;
 }
 
-.chat-tree > svg {
+.session-map-view {
+  position: relative;
+  flex: 1;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--bg);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.session-map-panning,
+.session-map-panning button {
+  cursor: grabbing;
+}
+
+.session-map-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.session-map-canvas > svg {
   position: absolute;
   inset: 0;
   overflow: visible;
 }
 
-.chat-tree > svg path {
+.session-map-canvas > svg path {
   fill: none;
-  stroke: var(--border-strong);
+  stroke: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
   stroke-width: 1.5;
 }
 
-.chat-node {
+.session-node {
   position: absolute;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 0.2rem;
-  padding: 0 0.25rem;
-}
-
-/* The dot and the title of a node: one button whose dot sits on the tree's lines (centre 12px from the node's top). */
-.chat-node-open,
-.chat-node form {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.3rem;
-  max-width: 100%;
-  margin: 0;
-  padding: 4px 0 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-}
-
-.chat-node-open {
-  cursor: pointer;
-  border-radius: var(--radius-s);
-}
-
-.chat-node-dot {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--accent);
-  border-radius: 50%;
-  background: var(--surface);
-  transition:
-    background-color 0.17s ease,
-    box-shadow 0.17s ease;
-}
-
-.chat-node-label {
-  display: block;
-  max-width: 100%;
-  min-height: var(--control-h);
-  padding: 0.25rem 0.6rem;
-  overflow: hidden;
+  box-sizing: border-box;
+  height: 36px;
   border: 1px solid transparent;
-  border-radius: var(--radius-s);
+  border-radius: var(--radius-m);
   background: var(--button-2);
   color: var(--button-2-text);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: calc(var(--control-h) - 0.5rem - 2px);
-  text-overflow: ellipsis;
-  white-space: nowrap;
   transition:
     background-color 0.17s ease,
     border-color 0.17s ease;
 }
 
-/* The session on screen: a filled dot, an accent title. */
-.chat-node-current .chat-node-dot {
-  background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-
-.chat-node-current .chat-node-label {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
-.chat-node:not(.chat-node-current) .chat-node-open:hover .chat-node-dot,
-.chat-node:not(.chat-node-current) .chat-node-open:focus-visible .chat-node-dot {
-  background: var(--accent-soft);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-
-.chat-node:not(.chat-node-current) .chat-node-open:hover .chat-node-label,
-.chat-node:not(.chat-node-current) .chat-node-open:focus-visible .chat-node-label {
+.session-node:hover,
+.session-node:has(.session-node-open:focus-visible) {
   border-color: var(--accent);
   background: var(--button-2-hover);
 }
 
-.chat-node.chat-node-current .chat-node-open:hover .chat-node-label,
-.chat-node.chat-node-current .chat-node-open:focus-visible .chat-node-label {
-  background: var(--accent-hover);
+/* The session on screen. */
+.session-node-current,
+.session-node-current:hover,
+.session-node-current:has(.session-node-open:focus-visible) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
-.chat-node-more {
+.session-node-open {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 0.25rem 0 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.session-node-rename {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0 0 3px;
+}
+
+.session-node-rename input {
+  width: 100%;
+  min-height: 28px;
+  padding: 0.1rem 0.4rem;
+  font-size: 13px;
+}
+
+.session-node-more {
+  position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 2rem;
-  height: 2rem;
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-s);
   background: none;
-  color: var(--muted);
+  color: inherit;
+  opacity: 0.7;
   cursor: pointer;
 }
 
-.chat-node-more:hover,
-.chat-node-more[aria-expanded="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+.session-node-more:hover,
+.session-node-more[aria-expanded="true"] {
+  background: var(--hover);
+  opacity: 1;
 }
 
-@media (pointer: coarse) {
-  .chat-node-more {
-    width: 2.75rem;
-    height: 2.75rem;
-  }
-
-  .chat-node-page {
-    min-width: 2.5rem;
-    min-height: 2rem;
-  }
-}
-
-.chat-node-meta {
-  display: flex;
+/* Right of a node with branches: < folds them, N > shows the N sessions folded away. */
+.session-node-fold {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 4px);
+  display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-}
-
-.chat-node-page {
-  padding: 0 0.35rem;
-  border: 1px solid var(--border);
+  justify-content: center;
+  gap: 1px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 3px;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
   font: inherit;
-  font-size: 0.6875rem;
-  line-height: 1.4;
-  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  translate: 0 -50%;
   cursor: pointer;
 }
 
-.chat-node-page:hover,
-.chat-node-page:focus-visible {
+.session-node-fold[aria-expanded="true"] .icon {
+  rotate: 90deg;
+}
+
+.session-node-fold[aria-expanded="false"] {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
 
-.chat-node-note {
-  color: var(--accent-ink);
-  font-size: 0.75rem;
-  font-weight: 650;
-  white-space: nowrap;
+.session-node-fold[aria-expanded="false"] .icon {
+  rotate: -90deg;
 }
 
-.chat-node input {
+.session-node-fold:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+/* Fingers get bigger targets than the drawing shows. */
+@media (pointer: coarse) {
+  .session-node-more::after,
+  .session-node-fold::after {
+    position: absolute;
+    inset: -9px;
+    content: "";
+  }
+}
+
+.session-map-tools {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.session-map-tools .button {
   min-height: 2rem;
-  padding: 0.2rem 0.4rem;
-  font-size: 0.8125rem;
+  padding: 0 0.6rem;
+}
+
+.session-map-tools .icon-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.session-map-zoom {
+  min-width: 2.75rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .session-map-tools .icon-button,
+  .session-map-tools .button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+}
+
+/* 크게 보기: the tree over the whole window. */
+.session-map-dialog {
+  width: calc(100vw - 2rem);
+  max-width: none;
+  height: calc(100dvh - 2rem);
+  max-height: none;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+}
+
+.session-map-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.session-map-dialog::backdrop {
+  background: rgb(10 16 13 / 0.45);
+}
+
+@media (max-width: 640px) {
+  .session-map-dialog {
+    width: 100vw;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+  }
 }
 
 .chat-menu {
   position: absolute;
-  top: 100%;
   z-index: 5;
   display: flex;
   flex-direction: column;

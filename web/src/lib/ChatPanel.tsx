@@ -3,7 +3,6 @@ import { ApiError, api } from './api.ts';
 import {
   chipLabel,
   citeMarkdown,
-  layoutTree,
   loadCourseScope,
   refHref,
   refLabel,
@@ -26,7 +25,8 @@ import type {
 } from './model.ts';
 import { Menu, type MenuItem } from './Menu.tsx';
 import { Notes } from './Notes.tsx';
-import { useDismiss } from './popup.tsx';
+import { Dialog } from './popup.tsx';
+import { SessionTree } from './SessionTree.tsx';
 import { PanelBody } from './SidePanel.tsx';
 import { Glyph } from './shell.tsx';
 
@@ -77,6 +77,8 @@ export function ChatPanel({
   attach: MenuItem[];
 }) {
   const [mode, setMode] = useState<'chat' | 'tree'>('chat');
+  // The tree also opens over the whole window, roomier than the panel.
+  const [big, setBig] = useState(false);
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ChatDetail | null>(null);
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
@@ -186,6 +188,7 @@ export function ChatPanel({
     opened.current = true;
     setSessionId(id);
     setMode('chat');
+    setBig(false);
     setError('');
   };
 
@@ -313,6 +316,17 @@ export function ChatPanel({
       {mode === 'chat' ? '세션 트리' : '대화 보기'}
     </button>
   );
+  const tree = {
+    sessions,
+    currentId: current?.session.id ?? null,
+    onOpen: open,
+    onOpenPage,
+    onChanged: (deleted?: ChatSession) => {
+      // The deleted conversation was on screen: its parent takes its place, or a new conversation.
+      if (deleted && deleted.id === sessionId) setSessionId(deleted.parent_id || null);
+      setReload((n) => n + 1);
+    },
+  };
   const suggest = (question: string) => {
     onText(question);
     input.current?.focus();
@@ -324,19 +338,23 @@ export function ChatPanel({
         <>
           <div className="chat-session-row">
             <h3>세션 트리</h3>
+            <button type="button" className="button" title="세션 트리를 화면 가득 보기" onClick={() => setBig(true)}>
+              크게 보기
+            </button>
             {treeButton}
           </div>
-          <SessionTree
-            sessions={sessions}
-            currentId={current?.session.id ?? null}
-            onOpen={open}
-            onOpenPage={onOpenPage}
-            onChanged={(deleted) => {
-              // The deleted conversation was on screen: its parent takes its place, or a new conversation.
-              if (deleted && deleted.id === sessionId) setSessionId(deleted.parent_id || null);
-              setReload((n) => n + 1);
-            }}
-          />
+          <SessionTree {...tree} />
+          {big && (
+            <Dialog title="세션 트리" className="session-map-dialog" onClose={() => setBig(false)}>
+              <SessionTree
+                {...tree}
+                onOpenPage={(p) => {
+                  setBig(false);
+                  onOpenPage(p);
+                }}
+              />
+            </Dialog>
+          )}
         </>
       ) : (
         <>
@@ -632,197 +650,6 @@ function Message({
               <Glyph name="fork" />
             </button>
           )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-const COLUMN = 140;
-const ROW = 132;
-
-/**
- * The session tree of a material, top to bottom. A node (its dot and its title, one button) opens its session; the ⋯
- * beside it opens a menu (rename, fold, delete), and the page its session was started on opens that page.
- */
-export function SessionTree({
-  sessions,
-  currentId,
-  onOpen,
-  onOpenPage,
-  onChanged,
-}: {
-  /** Every session of the material; null while they load. */
-  sessions: ChatSession[] | null;
-  currentId: number | null;
-  onOpen: (id: number) => void;
-  onOpenPage: (page: number) => void;
-  /** Something changed, so the sessions are to be listed again; `deleted` is the session deleted, if one was. */
-  onChanged: (deleted?: ChatSession) => void;
-}) {
-  const [menu, setMenu] = useState<number | null>(null);
-  const menuBox = useRef<HTMLDivElement>(null);
-  useDismiss(menuBox, menu !== null, () => setMenu(null));
-  const [renaming, setRenaming] = useState<{ id: number; title: string } | null>(null);
-  const [error, setError] = useState('');
-
-  const act = async (work: () => Promise<unknown>, deleted?: ChatSession) => {
-    setMenu(null);
-    setError('');
-    try {
-      await work();
-      onChanged(deleted);
-    } catch (failure) {
-      setError(problemText(failure));
-    }
-  };
-
-  if (sessions === null) return <p className="muted chat-tree-box">{error || '불러오는 중…'}</p>;
-  const layout = layoutTree(sessions);
-  const width = Math.max(1, layout.columns) * COLUMN;
-  const height = layout.rows * ROW;
-  const centre = (x: number) => x * COLUMN + COLUMN / 2;
-  const dot = (depth: number) => depth * ROW + 12;
-
-  return (
-    <div className="chat-tree-box">
-      <p className="muted">이 강의자료의 세션 {sessions.length}개 · 노드의 쪽 표시는 세션을 시작한 쪽입니다.</p>
-      {error && <p className="error">{error}</p>}
-      {sessions.length === 0 ? (
-        <p className="muted">아직 이 강의자료에서 나눈 대화가 없습니다.</p>
-      ) : (
-        <div className="chat-tree" style={{ width, height }}>
-          <svg width={width} height={height} aria-hidden="true">
-            {/* The bend runs just above the child's dot, below the titles and pages of the row above. */}
-            {layout.edges.map(({ from, to }) => (
-              <path
-                key={to.session.id}
-                d={`M${centre(from.x)} ${dot(from.depth)} V${dot(to.depth) - 18} H${centre(to.x)} V${dot(to.depth)}`}
-              />
-            ))}
-          </svg>
-          {layout.nodes.map((n) => {
-            const s = n.session;
-            const isCurrent = s.id === currentId;
-            return (
-              <div
-                key={s.id}
-                className={isCurrent ? 'chat-node chat-node-current' : 'chat-node'}
-                style={{ left: n.x * COLUMN, top: n.depth * ROW, width: COLUMN }}
-              >
-                {renaming?.id === s.id ? (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const title = renaming.title;
-                      setRenaming(null);
-                      void act(() => api.updateChat(s.id, { title }));
-                    }}
-                  >
-                    <span className="chat-node-dot" aria-hidden="true" />
-                    <input
-                      aria-label="세션 이름"
-                      value={renaming.title}
-                      maxLength={60}
-                      // biome-ignore lint/a11y/noAutofocus: the field appears because the student asked to rename
-                      autoFocus
-                      onChange={(e) => setRenaming({ id: s.id, title: e.target.value })}
-                      onKeyDown={(e) => {
-                        if (e.key !== 'Escape') return;
-                        // Esc gives up the new name only; the sheet the tree is in stays open.
-                        e.preventDefault();
-                        setRenaming(null);
-                      }}
-                    />
-                  </form>
-                ) : (
-                  // The dot sits on the lines of the tree (its centre at dot()), so the dot and the title are one target.
-                  <button
-                    type="button"
-                    className="chat-node-open"
-                    aria-current={isCurrent ? 'true' : undefined}
-                    title={s.title}
-                    onClick={() => onOpen(s.id)}
-                  >
-                    <span className="chat-node-dot" aria-hidden="true" />
-                    <span className="chat-node-label">
-                      {s.title}
-                      {n.hidden > 0 && ` +${n.hidden}`}
-                    </span>
-                  </button>
-                )}
-                <span className="chat-node-meta">
-                  <button
-                    type="button"
-                    className="chat-node-page"
-                    title={`세션을 시작한 ${s.start_page}쪽으로 가기`}
-                    onClick={() => onOpenPage(s.start_page)}
-                  >
-                    {`p.${s.start_page}`}
-                  </button>
-                  <button
-                    type="button"
-                    className="chat-node-more"
-                    aria-label={`${s.title} 메뉴`}
-                    title="이름 바꾸기·접기·지우기"
-                    aria-haspopup="menu"
-                    aria-expanded={menu === s.id}
-                    onClick={() => setMenu(menu === s.id ? null : s.id)}
-                  >
-                    <Glyph name="more" size={16} />
-                  </button>
-                  {isCurrent && (
-                    <span className="chat-node-note" title="지금 대화창에 열린 세션">
-                      현재
-                    </span>
-                  )}
-                </span>
-                {menu === s.id && (
-                  <div className="chat-menu" role="menu" ref={menuBox}>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="button button-quiet"
-                      onClick={() => {
-                        setMenu(null);
-                        setRenaming({ id: s.id, title: s.title });
-                      }}
-                    >
-                      이름 바꾸기
-                    </button>
-                    {(n.children > 0 || s.collapsed) && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="button button-quiet"
-                        onClick={() => act(() => api.updateChat(s.id, { collapsed: !s.collapsed }))}
-                      >
-                        {s.collapsed ? '가지 펴기' : '가지 접기'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="button button-quiet button-danger"
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `"${s.title}" 세션을 지웁니다. 이 세션에서 뻗은 갈래는 남아서 한 단계 위에 붙고, 갈래가 이어받은 대화도 그대로 남습니다.`,
-                          )
-                        ) {
-                          void act(() => api.deleteChat(s.id), s);
-                        } else {
-                          setMenu(null);
-                        }
-                      }}
-                    >
-                      지우기
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
         </div>
       )}
     </div>
