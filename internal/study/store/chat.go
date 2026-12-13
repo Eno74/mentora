@@ -48,15 +48,13 @@ type ChatMessage struct {
 	SessionID    int64
 	Role         string // user or assistant
 	Text         string
-	Page         int    // a question: the page on screen when it was asked
-	Status       string // done, stopped or failed
-	Error        string // a failed answer: the reason code
-	ReadPages    []int  // an answer: the pages of the material the model was given
-	Cites        []int  // an answer: the pages it cites, every one in ReadPages
-	// An answer: the excerpts of the course's other materials the model was
-	// given, and those it cites, every one in Refs.
-	Refs         []ChatRef
-	RefCites     []ChatRef
+	Page         int       // a question: the page on screen when it was asked
+	Status       string    // done, stopped or failed
+	Error        string    // a failed answer: the reason code
+	ReadPages    []int     // an answer: the pages of the material the model was given
+	Cites        []int     // an answer: the pages it cites, every one in ReadPages
+	Refs         []ChatRef // an answer: the excerpts of the course's other materials it was given
+	RefCites     []ChatRef // an answer: the excerpts it cites, every one in Refs
 	Provider     string
 	Model        string
 	InputTokens  int

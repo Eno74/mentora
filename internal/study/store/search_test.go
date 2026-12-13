@@ -75,10 +75,10 @@ func TestSearchFindsKoreanAndEnglishWords(t *testing.T) {
 	add(t, u, c.ID, "trees", paged("이진 탐색 트리는 자료구조의 하나다.", "Pointers link the nodes."))
 	add(t, u, c.ID, "queue", paged("큐가 비면 dequeue는 실패한다."))
 	for words, want := range map[string][]string{
-		"구조":        {"trees.txt:material:1"},
-		"탐색트리":      {"trees.txt:material:1"},
-		"pointer":   {"trees.txt:material:2"},
-		"큐 구현":     {"queue.txt:material:1"}, // a word of one character, with a particle in the text
+		"구조":      {"trees.txt:material:1"},
+		"탐색트리":    {"trees.txt:material:1"},
+		"pointer": {"trees.txt:material:2"},
+		"큐 구현":    {"queue.txt:material:1"}, // a word of one character, with a particle in the text
 	} {
 		if got := found(t, u, c.ID, 0, words); !slices.Equal(got, want) {
 			t.Errorf("%q found %v, want %v", words, got, want)

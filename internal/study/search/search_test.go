@@ -31,11 +31,11 @@ func texts(terms []Term) []string {
 // What a question asks about is searched for, not how it asks.
 func TestTermsLeaveOutHowTheQuestionIsAsked(t *testing.T) {
 	for question, want := range map[string][]string{
-		"스택이 뭐야? 설명해 줘":            {"스택", "택이"},
-		"5쪽 핵심 개념을 표로 정리해 줘":       {"핵심", "개념", "념을", "표로"},
+		"스택이 뭐야? 설명해 줘":               {"스택", "택이"},
+		"5쪽 핵심 개념을 표로 정리해 줘":          {"핵심", "개념", "념을", "표로"},
 		"What is a pointer, and why?": {"pointer"},
-		"힙 정렬 시간 복잡도":              {"힙*", "정렬", "시간", "복잡", "잡도"},
-		"이거 왜 그래?":                  nil,
+		"힙 정렬 시간 복잡도":                 {"힙*", "정렬", "시간", "복잡", "잡도"},
+		"이거 왜 그래?":                    nil,
 	} {
 		if got := texts(Terms(question, 10)); !slices.Equal(got, want) {
 			t.Errorf("%q: terms %q, want %q", question, got, want)
