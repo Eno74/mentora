@@ -507,6 +507,7 @@ func (s *Service) runPastExam(ctx context.Context, job queue.Job) (json.RawMessa
 	}
 	gone := &queue.Failure{Code: "past_exam_missing", Message: "The past exam no longer exists."}
 	us := s.Store.ForUser(job.UserID)
+	defer s.afterPastReading(ctx, us, job.ID)
 	exam, err := us.PastExamSources(ctx, in.ExamID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, gone

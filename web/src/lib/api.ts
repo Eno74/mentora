@@ -74,12 +74,15 @@ import type { Term } from './semester.ts';
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Seconds the server asked to wait before asking again (a 429's Retry-After); 0 when it did not say. */
+  readonly retryAfter: number;
 
-  constructor(status: number, code: string) {
+  constructor(status: number, code: string, retryAfter = 0) {
     super(`request failed: ${status} ${code}`);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -182,23 +185,26 @@ async function stream(path: string, body: unknown, onEvent: (event: ChatEvent) =
   }
 }
 
+/** How an upload goes, as it goes: the bytes that have left the browser, and once all of them have, the server reads it. */
+export interface UploadProgress {
+  onProgress?: (sent: number, total: number) => void;
+  onSent?: () => void;
+}
+
 /**
- * Sends one dropped file to wait for sorting. onSent runs once the whole file has left the browser, when the server
- * starts reading it; fetch cannot report that, so this is an XMLHttpRequest. courseId (0: none) is the course it was
- * dropped on; modified is the file's own time, "YYYY-MM-DDTHH:MM" in the student's time zone.
+ * Posts a form and reports how much of it has left the browser; fetch cannot report that, so this is an
+ * XMLHttpRequest.
  */
-function uploadInbox(file: File, courseId: number, modified: string, onSent: () => void): Promise<InboxUpload> {
-  const form = new FormData();
-  // The fields before the file: the server reads them first and streams the file to disk.
-  if (courseId) form.append('course_id', String(courseId));
-  if (modified) form.append('modified', modified);
-  form.append('file', file);
-  const { promise, resolve, reject } = Promise.withResolvers<InboxUpload>();
+function postForm<T>(path: string, form: FormData, progress: UploadProgress = {}): Promise<T> {
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
   const request = new XMLHttpRequest();
-  request.open('POST', '/api/inbox');
+  request.open('POST', path);
   request.withCredentials = true;
   if (csrf) request.setRequestHeader('X-CSRF-Token', csrf);
-  request.upload.onload = onSent;
+  request.upload.onprogress = (event) => {
+    if (event.lengthComputable) progress.onProgress?.(event.loaded, event.total);
+  };
+  request.upload.onload = () => progress.onSent?.();
   request.onerror = () => reject(new ApiError(0, 'network'));
   request.onload = () => {
     let data: unknown;
@@ -208,7 +214,7 @@ function uploadInbox(file: File, courseId: number, modified: string, onSent: () 
       data = undefined;
     }
     if (request.status >= 200 && request.status < 300) {
-      resolve(data as InboxUpload);
+      resolve(data as T);
       return;
     }
     const code =
@@ -216,10 +222,24 @@ function uploadInbox(file: File, courseId: number, modified: string, onSent: () 
         ? data.code
         : 'unknown';
     if (request.status === 401) globalThis.window?.dispatchEvent(new Event(SIGNED_OUT_EVENT));
-    reject(new ApiError(request.status, code));
+    reject(new ApiError(request.status, code, Number(request.getResponseHeader('Retry-After')) || 0));
   };
   request.send(form);
   return promise;
+}
+
+/**
+ * Sends one dropped file to wait for sorting. onSent runs once the whole file has left the browser, when the server
+ * starts reading it. courseId (0: none) is the course it was dropped on; modified is the file's own time,
+ * "YYYY-MM-DDTHH:MM" in the student's time zone.
+ */
+function uploadInbox(file: File, courseId: number, modified: string, onSent: () => void): Promise<InboxUpload> {
+  const form = new FormData();
+  // The fields before the file: the server reads them first and streams the file to disk.
+  if (courseId) form.append('course_id', String(courseId));
+  if (modified) form.append('modified', modified);
+  form.append('file', file);
+  return postForm<InboxUpload>('/api/inbox', form, { onSent });
 }
 
 /** The form of a past exam's file: the fields the server reads first, then the file. */
@@ -462,20 +482,25 @@ export const api = {
   /** The past exams of a course with how the student stands with them. */
   pastExams: (courseId: number) => send<PastOverview>('GET', `/api/courses/${courseId}/past-exams`),
   /** Makes a past exam from one file: a document, a text, or the first picture of its pages. */
-  uploadPastExam: (courseId: number, meta: PastMeta, file: File) =>
-    send<PastExam>('POST', `/api/courses/${courseId}/past-exams`, pastForm(meta, file)),
+  uploadPastExam: (courseId: number, meta: PastMeta, file: File, progress?: UploadProgress) =>
+    postForm<PastExam>(`/api/courses/${courseId}/past-exams`, pastForm(meta, file), progress),
   /** Adds a picture of a further page to a past exam of pictures. */
-  addPastPicture: (examId: number, file: File) =>
-    send<PastExam>('POST', `/api/past-exams/${examId}/files`, pastForm(null, file)),
+  addPastPicture: (examId: number, file: File, progress?: UploadProgress) =>
+    postForm<PastExam>(`/api/past-exams/${examId}/files`, pastForm(null, file), progress),
   /** Makes a past exam from text typed or pasted in. */
   pastePastExam: (courseId: number, meta: PastMeta, text: string) =>
     json<PastExam>('POST', `/api/courses/${courseId}/past-exams/text`, { ...meta, text }),
   pastExam: (id: number) => send<PastExamDetail>('GET', `/api/past-exams/${id}`),
   savePastExam: (id: number, meta: PastMeta) => json<PastExam>('PATCH', `/api/past-exams/${id}`, meta),
   deletePastExam: (id: number) => send<void>('DELETE', `/api/past-exams/${id}`),
-  /** Starts reading the questions of a past exam with the student's key. */
+  /**
+   * Has the questions of a past exam read with the student's key: it waits in the student's line (`waiting`) until the
+   * server starts it, a few at a time, whether or not the page is open.
+   */
   extractPastExam: (id: number, provider: string) =>
     json<PastExam>('POST', `/api/past-exams/${id}/extract`, { provider }),
+  /** Takes a past exam out of the line, or cancels the reading of its questions under way. */
+  stopPastExtract: (id: number) => send<PastExam>('DELETE', `/api/past-exams/${id}/extract`),
   /** The PDF or the picture of a past exam, as bytes for the page to draw. */
   pastExamFile: async (examId: number, fileId: number): Promise<ArrayBuffer> => {
     let response: Response;
@@ -506,7 +531,12 @@ export const api = {
   answerPast: (
     questionId: number,
     answer: { run_id: number; answer: string; provider?: string; self?: PastResult; model?: boolean },
-  ) => json<{ attempt: PastAttempt; question: PastQuestion }>('POST', `/api/past-questions/${questionId}/attempts`, answer),
+  ) =>
+    json<{ attempt: PastAttempt; question: PastQuestion }>(
+      'POST',
+      `/api/past-questions/${questionId}/attempts`,
+      answer,
+    ),
   /** Changes the mark of an answer to the student's own. */
   remarkPast: (attemptId: number, result: PastResult) =>
     json<PastAttempt>('PATCH', `/api/past-attempts/${attemptId}`, { result }),

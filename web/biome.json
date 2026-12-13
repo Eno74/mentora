@@ -2,5 +2,13 @@
   "$schema": "https://biomejs.dev/schemas/2.6.7/schema.json",
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "javascript": { "formatter": { "quoteStyle": "single" } },
+  "linter": {
+    "rules": {
+      "recommended": true,
+      "a11y": {
+        "noLabelWithoutControl": { "level": "error", "options": { "inputComponents": ["AutoTextarea"] } }
+      }
+    }
+  },
   "files": { "includes": ["src/**", "vite.config.ts", "*.json"] }
 }

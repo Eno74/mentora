@@ -1148,6 +1148,11 @@ export interface PastExam {
   files: PastFile[];
   /** The set can only be read by a model that reads pictures. */
   pictures: boolean;
+  /**
+   * Its place in the student's line of sets whose questions are to be read, 1 for the next; 0 when it does not wait.
+   * The server starts the reading of the sets in the line a few at a time, with or without the page open.
+   */
+  waiting: number;
   /** Its questions, and those of them by the last answer the student gave to each. */
   questions: number;
   answered: number;

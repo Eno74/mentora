@@ -35,6 +35,7 @@ func (s *Server) pastExamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/past-exams/{id}/files", s.authed(s.addPastExamPicture))
 	mux.HandleFunc("GET /api/past-exams/{id}/files/{file}", s.authed(s.pastExamFile))
 	mux.HandleFunc("POST /api/past-exams/{id}/extract", s.authed(s.extractPastExam))
+	mux.HandleFunc("DELETE /api/past-exams/{id}/extract", s.authed(s.stopPastExtract))
 	mux.HandleFunc("POST /api/past-exams/{id}/questions", s.authed(s.addPastQuestion))
 
 	mux.HandleFunc("GET /api/past-questions/{id}", s.authed(s.getPastQuestion))
@@ -81,6 +82,9 @@ type pastExamView struct {
 	Files     []pastFileView `json:"files"`
 	// Pictures: the set can only be read by a model that reads pictures.
 	Pictures bool `json:"pictures"`
+	// Waiting is its place in the student's line of sets whose questions are
+	// to be read, 1 for the next; 0 when it does not wait.
+	Waiting int `json:"waiting"`
 	// Questions counts its questions; Answered, Correct and Wrong those by
 	// the last answer the student gave to each.
 	Questions int          `json:"questions"`
@@ -93,7 +97,7 @@ type pastExamView struct {
 func viewPastExam(e store.PastExam) pastExamView {
 	v := pastExamView{ID: e.ID, CourseID: e.CourseID, Name: e.Name, Label: study.PastLabel(e), Year: e.Year, Term: e.Term, Kind: e.Kind,
 		Origin: e.Origin, Credit: e.Credit, CreatedAt: e.CreatedAt, Files: make([]pastFileView, len(e.Files)), Questions: e.Questions,
-		Pictures: study.PastNeedsPictures(e)}
+		Pictures: study.PastNeedsPictures(e), Waiting: e.Waiting}
 	for i, f := range e.Files {
 		v.Files[i] = pastFileView{f.ID, f.Name, f.Kind, f.MediaType, f.Pages, f.Size}
 	}
@@ -276,7 +280,7 @@ func (m pastMetaInput) meta() study.PastMeta {
 // streams to disk.
 func (s *Server) pastUploadForm(w http.ResponseWriter, r *http.Request, a account) (pastMetaInput, *multipart.Part, bool) {
 	var meta pastMetaInput
-	if ok, wait := s.uploadLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
+	if ok, wait := s.pastLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
 		tooMany(w, wait)
 		return meta, nil, false
 	}
@@ -494,6 +498,9 @@ func (s *Server) pastExamFile(w http.ResponseWriter, r *http.Request, a account)
 	_, _ = io.CopyN(w, f, file.Size)
 }
 
+// extractPastExam puts a past exam in the student's line of sets whose
+// questions are to be read: its job starts at once when its turn has come,
+// else it waits (Waiting) and the server starts it later.
 func (s *Server) extractPastExam(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -510,12 +517,34 @@ func (s *Server) extractPastExam(w http.ResponseWriter, r *http.Request, a accou
 		fail(w, "start reading a past exam", err)
 		return
 	}
+	s.writePastExamJob(w, r, a, http.StatusAccepted, exam)
+}
+
+// stopPastExtract takes a past exam out of the line, or cancels the reading
+// of its questions under way.
+func (s *Server) stopPastExtract(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	exam, err := s.svc.StopPastExtract(r.Context(), a.us, id)
+	if err != nil {
+		fail(w, "stop reading a past exam", err)
+		return
+	}
+	s.writePastExamJob(w, r, a, http.StatusOK, exam)
+}
+
+// writePastExamJob answers with a past exam and the job that reads, or last
+// read, its questions.
+func (s *Server) writePastExamJob(w http.ResponseWriter, r *http.Request, a account, status int, exam store.PastExam) {
 	v := viewPastExam(exam)
+	var err error
 	if v.Job, err = viewPastJob(r.Context(), s.svc.Queue.ForUser(a.user.ID), exam.JobID); err != nil {
 		fail(w, "read job", err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, v)
+	writeJSON(w, status, v)
 }
 
 // pastQuestionInput is a question as the student writes or changes it.

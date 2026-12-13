@@ -73,6 +73,8 @@ type Server struct {
 	uploadLimit *rateLimiter
 	// inboxLimit bounds the files an account drops in to be sorted.
 	inboxLimit *rateLimiter
+	// pastLimit bounds the files of past exams an account uploads.
+	pastLimit *rateLimiter
 	// timetableLimit bounds the requests an account has the service send to Everytime.
 	timetableLimit *rateLimiter
 	chatLimit      *rateLimiter
@@ -118,7 +120,9 @@ func New(cfg Config, svc *study.Service) (*Server, error) {
 		widgetLimit: newRateLimiter(60, time.Minute),
 		uploadLimit: newRateLimiter(30, 10*time.Minute),
 		// A folder of a term's files at once; each still starts a PDF worker.
-		inboxLimit:     newRateLimiter(study.MaxInboxFiles, 10*time.Minute),
+		inboxLimit: newRateLimiter(study.MaxInboxFiles, 10*time.Minute),
+		// Several past exams at once, a picture a page; each still starts a PDF worker.
+		pastLimit:      newRateLimiter(study.MaxPastUploads, 10*time.Minute),
 		timetableLimit: newRateLimiter(20, 10*time.Minute),
 		// Each question is a model call on the student's key.
 		chatLimit:   newRateLimiter(60, 10*time.Minute),

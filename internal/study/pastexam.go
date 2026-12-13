@@ -14,7 +14,6 @@ import (
 	"harness/internal/llm"
 	"harness/internal/semester"
 	"harness/internal/study/store"
-	"harness/internal/tenant"
 )
 
 // Past exams of a course ("기출문제", README): the student uploads exams of
@@ -34,6 +33,10 @@ const (
 	// MaxPastExamTokens is the estimated size of the text of one set: an exam
 	// is a few pages, and this is what reading its questions may be given.
 	MaxPastExamTokens = 120_000
+
+	// MaxPastUploads is how many files of past exams an account may upload
+	// in ten minutes: a few dozen exams uploaded at once, pictures included.
+	MaxPastUploads = 60
 
 	maxPastName   = 120
 	maxPastCredit = 60
@@ -488,12 +491,13 @@ func (s *Service) DeletePastQuestion(ctx context.Context, us *store.UserStore, i
 	return storeError(us.DeletePastQuestion(ctx, id))
 }
 
-// StartPastExtract queues the reading of the questions of one of the user's
-// sets with their key. The student starts it; started again, it reads the
-// set anew and what it finds replaces the questions the set had, with the
-// answers given to them.
+// StartPastExtract puts one of the user's sets in their line of sets whose
+// questions are to be read with their key (pastexam_wait.go), and starts its
+// reading when its turn has come. The student asks for it; asked again, it
+// reads the set anew and what it finds replaces the questions the set had,
+// with the answers given to them.
 func (s *Service) StartPastExtract(ctx context.Context, us *store.UserStore, examID int64, provider string) (store.PastExam, error) {
-	exam, err := us.PastExamSources(ctx, examID)
+	exam, err := us.PastExam(ctx, examID)
 	if err != nil {
 		return store.PastExam{}, storeError(err)
 	}
@@ -511,16 +515,18 @@ func (s *Service) StartPastExtract(ctx context.Context, us *store.UserStore, exa
 				"The model %s does not read pictures, and this past exam is pictures. Pick a model that reads them.", model)
 		}
 	}
-	jobs := s.Queue.ForUser(us.UserID())
-	exam, err = us.StartPastExamJob(ctx, examID, jobRunning(ctx, jobs), func(tx tenant.DB) (int64, error) {
-		job, err := jobs.In(tx).Enqueue(ctx, PastExam.Name, CourseSubject(exam.CourseID),
-			JobInput{CourseID: exam.CourseID, MaterialIDs: []int64{}, Provider: provider, ExamID: examID})
-		return job.ID, err
-	})
+	_, err = us.WaitPastExam(ctx, examID, provider, jobRunning(ctx, s.Queue.ForUser(us.UserID())))
 	if errors.Is(err, store.ErrConflict) {
-		return store.PastExam{}, problem(http.StatusConflict, "past_exam_busy", "The questions of this past exam are being read.")
+		return store.PastExam{}, problem(http.StatusConflict, "past_exam_busy", "The questions of this past exam are being read, or wait to be.")
 	}
-	return exam, noteError(err)
+	if err != nil {
+		return store.PastExam{}, storeError(err)
+	}
+	if err := s.startPastWaits(ctx, us, 0); err != nil {
+		return store.PastExam{}, err
+	}
+	exam, err = us.PastExam(ctx, examID)
+	return exam, storeError(err)
 }
 
 // PastNeedsPictures reports whether a set can only be read as pictures: it

@@ -1106,6 +1106,13 @@ textarea {
   line-height: 1.55;
 }
 
+/* A box that grows with its text (AutoTextarea) instead of a handle to drag; past 60% of the window it scrolls inside. */
+textarea.auto-height {
+  max-height: 60dvh;
+  overflow-y: auto;
+  resize: none;
+}
+
 input:not([type="checkbox"]):focus,
 select:focus,
 textarea:focus {
@@ -5295,6 +5302,162 @@ a.chat-model {
 
 .past-extract {
   align-items: center;
+}
+
+.past-extract-all {
+  align-items: flex-end;
+  margin-top: 0.75rem;
+}
+
+/* The past exams being uploaded, each with how far it got. */
+.past-uploads {
+  margin: 0.25rem 0 0.75rem;
+  padding: 0.6rem 0.85rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+}
+
+.past-uploads-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.past-uploads-help {
+  margin: 0.2rem 0 0.35rem;
+  font-size: 0.8125rem;
+}
+
+.past-upload-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.past-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.875rem;
+}
+
+.past-upload-name {
+  flex: 1 1 9rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.past-upload-progress {
+  flex: 0 1 7rem;
+  height: 0.5rem;
+  accent-color: var(--accent);
+}
+
+.past-upload-percent {
+  min-width: 2.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.past-upload-state {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.past-upload-problem,
+.past-upload-note {
+  flex-basis: 100%;
+  font-size: 0.8125rem;
+}
+
+.past-upload-problem {
+  color: var(--danger);
+}
+
+.past-upload-actions {
+  margin-left: auto;
+}
+
+.past-upload .button {
+  min-height: 1.75rem;
+  padding-block: 0.1rem;
+}
+
+/* The upload dialog: the past exams the picked files make, to correct one by one or several at once. */
+.past-drop-more {
+  flex-direction: row;
+  min-height: 0;
+  padding: 0.75rem 1rem;
+}
+
+.past-group {
+  flex: none;
+}
+
+.past-bulk {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+  background: var(--surface-2);
+}
+
+.past-bulk-all {
+  align-items: center;
+  font-size: 0.875rem;
+}
+
+.past-drafts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.past-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
+}
+
+.past-draft-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.past-draft-files {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.past-draft .past-meta,
+.past-bulk .past-meta {
+  gap: 0.5rem;
+}
+
+.past-draft .past-meta-short,
+.past-bulk .past-meta-short {
+  flex: 1 1 5rem;
 }
 
 .past-filter {

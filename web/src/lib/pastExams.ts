@@ -75,6 +75,139 @@ export function guessPastMeta(name: string, now: Date = new Date()): Pick<PastMe
   return { year, term, kind };
 }
 
+/** Pictures of pages one past exam may have (store.MaxPastExamFiles). */
+export const MAX_EXAM_PICTURES = 20;
+/** Files one pick of past exams may hold: as many as the server takes in ten minutes (study.MaxPastUploads). */
+export const MAX_PAST_FILES = 60;
+
+const PAST_EXTENSIONS = ['pdf', 'hwp', 'hwpx', 'pptx', 'txt', 'md', 'markdown'];
+const PICTURE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'];
+
+function extension(name: string): string {
+  const dot = name.lastIndexOf('.');
+  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase();
+}
+
+/** Whether a file is a picture of a page, by its type or, without one, its name. */
+export function isPicture(file: Pick<File, 'name' | 'type'>): boolean {
+  return /^image\/(png|jpeg|webp)$/.test(file.type) || PICTURE_EXTENSIONS.includes(extension(file.name));
+}
+
+/** Whether a past exam can be made of a file, by its name: a document, a text or a picture of a page. */
+export function pastFileTaken(file: Pick<File, 'name' | 'type'>): boolean {
+  return isPicture(file) || PAST_EXTENSIONS.includes(extension(file.name));
+}
+
+/** A file's name without its extension. */
+export function baseName(name: string): string {
+  return name.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+}
+
+/**
+ * What the names of the pictures of one exam's pages have in common: the name without the page number at its end.
+ * "2023 중간 p2.jpg", "2023 중간 (3).jpg" and "2023 중간_04.png" are all "2023 중간", and "IMG_1234.jpg" is "IMG".
+ */
+export function pictureStem(name: string): string {
+  return baseName(name)
+    .replace(/[\s_\-.]*[([]?\s*(?:(?:p|pg|page|쪽|페이지)[\s_\-.]*)?\d+\s*(?:쪽|페이지|장)?\s*[)\]]?$/i, '')
+    .replace(/[\s_\-.]+$/, '');
+}
+
+/**
+ * How the pictures of a pick are made into exams: by name ("name": pictures whose names differ only in the page number
+ * at their end, and say the same year, semester and kind, are the pages of one exam), all as one exam ("one"), or each
+ * as an exam of its own ("each").
+ */
+export type PictureGrouping = 'name' | 'one' | 'each';
+
+/** A past exam about to be uploaded: its files and what the student says of it. */
+export interface PastDraft {
+  /** One document or text, or pictures of its pages in order. */
+  files: File[];
+  meta: PastMeta;
+  /** The student changed `meta`: it is kept when the files are grouped again. */
+  edited: boolean;
+}
+
+function byName(a: File, b: File): number {
+  return a.name.localeCompare(b.name, 'ko', { numeric: true });
+}
+
+/** A draft of files, filled in from the name of its first: a set of several pictures is named without the page number. */
+function draftOf(files: File[], now: Date): PastDraft {
+  const name = files[0]?.name ?? '';
+  const guess = guessPastMeta(name, now);
+  return {
+    files,
+    meta: { name: (files.length > 1 && pictureStem(name)) || baseName(name), ...guess, credit: '' },
+    edited: false,
+  };
+}
+
+/**
+ * The past exams a pick of files makes, in the order of their names: each document or text on its own, the pictures as
+ * `grouping` says, each filled in from its name (guessPastMeta). A draft whose first file was the first of one the
+ * student changed in `previous` keeps what they wrote.
+ */
+export function draftPastExams(
+  files: readonly File[],
+  grouping: PictureGrouping,
+  previous: readonly PastDraft[] = [],
+  now: Date = new Date(),
+): PastDraft[] {
+  const groups: File[][] = [];
+  const pictures = new Map<string, File[]>();
+  for (const file of [...files].sort(byName)) {
+    if (!isPicture(file) || grouping === 'each') {
+      groups.push([file]);
+      continue;
+    }
+    let key = '';
+    if (grouping === 'name') {
+      const { year, term, kind } = guessPastMeta(file.name, now);
+      key = `${pictureStem(file.name).toLowerCase()}|${year}|${term}|${kind}`;
+    }
+    const group = pictures.get(key);
+    if (group) {
+      group.push(file);
+    } else {
+      const started = [file];
+      pictures.set(key, started);
+      groups.push(started);
+    }
+  }
+  return groups.map((group) => {
+    const kept = previous.find((d) => d.edited && d.files[0] === group[0]);
+    return kept ? { ...kept, files: group } : draftOf(group, now);
+  });
+}
+
+/** The drafts at `indexes`, all of pictures, made one exam: their pictures in the order of their names. */
+export function mergeDrafts(
+  drafts: readonly PastDraft[],
+  indexes: readonly number[],
+  now: Date = new Date(),
+): PastDraft[] {
+  const chosen = drafts.filter((_, i) => indexes.includes(i));
+  const [first] = chosen;
+  if (!first || chosen.length < 2 || !chosen.every((d) => d.files.every(isPicture))) return [...drafts];
+  const merged = draftOf(chosen.flatMap((d) => d.files).sort(byName), now);
+  return drafts.flatMap((d) =>
+    d === first ? [first.edited ? { ...first, files: merged.files } : merged] : chosen.includes(d) ? [] : [d],
+  );
+}
+
+/** A draft of several pictures cut into one draft a picture. */
+export function splitDraft(drafts: readonly PastDraft[], index: number, now: Date = new Date()): PastDraft[] {
+  return drafts.flatMap((d, i) => (i === index && d.files.length > 1 ? d.files.map((f) => draftOf([f], now)) : [d]));
+}
+
+/** Why a draft cannot be uploaded as it is, as a reason code (messages.ts), or '' when it can. */
+export function draftProblem(draft: PastDraft): string {
+  if (draft.files.length > MAX_EXAM_PICTURES) return 'too_many_pictures';
+  return '';
+}
+
 /** The share of right answers among the questions answered, in percent; null when none was answered. */
 export function accuracy(correct: number, answered: number): number | null {
   return answered > 0 ? Math.round((correct / answered) * 100) : null;

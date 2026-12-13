@@ -39,9 +39,16 @@ type PastExam struct {
 	Origin   string // PastUpload, PastPaste or PastGenerated
 	Credit   string // where the student says it is from
 	// JobID is the job that last read its questions; 0 when none has.
-	JobID     int64
-	CreatedAt int64
-	Files     []PastExamFile
+	JobID int64
+	// WaitAt is when the student asked for its questions to be read, while
+	// it waits for its turn (0: it does not wait), and WaitProvider the
+	// provider whose key is to read them. Waiting is its place in the user's
+	// line, 1 for the next (PastExam and PastExams only).
+	WaitAt       int64
+	WaitProvider string
+	Waiting      int
+	CreatedAt    int64
+	Files        []PastExamFile
 	// Questions counts its questions (PastExams only).
 	Questions int
 }
@@ -98,11 +105,12 @@ type PastQuestion struct {
 	UpdatedAt        int64
 }
 
-const pastExamColumns = `id, course_id, name, year, term, kind, origin, credit, job_id, created_at`
+const pastExamColumns = `id, course_id, name, year, term, kind, origin, credit, job_id, wait_at, wait_provider, created_at`
 
 func scanPastExam(row interface{ Scan(...any) error }, extra ...any) (PastExam, error) {
 	var e PastExam
-	err := row.Scan(append([]any{&e.ID, &e.CourseID, &e.Name, &e.Year, &e.Term, &e.Kind, &e.Origin, &e.Credit, &e.JobID, &e.CreatedAt}, extra...)...)
+	err := row.Scan(append([]any{&e.ID, &e.CourseID, &e.Name, &e.Year, &e.Term, &e.Kind, &e.Origin, &e.Credit, &e.JobID, &e.WaitAt, &e.WaitProvider,
+		&e.CreatedAt}, extra...)...)
 	return e, err
 }
 
@@ -235,8 +243,33 @@ func pastExam(ctx context.Context, db tenant.DB, id int64) (PastExam, error) {
 	if err != nil {
 		return PastExam{}, err
 	}
+	if e.WaitAt != 0 {
+		if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM past_exams WHERE user_id = ?1 AND wait_at != 0 AND (wait_at < ?2 OR (wait_at = ?2 AND id <= ?3))`,
+			e.WaitAt, e.ID).Scan(&e.Waiting); err != nil {
+			return PastExam{}, err
+		}
+	}
 	e.Files, err = pastFiles(ctx, db, id, false)
 	return e, err
+}
+
+// pastWaitLine is the user's line of sets waiting for their questions to be
+// read: the place of each, 1 for the next.
+func pastWaitLine(ctx context.Context, db tenant.DB) (map[int64]int, error) {
+	rows, err := db.Query(ctx, `SELECT id FROM past_exams WHERE user_id = ?1 AND wait_at != 0 ORDER BY wait_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	line := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		line[id] = len(line) + 1
+	}
+	return line, rows.Err()
 }
 
 // PastExam returns one of the user's sets with its sources, without their text.
@@ -277,7 +310,12 @@ func (u *UserStore) PastExams(ctx context.Context, courseID int64) ([]PastExam, 
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
+	line, err := pastWaitLine(ctx, u.db)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
+		out[i].Waiting = line[out[i].ID]
 		if out[i].Files, err = pastFiles(ctx, u.db, out[i].ID, false); err != nil {
 			return nil, err
 		}
@@ -299,10 +337,90 @@ func (u *UserStore) UpdatePastExam(ctx context.Context, e PastExam) error {
 	return nil
 }
 
+// WaitPastExam puts one of the user's sets at the end of their line of sets
+// whose questions are to be read, with the key of provider. running tells
+// whether the job that last read it still runs; ErrConflict when it does or
+// when the set waits already.
+func (u *UserStore) WaitPastExam(ctx context.Context, id int64, provider string, running func(tx tenant.DB, jobID int64) (bool, error)) (PastExam, error) {
+	var out PastExam
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		e, err := pastExam(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if e.WaitAt != 0 {
+			return ErrConflict
+		}
+		if e.JobID != 0 {
+			busy, err := running(tx, e.JobID)
+			if err != nil {
+				return err
+			}
+			if busy {
+				return ErrConflict
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE past_exams SET wait_at = ?3, wait_provider = ?4 WHERE user_id = ?1 AND id = ?2`, id, now(), provider); err != nil {
+			return err
+		}
+		out, err = pastExam(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// StopPastWait takes one of the user's sets out of their line, and returns
+// it as it was: its WaitAt says whether it waited.
+func (u *UserStore) StopPastWait(ctx context.Context, id int64) (PastExam, error) {
+	var out PastExam
+	err := u.db.Tx(ctx, func(tx tenant.DB) error {
+		var err error
+		if out, err = pastExam(ctx, tx, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE past_exams SET wait_at = 0, wait_provider = '' WHERE user_id = ?1 AND id = ?2`, id)
+		return err
+	})
+	return out, err
+}
+
+// NextPastWait returns the user's set that has waited longest for its
+// questions to be read; ErrNotFound when none waits.
+func (u *UserStore) NextPastWait(ctx context.Context) (PastExam, error) {
+	var id int64
+	err := u.db.QueryRow(ctx, `SELECT id FROM past_exams WHERE user_id = ?1 AND wait_at != 0 ORDER BY wait_at, id LIMIT 1`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PastExam{}, ErrNotFound
+	}
+	if err != nil {
+		return PastExam{}, err
+	}
+	return pastExam(ctx, u.db, id)
+}
+
+// PastWaiters returns the users who have sets waiting for their questions
+// to be read.
+func (s *Store) PastWaiters(ctx context.Context) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM past_exams WHERE wait_at != 0 ORDER BY user_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // StartPastExamJob records the job that reads the questions of one of the
-// user's sets: enqueue adds it in the same transaction and returns its id.
-// running tells whether the job recorded before still holds the work;
-// ErrConflict when it does.
+// user's sets, and takes the set out of the line if it waited: enqueue adds
+// the job in the same transaction and returns its id. running tells whether
+// the job recorded before still holds the work; ErrConflict when it does.
 func (u *UserStore) StartPastExamJob(ctx context.Context, id int64, running func(tx tenant.DB, jobID int64) (bool, error),
 	enqueue func(tx tenant.DB) (int64, error)) (PastExam, error) {
 	var out PastExam
@@ -323,7 +441,8 @@ func (u *UserStore) StartPastExamJob(ctx context.Context, id int64, running func
 		if e.JobID, err = enqueue(tx); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE past_exams SET job_id = ?3 WHERE user_id = ?1 AND id = ?2`, id, e.JobID)
+		_, err = tx.Exec(ctx, `UPDATE past_exams SET job_id = ?3, wait_at = 0, wait_provider = '' WHERE user_id = ?1 AND id = ?2`, id, e.JobID)
+		e.WaitAt, e.WaitProvider, e.Waiting = 0, "", 0
 		out = e
 		return err
 	})

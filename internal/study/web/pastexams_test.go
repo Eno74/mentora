@@ -851,3 +851,85 @@ func TestIsolationPastExams(t *testing.T) {
 		t.Errorf("alice's past exams changed: %+v", o)
 	}
 }
+
+// Past exams asked to be read all at once wait in a line: two readings are
+// in the queue at a time and each one that ends starts the next, with no
+// page asking again. The line leaves the queue room for the student's other
+// jobs. A set can leave the line, and a reading in the queue can be
+// canceled; the next set takes its place.
+func TestPastExamsWaitTheirTurnToBeRead(t *testing.T) {
+	p := newPastEnv(t)
+	hold := make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(hold) }) }
+	t.Cleanup(release) // a failure still lets the queue stop
+	file := regexp.MustCompile(`"file":"([^"]+)"`)
+	var mu sync.Mutex
+	var read []string
+	p.model.read = func(task string) any {
+		<-hold
+		mu.Lock()
+		read = append(read, file.FindStringSubmatch(task)[1])
+		mu.Unlock()
+		return examFound
+	}
+	exams := map[string]pastExamView{}
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		exam := expect[pastExamView](t, p.alice.pastUpload(p.course, nil, name+".pdf", examPDF()), http.StatusCreated)
+		exams[name] = expect[pastExamView](t, p.alice.do(http.MethodPost, fmt.Sprintf("/api/past-exams/%d/extract", exam.ID),
+			map[string]string{"provider": "deepseek"}), http.StatusAccepted)
+	}
+	a, b, c, d, e := exams["a"], exams["b"], exams["c"], exams["d"], exams["e"]
+	if a.Job == nil || b.Job == nil || a.Waiting != 0 || b.Waiting != 0 || c.Job != nil || c.Waiting != 1 || d.Waiting != 2 || e.Waiting != 3 {
+		t.Fatalf("after asking for five: %+v", exams)
+	}
+	extract := func(id int64) string { return fmt.Sprintf("/api/past-exams/%d/extract", id) }
+	refused(t, "asking again for one that waits", p.alice.do(http.MethodPost, extract(c.ID), map[string]string{"provider": "deepseek"}),
+		http.StatusConflict, "past_exam_busy")
+	// The queue (MaxPending 3 here) still takes a summary.
+	summary := p.alice.job(p.course, "deepseek", p.alice.material(p.course, "notes.txt", strings.Repeat("A process is a program in execution. ", 40)))
+
+	stopped := expect[pastExamView](t, p.alice.do(http.MethodDelete, extract(d.ID), nil), http.StatusOK)
+	if stopped.Waiting != 0 || stopped.Job != nil {
+		t.Errorf("a set taken out of the line: %+v", stopped)
+	}
+	canceled := expect[pastExamView](t, p.alice.do(http.MethodDelete, extract(b.ID), nil), http.StatusOK)
+	if canceled.Job == nil || canceled.Job.Status != "failed" || canceled.Job.Error.Code != "canceled" {
+		t.Errorf("a reading canceled in the queue: %+v", canceled.Job)
+	}
+	byName := func() map[string]pastExamView {
+		out := map[string]pastExamView{}
+		for _, x := range p.alice.pastOverview(p.course).Exams {
+			out[x.Name] = x
+		}
+		return out
+	}
+	now := byName()
+	if now["c"].Job == nil || now["c"].Waiting != 0 || now["e"].Waiting != 1 || now["d"].Waiting != 0 || now["d"].Job != nil {
+		t.Fatalf("after one left the line and one was canceled: c %+v, d %+v, e %+v", now["c"], now["d"], now["e"])
+	}
+
+	// The page is not asked again: each reading that ends starts the next,
+	// also the one that found the queue full when the first ended.
+	release()
+	if job := p.alice.await(summary); job.Status != "done" {
+		t.Errorf("the summary: %+v", job)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for now = byName(); now["e"].Job == nil || now["e"].Job.Status != "done"; now = byName() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the last set was not read: %+v", now["e"])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for name, questions := range map[string]int{"a": 2, "b": 0, "c": 2, "d": 0, "e": 2} {
+		if now[name].Questions != questions || now[name].Waiting != 0 {
+			t.Errorf("%s at the end: %d questions, waiting %d", name, now[name].Questions, now[name].Waiting)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(read, " ") != "a c e" {
+		t.Errorf("read in the order %v", read)
+	}
+}

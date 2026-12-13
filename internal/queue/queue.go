@@ -183,6 +183,15 @@ func (u *UserQueue) Get(ctx context.Context, id int64) (Job, error) {
 	return job, err
 }
 
+// Active counts the user's jobs of kind that are queued or running, leaving
+// out the job except (0: none), which its handler is about to end.
+func (u *UserQueue) Active(ctx context.Context, kind string, except int64) (int, error) {
+	var n int
+	err := u.db.QueryRow(ctx, `SELECT COUNT(*) FROM jobs WHERE user_id = ?1 AND kind = ?2 AND status IN ('queued', 'running') AND id != ?3`,
+		kind, except).Scan(&n)
+	return n, err
+}
+
 // List returns the user's jobs, newest first, at most limit. subject "" means
 // every subject; onlyDone keeps finished jobs that have a result.
 func (u *UserQueue) List(ctx context.Context, subject string, onlyDone bool, limit int) ([]Job, error) {
