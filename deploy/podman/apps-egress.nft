@@ -1,7 +1,7 @@
 # /etc/harness/apps-egress.nft, loaded by apps-egress.service (root).
 #
 # The containers of the apps account must not open connections to the LAN or
-# the tailnet (the dashboard is 100.88.225.5), as IPAddressDeny= forbade the
+# the tailnet (where the dashboard is), as IPAddressDeny= forbade the
 # system units. A rootless user unit cannot set IPAddressDeny=, and pasta
 # reaches both. Outgoing container traffic leaves the host from pasta's sockets,
 # which belong to apps (uid 1008), so this drops every new connection from that

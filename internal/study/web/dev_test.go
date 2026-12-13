@@ -37,7 +37,7 @@ func TestDevLoginSignsInAnAllowlistedAddressFromTheSameMachine(t *testing.T) {
 func TestDevLoginRefusesAnythingButADirectLocalBrowser(t *testing.T) {
 	e := newEnv(t)
 	for name, mod := range map[string]func(*http.Request){
-		"peer on the network":        func(r *http.Request) { r.RemoteAddr = "100.88.225.9:50000" },
+		"peer on the network":        func(r *http.Request) { r.RemoteAddr = "100.64.0.9:50000" },
 		"relayed by the tunnel":      func(r *http.Request) { r.Header.Set("CF-Connecting-IP", "198.51.100.7") },
 		"relayed by a reverse proxy": func(r *http.Request) { r.Header.Set("X-Forwarded-For", "198.51.100.7") },
 		"public host name":           func(r *http.Request) { r.Host = "study.eno74.party" },

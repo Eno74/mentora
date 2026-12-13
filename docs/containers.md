@@ -37,7 +37,7 @@ QUADLET_UNIT_DIRS=$d /usr/libexec/podman/quadlet -dryrun -user; rm -rf "$d"
 
 ### egress
 
-system 유닛은 `IPAddressDeny=`로 사설 대역과 tailnet 대역(대시보드 `100.88.225.5`)으로 나가는 패킷을 커널에서 막았다. rootless 사용자 유닛은 그것을 쓸 수 없고, pasta는 LAN과 tailnet에 닿는다. 그래서 root가 apps 계정 전체에 nftables 규칙을 건다(`deploy/podman/apps-egress.nft`, `apps-egress.service`): uid 1008이 사설 대역으로 새 연결을 여는 것을 버린다. 컨테이너가 나가는 연결은 호스트에서 pasta의 소켓이고, pasta는 apps로 돈다. 설치는 `docs/study-container-cutover.md`의 1단계. tailnet에 닿아야 하는 서비스(예: 대시보드 API를 부르는 것)가 생기면 그 주소·포트 하나만 규칙 앞에 `accept`로 더한다. 대역 전체를 열지 않는다.
+system 유닛은 `IPAddressDeny=`로 사설 대역과 tailnet 대역(대시보드가 있는 곳)으로 나가는 패킷을 커널에서 막았다. rootless 사용자 유닛은 그것을 쓸 수 없고, pasta는 LAN과 tailnet에 닿는다. 그래서 root가 apps 계정 전체에 nftables 규칙을 건다(`deploy/podman/apps-egress.nft`, `apps-egress.service`): uid 1008이 사설 대역으로 새 연결을 여는 것을 버린다. 컨테이너가 나가는 연결은 호스트에서 pasta의 소켓이고, pasta는 apps로 돈다. 설치는 `docs/study-container-cutover.md`의 1단계. tailnet에 닿아야 하는 서비스(예: 대시보드 API를 부르는 것)가 생기면 그 주소·포트 하나만 규칙 앞에 `accept`로 더한다. 대역 전체를 열지 않는다.
 
 ### 배포 스크립트
 

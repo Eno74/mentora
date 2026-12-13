@@ -31,7 +31,7 @@ sudo systemctl enable --now apps-egress.service
 확인(eno74): 첫 줄은 `blocked`, 둘째 줄은 `open`이어야 한다.
 
 ```sh
-ssh apps@localhost 'timeout 3 bash -c "</dev/tcp/100.88.225.5/8090" 2>/dev/null && echo open || echo blocked'
+ssh apps@localhost 'timeout 3 bash -c "</dev/tcp/<대시보드의 tailnet 주소>/<포트>" 2>/dev/null && echo open || echo blocked'
 ssh apps@localhost 'timeout 5 bash -c "</dev/tcp/accounts.google.com/443" 2>/dev/null && echo open || echo blocked'
 ```
 
