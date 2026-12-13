@@ -17,7 +17,7 @@ export const CHAT_MAX_SHARE = 0.5;
 /** Room the lecture keeps beside the docked chat; with less, the chat opens as a sheet over it. */
 export const CONTENT_MIN = 960;
 
-export const SPLIT_KEY = 'mentora.lecture.split';
+export const SPLIT_RATIO_KEY = 'mentora.lecture.splitRatio';
 export const CHAT_KEY = 'mentora.chat.width';
 
 /** The PDF's and the note's widths in a lecture area `area` wide, the PDF having `share` of it. */

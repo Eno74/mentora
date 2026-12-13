@@ -10,10 +10,10 @@ import {
   clampSplit,
   loadShare,
   PANE_MIN,
-  paneWidths,
   panesFit,
+  paneWidths,
   SPLIT_DEFAULT,
-  SPLIT_KEY,
+  SPLIT_RATIO_KEY,
   saveShare,
   splitAt,
 } from './resize.ts';
@@ -90,9 +90,9 @@ describe('chat panel width', () => {
 describe('kept widths', () => {
   it('are remembered and read back', () => {
     const store = memory();
-    saveShare(SPLIT_KEY, 0.375, store);
+    saveShare(SPLIT_RATIO_KEY, 0.375, store);
     saveShare(CHAT_KEY, 0.3, store);
-    expect(loadShare(SPLIT_KEY, store)).toBe(0.375);
+    expect(loadShare(SPLIT_RATIO_KEY, store)).toBe(0.375);
     expect(loadShare(CHAT_KEY, store)).toBe(0.3);
   });
 
@@ -108,8 +108,8 @@ describe('kept widths', () => {
   it('ignore what is not a share', () => {
     const store = memory();
     for (const kept of ['', 'abc', '0', '1', '-0.2', '3']) {
-      store.setItem(SPLIT_KEY, kept);
-      expect(loadShare(SPLIT_KEY, store)).toBeNull();
+      store.setItem(SPLIT_RATIO_KEY, kept);
+      expect(loadShare(SPLIT_RATIO_KEY, store)).toBeNull();
     }
   });
 });

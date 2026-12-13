@@ -4,6 +4,7 @@
 // in the note is finer than a page (a page can have several paragraphs), so switching back to the note returns to the
 // very paragraph that was being read, as long as the PDF is still on a page of that paragraph's block.
 import type { NoteBlock } from './model.ts';
+import { SPLIT_RATIO_KEY } from './resize.ts';
 
 /** A paragraph of a note: the index of its block and of the paragraph within the block. */
 export interface NotePlace {
@@ -118,7 +119,23 @@ export interface LectureLook {
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
 
 const VIEW_KEY = 'mentora.lecture.view';
-const SPLIT_KEY = 'mentora.lecture.split';
+const SPLIT_KEY = 'mentora.lecture.splitOn';
+/** Where both whether the sides are side by side ('0' or '1') and the PDF's share of them (resize.ts) were kept, the
+ * one written last replacing the other. */
+const OLD_SPLIT_KEY = 'mentora.lecture.split';
+
+/**
+ * Moves what was kept under the old shared key to the key of its own, by its form: '0' or '1' is side by side off or
+ * on, a share is the PDF's share (kept only while side by side was on, which it still is by default). A key of its
+ * own that is already kept is not replaced. Run once before either is read.
+ */
+export function moveOldSplit(store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = localStorage): void {
+  const old = store.getItem(OLD_SPLIT_KEY);
+  if (old === null) return;
+  store.removeItem(OLD_SPLIT_KEY);
+  const key = old === '0' || old === '1' ? SPLIT_KEY : Number(old) > 0 && Number(old) < 1 ? SPLIT_RATIO_KEY : null;
+  if (key !== null && store.getItem(key) === null) store.setItem(key, old);
+}
 
 /** The kept look: the PDF, side by side, for whatever is not kept (or not understood). */
 export function loadLook(store: Store = localStorage): LectureLook {
