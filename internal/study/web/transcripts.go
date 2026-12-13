@@ -55,7 +55,7 @@ type paragraphView struct {
 	Text       string `json:"text"`
 	MaterialID int64  `json:"material_id"` // the PDF it was said at
 	Page       int    `json:"page"`        // the page of that PDF
-	Kind       string `json:"kind"`        // explain, extra, exam
+	Kind       string `json:"kind"`        // explain, extra
 	Decided    string `json:"decided"`     // text, order, model, pending
 }
 
@@ -371,7 +371,7 @@ type remarkView struct {
 }
 
 // getRemarks lists what the transcripts of a course have that the materials
-// do not, and what they say about the exam.
+// do not, with the course's memories about the exam.
 func (s *Server) getRemarks(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -396,28 +396,20 @@ func (s *Server) getRemarks(w http.ResponseWriter, r *http.Request, a account) {
 		CourseName string       `json:"course_name"`
 		Memories   []memoryView `json:"memories"` // what the student remembers about the exam
 		Extra      []remarkView `json:"extra"`
-		Exam       []remarkView `json:"exam"`
 	}{CourseID: c.ID, CourseName: c.Name, Memories: []memoryView{}}
 	for _, m := range memories {
 		if m.Kind == "exam" {
 			out.Memories = append(out.Memories, viewMemory(m))
 		}
 	}
-	for _, kind := range []string{"extra", "exam"} {
-		list, err := a.us.Remarks(r.Context(), id, kind)
-		if err != nil {
-			fail(w, "list remarks", err)
-			return
-		}
-		views := make([]remarkView, len(list))
-		for i, rm := range list {
-			views[i] = remarkView{rm.TranscriptID, rm.TranscriptName, rm.MaterialName, viewParagraph(rm.TranscriptParagraph, rm.MaterialID, rm.Page)}
-		}
-		if kind == "extra" {
-			out.Extra = views
-		} else {
-			out.Exam = views
-		}
+	list, err := a.us.Remarks(r.Context(), id)
+	if err != nil {
+		fail(w, "list remarks", err)
+		return
+	}
+	out.Extra = make([]remarkView, len(list))
+	for i, rm := range list {
+		out.Extra[i] = remarkView{rm.TranscriptID, rm.TranscriptName, rm.MaterialName, viewParagraph(rm.TranscriptParagraph, rm.MaterialID, rm.Page)}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

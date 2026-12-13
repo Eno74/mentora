@@ -14,13 +14,11 @@ import {
   statusText,
 } from '../lib/messages.ts';
 import { type Config, type Job, paged, type Remarks } from '../lib/model.ts';
-import { RemarkList } from '../lib/Remarks.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { noticeChanged } from '../lib/noticeExams.ts';
 import { eventTitle, examFacts, NoticeBadge, scopeText, when } from './CourseHome.tsx';
 import { NoticeSource } from './NoticeExamsPage.tsx';
 import { CourseImportancePicker } from './Importance.tsx';
-import { courseRemark } from './Transcripts.tsx';
 
 /** The course's memories, on a page of their own. */
 export function CourseMemoryPage({ id }: { id: number }) {
@@ -35,8 +33,8 @@ export function CourseMemoryPage({ id }: { id: number }) {
 }
 
 /**
- * Getting ready for the course's exams: each exam with its scope and how much of it is studied, then what the
- * transcripts say about the exam and the exam memories.
+ * Getting ready for the course's exams: each exam with its scope and how much of it is studied, then the exam
+ * memories.
  */
 export function CourseExamPage({ id }: { id: number }) {
   const { course, error } = useCourseDetail(id);
@@ -127,34 +125,24 @@ export function CourseExamPage({ id }: { id: number }) {
 
       {remarksError && <p className="error">{remarksError}</p>}
       {remarks && (
-        <>
-          <section className="card">
-            <h2>출제 경향 메모리</h2>
-            {remarks.memories.length === 0 ? (
-              <p className="muted">
-                없습니다. <a href={`#/courses/${id}/memory`}>메모리</a>에 "자료 밖 내용도 시험에 나옴" 같은 것을 적어 둘
-                수 있습니다.
-              </p>
-            ) : (
-              <ul className="list">
-                {remarks.memories.map((m) => (
-                  <li key={m.id} className="remark-text">
-                    {m.text}
-                    {m.course_id === 0 && <span className="muted"> · 모든 과목</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-          <section className="card">
-            <h2>녹취의 시험 언급 {remarks.exam.length}개</h2>
-            {remarks.exam.length === 0 ? (
-              <p className="muted">녹취에서 시험 이야기를 찾지 못했습니다.</p>
-            ) : (
-              <RemarkList remarks={remarks.exam.map(courseRemark)} />
-            )}
-          </section>
-        </>
+        <section className="card">
+          <h2>출제 경향 메모리</h2>
+          {remarks.memories.length === 0 ? (
+            <p className="muted">
+              없습니다. <a href={`#/courses/${id}/memory`}>메모리</a>에 "자료 밖 내용도 시험에 나옴" 같은 것을 적어 둘
+              수 있습니다.
+            </p>
+          ) : (
+            <ul className="list">
+              {remarks.memories.map((m) => (
+                <li key={m.id} className="remark-text">
+                  {m.text}
+                  {m.course_id === 0 && <span className="muted"> · 모든 과목</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       )}
     </>
   );

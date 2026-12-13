@@ -16,7 +16,6 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
   const { course, keys, error, setError, refresh } = useCourseDetail(id);
   const [adding, setAdding] = useState<AddTab | null>(null);
   const [plan, setPlan] = useState<PlanItem[] | null>(null);
-  const [examMentions, setExamMentions] = useState(0);
   const [suggestions, setSuggestions] = useState(0);
   const [chats, setChats] = useState<ChatSession[]>([]);
 
@@ -32,10 +31,6 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
 
   useEffect(() => {
     void loadPlan();
-    api.remarks(id).then(
-      (r) => setExamMentions(r.exam.length),
-      () => {},
-    );
     api.memories(id).then(
       (list) => setSuggestions(list.suggestions.filter((s) => s.course_id === id).length),
       () => {},
@@ -87,7 +82,7 @@ export function CoursePage({ id, config }: { id: number; config: Config }) {
       {error && <p className="error">{error}</p>}
       <div className="course-columns">
         <div className="course-main">
-          <CourseBoard course={course} examMentions={examMentions} refresh={refresh} onAdd={setAdding} />
+          <CourseBoard course={course} refresh={refresh} onAdd={setAdding} />
         </div>
         <aside className="course-aside">
           <CourseAside

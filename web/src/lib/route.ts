@@ -10,7 +10,7 @@ export type Route =
   /** `at`: the page of the PDF to open, from #/materials/7/12. */
   | { page: 'material'; id: number; at?: number }
   | { page: 'remarks'; id: number }
-  /** The course's exams with their scope, what the transcripts say about them, and its exam memories. */
+  /** The course's exams with their scope, and its exam memories. */
   | { page: 'course-exam'; id: number }
   /** What the LMS's notices announce about the course's exams, to apply or dismiss. */
   | { page: 'course-notices'; id: number }

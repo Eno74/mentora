@@ -2,7 +2,6 @@ package transcript
 
 import (
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,7 +13,6 @@ type Kind string
 const (
 	Explain Kind = "explain" // explains what the page says
 	Extra   Kind = "extra"   // says what is not in the slides
-	Exam    Kind = "exam"    // says something about the exam
 )
 
 // Decided says how a paragraph's page and kind were found.
@@ -75,12 +73,6 @@ func pageMarker(line string) (int, bool) {
 	n, err := strconv.Atoi(number)
 	return n, err == nil && n >= 1
 }
-
-// examTalk is how a professor talks about the exam.
-var examTalk = regexp.MustCompile(`시험|중간고사|기말고사|출제|기출|퀴즈|외워|외우세요|외울|암기|(?i:\bexams?\b|\bquiz|\bmidterms?\b)`)
-
-// ExamTalk reports whether a paragraph talks about the exam.
-func ExamTalk(text string) bool { return examTalk.MatchString(text) }
 
 // Thresholds of the text comparison (cosine of tf-idf vectors, 0 to 1).
 const (
@@ -154,27 +146,19 @@ func Match(pages []string, paragraphs []Paragraph) []Placement {
 	for i, page := range path {
 		p := &out[i]
 		p.Page = page + 1
-		exam := ExamTalk(paragraphs[i].Text)
 		if strong[i] {
 			p.Decided, p.Kind = ByText, Explain
-			if exam {
-				p.Kind = Exam
-			}
 			continue
 		}
 		before, after := before[i], after[i]
 		settled := (before == page || before < 0) && (after == page || after < 0) && (before >= 0 || after >= 0)
 		switch {
-		case settled && exam:
-			p.Decided, p.Kind = ByOrder, Exam
 		case settled && best[i] < offScore:
 			p.Decided, p.Kind = ByOrder, Extra
 		default:
 			p.Decided = Pending
 			p.Kind = Extra
-			if exam {
-				p.Kind = Exam
-			} else if best[i] >= offScore {
+			if best[i] >= offScore {
 				p.Kind = Explain
 			}
 			from, to := page, page

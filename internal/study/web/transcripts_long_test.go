@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -88,8 +89,6 @@ func longCues() []longCueText {
 					story = 0
 				}
 				text = stories[n%len(stories)]
-			case n == 3 && page == 10:
-				text = fmt.Sprintf("이 부분은 시험에 꼭 나옵니다 %s %s", words[0], words[1])
 			case n%3 == 2: // talk with none of the page's words
 				text = filler[r.IntN(len(filler))] + " " + filler[r.IntN(len(filler))]
 			default:
@@ -285,15 +284,25 @@ func TestLongTranscriptOverSeveralMaterials(t *testing.T) {
 
 	// The course's collection names the PDF and its own page.
 	type remarks struct {
-		Exam []struct {
+		Extra []struct {
 			MaterialID   int64  `json:"material_id"`
 			MaterialName string `json:"material_name"`
 			Page         int    `json:"page"`
-		} `json:"exam"`
+		} `json:"extra"`
 	}
 	r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK)
-	if len(r.Exam) != 1 || r.Exam[0].MaterialID != materials[1] || r.Exam[0].MaterialName != "week2.pdf" || r.Exam[0].Page != 3 {
-		t.Fatalf("exam remarks: %+v", r.Exam)
+	inSecond := 0
+	for _, x := range r.Extra {
+		m := slices.Index(materials, x.MaterialID)
+		if m < 0 || x.MaterialName != fmt.Sprintf("week%d.pdf", m+1) || x.Page < 1 || x.Page > longPages {
+			t.Fatalf("remark: %+v", x)
+		}
+		if m == 1 {
+			inSecond++
+		}
+	}
+	if inSecond == 0 {
+		t.Fatalf("no remark on week2.pdf among %d", len(r.Extra))
 	}
 
 	// The same class as text, without times.

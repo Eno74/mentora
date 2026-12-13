@@ -671,6 +671,9 @@ func TestSyncCarriesTranscripts(t *testing.T) {
 	if err != nil || got.Name != "1주차.srt" || got.Names != 5 || got.Paragraphs != 2 || got.Pending != 1 || len(got.Materials) != 1 || got.Materials[0].ID != m.ID {
 		t.Fatalf("b's transcript: %+v %v", got, err)
 	}
+	// The paragraph kept as 'exam' (a kind since removed) travels as it is
+	// and reads as what its page explains.
+	paragraphs[0].Kind = "explain"
 	items, err := b.us.TranscriptParagraphs(ctx, tr.ID, false)
 	if err != nil || fmt.Sprint(items) != fmt.Sprint(paragraphs) {
 		t.Fatalf("b's paragraphs: %+v %v", items, err)

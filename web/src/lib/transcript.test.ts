@@ -102,16 +102,16 @@ describe('transcript remarks', () => {
   it('takes the paragraphs of a page range of the material from every transcript, in order', () => {
     const first = transcript(1, '1교시.srt', [
       paragraph(1, 1, 'explain'),
-      paragraph(2, 2, 'exam'),
+      paragraph(2, 2, 'explain'),
       paragraph(3, 3, 'extra'),
       // The class went on to the second PDF: its page 2 is not page 2 of the first.
-      paragraph(4, 2, 'exam', 2),
+      paragraph(4, 2, 'explain', 2),
     ]);
     const second = transcript(2, '2교시.srt', [paragraph(1, 2, 'extra'), paragraph(2, 4, 'explain')]);
     const onTwo = remarksOfPages([first, second], 1, 2, 3);
     expect(onTwo.map((r) => `${r.transcript}:${r.seq}`)).toEqual(['1교시.srt:2', '1교시.srt:3', '2교시.srt:1']);
     expect(remarksOfPages([first, second], 2, 1, 9).map((r) => `${r.transcript}:${r.seq}`)).toEqual(['1교시.srt:4']);
-    expect(kindCounts(onTwo)).toBe('시험 언급 1 · 자료에 없는 말 2');
+    expect(kindCounts(onTwo)).toBe('자료에 없는 말 2 · 자료 설명 1');
     expect(kindCounts([])).toBe('');
     // A transcript whose paragraphs are not loaded yet adds nothing.
     expect(remarksOfPages([{ ...second, items: undefined }], 1, 1, 9)).toEqual([]);
