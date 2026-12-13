@@ -713,7 +713,6 @@ button.category-head:hover {
   display: flex;
   flex: 0 1 auto;
   align-items: flex-end;
-  gap: 0.125rem;
   min-width: 0;
 }
 
@@ -806,8 +805,21 @@ button.category-head:hover {
   color: var(--heading);
 }
 
-.doc-tab-add {
-  align-self: center;
+/* The + is the row's last item, right after the last tab as in a browser; when the tabs overflow it stays at the
+   row's right end over them. In the row rather than after it: the row's own width follows the tabs' whole names
+   (a flex row sizes to its items' content, not their 15rem basis), which left a gap between the last tab and a +
+   placed after the row. */
+.doc-tab-add-slot {
+  position: sticky;
+  right: 0;
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  align-items: center;
+  /* Clear of the row's bottom line, which the tabs reach over. */
+  margin-bottom: 1px;
+  padding-left: 0.125rem;
+  background: var(--bg);
 }
 
 /* A phone: the top bar already names the course, so going back is the arrow alone, and the tabs are narrower. */
