@@ -4033,26 +4033,16 @@ a.chat-model {
   margin: 1rem auto 0;
 }
 
-.chat-tree svg {
+.chat-tree > svg {
   position: absolute;
   inset: 0;
   overflow: visible;
 }
 
-.chat-tree path {
+.chat-tree > svg path {
   fill: none;
   stroke: var(--border-strong);
   stroke-width: 1.5;
-}
-
-.chat-tree circle {
-  fill: var(--surface);
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.chat-tree circle.chat-tree-current {
-  fill: var(--accent);
 }
 
 .chat-node {
@@ -4064,14 +4054,118 @@ a.chat-model {
   padding: 0 0.25rem;
 }
 
+/* The dot and the title of a node: one button whose dot sits on the tree's lines (centre 12px from the node's top). */
+.chat-node-open,
+.chat-node form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+
+.chat-node-open {
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+
+.chat-node-dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  transition:
+    background-color 0.17s ease,
+    box-shadow 0.17s ease;
+}
+
 .chat-node-label {
   display: block;
   max-width: 100%;
-  min-height: 2rem;
+  min-height: var(--control-h);
   padding: 0.25rem 0.6rem;
   overflow: hidden;
-  text-overflow: ellipsis;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: var(--button-2);
+  color: var(--button-2-text);
   font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: calc(var(--control-h) - 0.5rem - 2px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    background-color 0.17s ease,
+    border-color 0.17s ease;
+}
+
+/* The session on screen: a filled dot, an accent title. */
+.chat-node-current .chat-node-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.chat-node-current .chat-node-label {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.chat-node:not(.chat-node-current) .chat-node-open:hover .chat-node-dot,
+.chat-node:not(.chat-node-current) .chat-node-open:focus-visible .chat-node-dot {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.chat-node:not(.chat-node-current) .chat-node-open:hover .chat-node-label,
+.chat-node:not(.chat-node-current) .chat-node-open:focus-visible .chat-node-label {
+  border-color: var(--accent);
+  background: var(--button-2-hover);
+}
+
+.chat-node.chat-node-current .chat-node-open:hover .chat-node-label,
+.chat-node.chat-node-current .chat-node-open:focus-visible .chat-node-label {
+  background: var(--accent-hover);
+}
+
+.chat-node-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chat-node-more:hover,
+.chat-node-more[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+@media (pointer: coarse) {
+  .chat-node-more {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .chat-node-page {
+    min-width: 2.5rem;
+    min-height: 2rem;
+  }
 }
 
 .chat-node-meta {
@@ -4089,6 +4183,7 @@ a.chat-model {
   font: inherit;
   font-size: 0.6875rem;
   line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -4102,6 +4197,7 @@ a.chat-model {
   color: var(--accent-ink);
   font-size: 0.75rem;
   font-weight: 650;
+  white-space: nowrap;
 }
 
 .chat-node input {
@@ -4112,7 +4208,7 @@ a.chat-model {
 
 .chat-menu {
   position: absolute;
-  top: 2.4rem;
+  top: 100%;
   z-index: 5;
   display: flex;
   flex-direction: column;
