@@ -818,16 +818,17 @@ function Message({
             </button>
           ))}
           {/* Another material of the course, opened on that page as a tab of the lecture screen (its own tab if open,
-              of its course's lecture if it moved course). The lecture left keeps its draft and place, kept as any
-              tab switch keeps them. A plain link: Ctrl/⌘-click and a middle click still open a browser tab. */}
+              of its course's lecture if it moved course), or a past exam question, opened at it in the exam's tab.
+              The lecture left keeps its draft and place, kept as any tab switch keeps them. A plain link: Ctrl/⌘-click
+              and a middle click still open a browser tab. */}
           {message.ref_cites.map((r) => (
             <a
-              key={`${r.material_id}/${r.page}`}
+              key={r.question_id ? `q${r.question_id}` : `${r.material_id}/${r.page}`}
               className="button chat-ref"
               href={refHref(r)}
-              title={`${refTitle(r)} · 자료 탭으로 열기`}
+              title={`${refTitle(r)} · ${r.source === 'exam' ? '기출 탭에서 그 문제로 열기' : '자료 탭으로 열기'}`}
             >
-              <Glyph name="file" size={14} />
+              <Glyph name={r.source === 'exam' ? 'exam' : 'file'} size={14} />
               <span>{refLabel(r)}</span>
             </a>
           ))}

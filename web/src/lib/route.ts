@@ -20,9 +20,9 @@ export type Route =
   | { page: 'past-run'; id: number; run: number }
   /**
    * A past exam open as a tab of the study screen, answered beside its original; from #/past/5, or #/past/5/21 for its
-   * sitting 21.
+   * sitting 21, or #/past/5/q/12 open at its question 12.
    */
-  | { page: 'past-tab'; id: number; run?: number }
+  | { page: 'past-tab'; id: number; run?: number; question?: number }
   /** The past exam questions of the course last answered wrong. */
   | { page: 'past-wrong'; id: number }
   | { page: 'course-memory'; id: number }
@@ -75,6 +75,10 @@ export function parseRoute(hash: string): Route {
     const [run] = rest;
     if (rest.length === 1 && run !== undefined && ID.test(run))
       return { page: 'past-tab', id: Number(rawId), run: Number(run) };
+    // A question of it, from a citation: #/past/5/q/12.
+    const [, question] = rest;
+    if (rest.length === 2 && run === 'q' && question !== undefined && ID.test(question))
+      return { page: 'past-tab', id: Number(rawId), question: Number(question) };
   }
   if ((head === 'courses' || head === 'jobs') && rawId !== undefined && ID.test(rawId)) {
     const id = Number(rawId);

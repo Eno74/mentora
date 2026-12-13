@@ -21,6 +21,10 @@ const (
 	SearchMaterial   = "material"   // the extracted text of the material
 	SearchNote       = "note"       // a block of its lecture note
 	SearchTranscript = "transcript" // what class transcripts say on the page
+	// SearchExam is a question of the course's past exams. It is not in the
+	// index: a course has few, and they are searched as they are
+	// (study.examExcerpts).
+	SearchExam = "exam"
 )
 
 // textChunk is how much of a text file, which has no pages, one search page

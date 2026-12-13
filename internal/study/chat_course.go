@@ -1,10 +1,12 @@
 package study
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,12 @@ import (
 // first and is given as before; the excerpts only add to it, within
 // courseTokens, so a question costs at most that much more. An answer cites
 // an excerpt as [#ID p.N]; only excerpts the model was given count as cited.
+//
+// The questions of the course's past exams are searched too, as they are
+// (a course has a few hundred at most): one that has the question's words is
+// given as an excerpt [#Q<question id>] within courseExamTokens, so a question
+// on a lecture finds how the exams asked about it, and a past exam question
+// asked about in its tab finds the others like it.
 
 // Bounds of the excerpts given with a question.
 const (
@@ -29,7 +37,12 @@ const (
 	excerptTokens    = 800   // one excerpt, at most
 	excerptsPerItem  = 3     // excerpts of one material, at most
 	courseCandidates = 30    // pages the search returns, best first
-	questionTerms    = 24    // words of the question searched for
+	// Past exam questions given with a question, at most, and the share of
+	// courseTokens they may take.
+	courseExamExcerpts = 2
+	courseExamTokens   = 1_000
+	examExcerptTokens  = 500
+	questionTerms      = 24 // words of the question searched for
 	// pageTerms are the words of the page on screen searched for when the
 	// question names too little by itself ("이 쪽 설명해 줘").
 	pageTerms = 16
@@ -42,6 +55,7 @@ var excerptSources = map[string]string{
 	store.SearchMaterial:   "its text",
 	store.SearchNote:       "its lecture note",
 	store.SearchTranscript: "what the professor said on it in class (transcript)",
+	store.SearchExam:       "a question of the course's past exams",
 }
 
 // RunSearchIndex indexes the materials whose search pages are out of date
@@ -115,8 +129,86 @@ func (s *Service) courseExcerpts(ctx context.Context, us *store.UserStore, cours
 	if err != nil {
 		return "", nil, err
 	}
-	block, refs := excerpts(hits, terms, courseTokens)
-	return block, refs, nil
+	past, err := us.PastStandings(ctx, courseID)
+	if err != nil {
+		return "", nil, err
+	}
+	var quoted strings.Builder
+	for _, a := range question.Attachments {
+		if a.Kind == "text" && a.Source == "exam" {
+			quoted.WriteString(a.Text)
+		}
+	}
+	exams, examRefs := examExcerpts(past, terms, quoted.String(), courseExamTokens)
+	block, refs := excerpts(hits, terms, courseTokens-llm.EstimateTokens(exams))
+	if exams == "" {
+		return block, refs, nil
+	}
+	if block == "" {
+		block = strings.TrimSuffix(excerptsHead, "\n")
+	}
+	return block + "\n\n" + exams, append(refs, examRefs...), nil
+}
+
+// examExcerpts picks the questions of the course's past exams that have the
+// most of the terms, at least two of them, the newest exam first among equal
+// ones: courseExamExcerpts at most, within budget tokens with their markers.
+// A question quoted (its text in quoted, the question asked about in a past
+// exam's tab) is left out: it is given already.
+func examExcerpts(standings []store.PastStanding, terms []search.Term, quoted string, budget int) (string, []store.ChatRef) {
+	need := min(2, len(terms))
+	type found struct {
+		st     store.PastStanding
+		text   string
+		covers int
+	}
+	var list []found
+	for _, st := range standings {
+		if st.Exam.Origin == store.PastGenerated {
+			continue
+		}
+		var b strings.Builder
+		b.WriteString(st.Body)
+		for i, c := range st.Choices {
+			fmt.Fprintf(&b, "\n(%d) %s", i+1, c)
+		}
+		if st.Answer != "" {
+			fmt.Fprintf(&b, "\nanswer: %s", st.Answer)
+		}
+		text := b.String()
+		body := []rune(strings.TrimSpace(st.Body))
+		if quoted != "" && len(body) > 0 && strings.Contains(quoted, string(body[:min(len(body), 60)])) {
+			continue
+		}
+		if c := search.Covers(st.Topic+"\n"+text, terms); c >= need && c > 0 {
+			list = append(list, found{st, text, c})
+		}
+	}
+	slices.SortStableFunc(list, func(a, b found) int { return b.covers - a.covers })
+	var out strings.Builder
+	var refs []store.ChatRef
+	used := 0
+	for _, f := range list {
+		if len(refs) == courseExamExcerpts {
+			break
+		}
+		number := cmp.Or(f.st.Number, strconv.Itoa(f.st.Position))
+		ref := store.ChatRef{Name: fmt.Sprintf("%s %s번", PastLabel(f.st.Exam), number), Source: store.SearchExam, ExamID: f.st.Exam.ID, QuestionID: f.st.ID}
+		open := fmt.Sprintf("=== excerpt %s: past exam question %q (%s) ===\n", refMark(ref), ref.Name, f.st.Kind)
+		const end = "\n=== end of excerpt ===\n\n"
+		frame := llm.EstimateTokens(open) + llm.EstimateTokens(end)
+		room := min(examExcerptTokens, budget-used-frame)
+		if room < 80 {
+			break
+		}
+		text := search.Excerpt(f.text, terms, room)
+		out.WriteString(open)
+		out.WriteString(text)
+		out.WriteString(end)
+		used += frame + llm.EstimateTokens(text)
+		refs = append(refs, ref)
+	}
+	return strings.TrimSuffix(out.String(), "\n\n"), refs
 }
 
 func containsTerm(list []search.Term, t search.Term) bool {
@@ -135,9 +227,10 @@ func containsTerm(list []search.Term, t search.Term) bool {
 // matches far worse than the best, or has fewer than two of the terms, is
 // left out.
 func excerpts(hits []store.SearchHit, terms []search.Term, budget int) (string, []store.ChatRef) {
-	const head = "Excerpts of the course's other materials, found by searching the student's question. The lecture's pages above come first; these only add to them.\n\n"
-	return excerptsUnder(head, hits, terms, budget)
+	return excerptsUnder(excerptsHead, hits, terms, budget)
 }
+
+const excerptsHead = "Excerpts of the course's other materials and past exam questions, found by searching the student's question. The lecture's pages above come first; these only add to them.\n\n"
 
 // excerptsUnder is excerpts with the sentence that introduces them to the
 // model: what they are excerpts of, and what they are for.
@@ -188,8 +281,11 @@ func pageWords(page int) string {
 }
 
 // refMark is how the model cites an excerpt: [#12 p.3], or [#12] for a part
-// of a text file.
+// of a text file, or [#Q34] for a past exam question.
 func refMark(r store.ChatRef) string {
+	if r.QuestionID != 0 {
+		return fmt.Sprintf("[#Q%d]", r.QuestionID)
+	}
 	if r.Page == 0 {
 		return fmt.Sprintf("[#%d]", r.MaterialID)
 	}
@@ -200,24 +296,28 @@ func refMark(r store.ChatRef) string {
 // material: the page an answer's citation opens.
 func hasRef(list []store.ChatRef, r store.ChatRef) bool {
 	for _, x := range list {
-		if x.MaterialID == r.MaterialID && x.Page == r.Page {
+		if x.MaterialID == r.MaterialID && x.Page == r.Page && x.QuestionID == r.QuestionID {
 			return true
 		}
 	}
 	return false
 }
 
-var refCitation = regexp.MustCompile(`\[#(\d{1,15})(?:,?\s*p\.\s?(\d{1,4}))?\]`)
+var refCitation = regexp.MustCompile(`\[#(Q?)(\d{1,15})(?:,?\s*p\.\s?(\d{1,4}))?\]`)
 
 // citedRefs returns the excerpts an answer cites, in the order it first cites
 // them, keeping only excerpts that were given to the model.
 func citedRefs(text string, given []store.ChatRef) []store.ChatRef {
 	var out []store.ChatRef
 	for _, m := range refCitation.FindAllStringSubmatch(text, -1) {
-		id, _ := strconv.ParseInt(m[1], 10, 64)
-		page, _ := strconv.Atoi(m[2])
+		id, _ := strconv.ParseInt(m[2], 10, 64)
+		page, _ := strconv.Atoi(m[3])
 		for _, r := range given {
-			if r.MaterialID == id && r.Page == page && !hasRef(out, r) {
+			cited := r.QuestionID == 0 && r.MaterialID == id && r.Page == page
+			if m[1] == "Q" {
+				cited = r.QuestionID == id
+			}
+			if cited && !hasRef(out, r) {
 				out = append(out, r)
 			}
 		}

@@ -11,7 +11,7 @@ import (
 )
 
 // excerptsHead starts the excerpts in the instructions.
-const excerptsHead = "Excerpts of the course's other materials, found by searching"
+const excerptsHead = "Excerpts of the course's other materials and past exam questions, found by searching"
 
 // "과목 전체 참고": a question also brings the pages of the course's other
 // materials that match it, after the material on screen and within their
@@ -71,5 +71,60 @@ func TestChatLooksInTheOtherMaterialsOfTheCourse(t *testing.T) {
 	readStream(t, bob.ask(bs.ID, map[string]any{"text": "신뢰구간은 어떻게 구해?", "page": 1}))
 	if strings.Contains(model.last().System, excerptsHead) {
 		t.Errorf("bob got excerpts of another course:\n%s", model.last().System)
+	}
+}
+
+// "과목 전체 참고" finds the course's past exam questions too: a question on
+// a lecture brings the past questions that have its words, cited as [#Q…]
+// and named by their exam and number for their chip; a past exam question
+// quoted in its tab brings the course's materials and the other questions
+// like it, not itself. Never another user's.
+func TestChatFindsTheCoursePastExamQuestions(t *testing.T) {
+	model := &chatModel{}
+	e := newEnv(t, func(o *options) { o.provider = model.provider })
+	alice, bob := e.signIn("alice@example.com"), e.signIn("bob@example.com")
+	stats := alice.course("통계학")
+	week6 := alice.pdf(stats, "6주차 표본분포.pdf", pdftest.Text("표본평균의 분포", "표준오차는 표준편차를 루트 n으로 나눈 값이다."))
+	week5 := alice.pdf(stats, "5주차 추정.pdf", pdftest.Text("점추정과 구간추정", "신뢰구간은 표본평균에 표준오차의 1.96배를 더하고 뺀다."))
+	alice.key("anthropic", testKey("alice"))
+	exam := alice.pastPaste(stats, map[string]any{"year": 2024, "term": "2", "kind": "final", "text": "3. 신뢰구간 식을 쓰시오.\n4. 신뢰구간의 폭을 설명하시오.\n5. 분산의 정의를 쓰시오.\n"})
+	question := func(c *client, examID int64, number, body string) pastQuestionView {
+		t.Helper()
+		return expect[pastQuestionView](t, c.do(http.MethodPost, fmt.Sprintf("/api/past-exams/%d/questions", examID),
+			map[string]any{"number": number, "kind": "essay", "body": body}), http.StatusCreated)
+	}
+	interval := question(alice, exam.ID, "3", "표본평균과 표준오차로 95% 신뢰구간을 구하는 식을 쓰시오.")
+	width := question(alice, exam.ID, "4", "표본 크기가 커지면 신뢰구간의 폭은 어떻게 되는가? 표준오차로 설명하시오.")
+	question(alice, exam.ID, "5", "분산의 정의를 쓰시오.")
+	bobExam := bob.pastPaste(bob.course("통계학"), map[string]any{"year": 2023, "kind": "midterm", "text": "1. 밥의 문제를 직접 정리했다. 신뢰구간과 표준오차.\n"})
+	question(bob, bobExam.ID, "1", "밥의 비밀 신뢰구간 표준오차 문제")
+
+	// On a lecture: the past questions with the words.
+	c := &chatEnv{env: e, alice: alice, model: model, material: week6}
+	s := c.session(alice, 2)
+	model.answers = []string{fmt.Sprintf("기출에도 나왔습니다 [#Q%d].", interval.ID)}
+	got := readStream(t, alice.ask(s.ID, map[string]any{"text": "신뢰구간은 표준오차로 어떻게 구해?", "page": 2}))
+	system := model.last().System
+	if !strings.Contains(system, fmt.Sprintf("=== excerpt [#Q%d]: past exam question \"2024 2학기 기말 3번\" (essay) ===\n표본평균과 표준오차로", interval.ID)) ||
+		!strings.Contains(system, fmt.Sprintf("[#Q%d]", width.ID)) {
+		t.Fatalf("no past questions in the instructions:\n%s", system)
+	}
+	if strings.Contains(system, "분산의 정의") || strings.Contains(system, "밥의 비밀") {
+		t.Errorf("a past question without the words, or Bob's:\n%s", system)
+	}
+	want := chatRefView{Name: "2024 2학기 기말 3번", Source: "exam", ExamID: exam.ID, QuestionID: interval.ID}
+	if !slices.Equal(got.answer.RefCites, []chatRefView{want}) || !slices.Contains(got.answer.Refs, want) {
+		t.Errorf("refs %+v, cited %+v", got.answer.Refs, got.answer.RefCites)
+	}
+
+	// In the past exam's tab: the question quoted is not given again, the
+	// other one like it and the course's materials are.
+	model.answers = []string{"네."}
+	readStream(t, alice.ask(s.ID, map[string]any{"text": "이 문제 풀이 방향 알려 줘", "page": 2, "attachments": []map[string]any{
+		{"kind": "text", "source": "exam", "page": 0, "text": "[기출 2024 2학기 기말 3번]\n표본평균과 표준오차로 95% 신뢰구간을 구하는 식을 쓰시오."}}}))
+	system = model.last().System
+	if strings.Contains(system, fmt.Sprintf("[#Q%d]", interval.ID)) || !strings.Contains(system, fmt.Sprintf("[#Q%d]", width.ID)) ||
+		!strings.Contains(system, fmt.Sprintf("=== excerpt [#%d p.2]", week5)) {
+		t.Errorf("a quoted past question's excerpts:\n%s", system)
 	}
 }

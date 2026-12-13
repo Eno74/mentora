@@ -134,6 +134,23 @@ describe('answers and attachments', () => {
     expect(refs.map(refHref)).toEqual(['#/materials/12/5', '#/materials/4']);
   });
 
+  it('names a past exam question by its exam and number, and opens it in the exam tab at that question', () => {
+    const exam = {
+      material_id: 0,
+      name: '2024 2학기 기말 3번',
+      page: 0,
+      source: 'exam' as const,
+      exam_id: 7,
+      question_id: 31,
+    };
+    const material = { material_id: 31, name: '스택.pdf', page: 0, source: 'material' as const };
+    expect(citeMarkdown('기출에 나왔다 [#Q31]. 자료는 [#31]. 없는 것 [#Q9]', [exam, material])).toBe(
+      '기출에 나왔다 (2024 2학기 기말 3번). 자료는 (스택). 없는 것 (기출)',
+    );
+    expect(refLabel(exam)).toBe('2024 2학기 기말 3번');
+    expect(refHref(exam)).toBe('#/past/7/q/31');
+  });
+
   it('looks in the whole course unless turned off', () => {
     const store = (value: string | null) => ({ getItem: () => value });
     expect(loadCourseScope(store(null))).toBe(true);

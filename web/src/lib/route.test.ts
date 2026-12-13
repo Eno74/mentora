@@ -16,6 +16,7 @@ describe('parseRoute', () => {
     expect(parseRoute('#/courses/3/solve/21')).toEqual({ page: 'past-run', id: 3, run: 21 });
     expect(parseRoute('#/past/5')).toEqual({ page: 'past-tab', id: 5 });
     expect(parseRoute('#/past/5/21')).toEqual({ page: 'past-tab', id: 5, run: 21 });
+    expect(parseRoute('#/past/5/q/12')).toEqual({ page: 'past-tab', id: 5, question: 12 });
     expect(parseRoute('#/courses/3/past-wrong')).toEqual({ page: 'past-wrong', id: 3 });
     expect(parseRoute('#/courses/3/memory')).toEqual({ page: 'course-memory', id: 3 });
     expect(parseRoute('#/courses/3/settings')).toEqual({ page: 'course-settings', id: 3 });
@@ -54,6 +55,7 @@ describe('parseRoute', () => {
       '#/past/0',
       '#/past/5/x',
       '#/past/5/21/3',
+      '#/past/5/q/x',
       '#/planner/other',
       '#/calendar/1',
       '#/timetable/abc',
