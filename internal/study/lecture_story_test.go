@@ -168,3 +168,14 @@ func TestAuditPagesNamesWhatIsMissing(t *testing.T) {
 		t.Errorf("the audit names a page number or what is there: %v", err)
 	}
 }
+
+// What half the pages repeat (a running foot with the lecturer's name) is
+// not asked for.
+func TestAuditPagesSkipsRunningHeads(t *testing.T) {
+	foot := "\n**Laihyuk Park** 2026"
+	pages := []extract.LecturePage{{Text: "cover" + foot}, {Text: "a" + foot}, {Text: "b" + foot}, {Text: "value 42" + foot}}
+	raw, _ := json.Marshal(pagesResult{Title: "t", Pages: []pageExplained{{Page: 4, Tag: "core", Title: "t", Explain: "값은 42야."}}})
+	if err := auditPages(raw, pages); err != nil {
+		t.Fatalf("a running foot was asked for: %v", err)
+	}
+}

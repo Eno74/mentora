@@ -357,9 +357,16 @@ func (s *Service) runLectureNote(ctx context.Context, job queue.Job) (json.RawMe
 				return nil, failure(job, err)
 			}
 		}
-		parts := planNote(lecture.Pages, note.PagesDone+1, budget, output, w.images)
-		if note.Format == store.NoteFormatSections {
+		var parts []notePart
+		switch note.Format {
+		case store.NoteFormatSections:
 			parts = planSections(lecture.Pages, w.plan.Sections, note.PagesDone+1, budget, output, w.images)
+		case store.NoteFormatStory:
+			// A page explained takes more than a page copied: the whole of its
+			// code and tables, and the explanation besides.
+			parts = planNote(lecture.Pages, note.PagesDone+1, budget, output/storyOutputShare, w.images)
+		default:
+			parts = planNote(lecture.Pages, note.PagesDone+1, budget, output, w.images)
 		}
 		for _, part := range parts {
 			if err := w.write(ctx, part); err != nil {

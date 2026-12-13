@@ -81,8 +81,11 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"weeks"`) {
 			return fake.Reply("", fake.Call("submit", agent.SubmitTool, syllabusFrom(req.Messages[0].Text))), nil
 		}
-		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"blocks"`) {
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"explain"`) {
 			return lectureNote(req.Messages[0].Text), nil
+		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"bridge"`) {
+			return lectureStory(req.Messages[0].Text), nil
 		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"material_ids"`) {
 			return notesOfClass(req.Messages[0].Text)
@@ -367,16 +370,31 @@ var (
 	devCovered  = regexp.MustCompile(`\[\[covered: ([^\]]*)\]\]`)
 )
 
-// lectureNote writes a lecture note the way the instructions ask, one block
-// per page, out of the pages' own lines: bold stays, covered text is put back
-// and listed.
+// lectureStory tells a handout's story the way the instructions ask: up to
+// three beats over its pages, and a last page naming its first page.
+func lectureStory(task string) *llm.Response {
+	n := len(devPage.FindAllStringSubmatch(task, -1))
+	beats := []any{}
+	for i, from := 0, 1; i < min(3, n); i++ {
+		to := from + (n-from+1)/(min(3, n)-i) - 1
+		beats = append(beats, map[string]any{"from": from, "to": to, "title": fmt.Sprintf("개발용 단계 %d", i+1),
+			"problem": "앞 방식으로는 부족했다.", "answer": "이 쪽들이 그 답이다.", "tradeoff": "", "bridge": ""})
+		from = to + 1
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"title": "개발용 강의 노트", "question": "이 자료는 무엇을 말하나?",
+		"story": beats, "closing": "#### 핵심 정리\n\n1. 개발용 가짜 제공자가 쓴 정리. [p.1]"}))
+}
+
+// lectureNote explains every page the way the instructions ask, out of the
+// pages' own lines: bold stays, covered text is put back and listed. The
+// first page is a cover (meta), the second background, the rest core.
 func lectureNote(task string) *llm.Response {
-	var blocks []map[string]any
+	var pages []map[string]any
 	for _, m := range devPage.FindAllStringSubmatch(task, -1) {
 		page, _ := strconv.Atoi(m[1])
 		var b strings.Builder
 		var restored []string
-		b.WriteString("> 개발용 가짜 제공자가 이 쪽의 줄을 그대로 옮긴 블록입니다.\n\n")
+		b.WriteString("개발용 가짜 제공자가 이 쪽의 줄을 그대로 옮긴 해설이야.\n\n")
 		for _, line := range strings.Split(m[2], "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || (strings.HasPrefix(line, "[") && !strings.HasPrefix(line, "[[")) {
@@ -392,9 +410,24 @@ func lectureNote(task string) *llm.Response {
 		if len(restored) > 0 {
 			fmt.Fprintf(&b, "\n> 가려진 칸 복원: %s\n", strings.Join(restored, ", "))
 		}
-		blocks = append(blocks, map[string]any{"from": page, "to": page, "markdown": b.String()})
+		tag := "core"
+		switch page {
+		case 1:
+			tag = "meta"
+		case 2:
+			tag = "background"
+		}
+		// Within the length the page's tag may take.
+		explain := b.String()
+		if r := []rune(explain); tag != "core" {
+			explain = "개발용 가짜 제공자의 짧은 해설이야."
+		} else if len(r) > 600 {
+			explain = string(r[:600])
+		}
+		pages = append(pages, map[string]any{"page": page, "tag": tag, "title": fmt.Sprintf("%d쪽 해설", page), "explain": explain,
+			"remarks": []string{}, "untaught": false, "extra": ""})
 	}
-	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"title": "개발용 강의 노트", "blocks": blocks, "skipped": []any{}}))
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"title": "개발용 강의 노트", "pages": pages}))
 }
 
 var devParagraph = regexp.MustCompile(`--- paragraph (\d+)[^\n]*?(?:, page (\d+)|, one of pages (\d+) to (\d+)) ---\n(?:\[[^\n]*\]\n)?([^\n]*)`)

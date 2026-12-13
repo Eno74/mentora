@@ -46,6 +46,12 @@ var (
 	pageCharsMax = map[string]int{store.TagCore: 1200, store.TagSupport: 600, store.TagBackground: 300, store.TagMeta: 150}
 )
 
+// storyOutputShare is how much more of the model's answer a page explained
+// is expected to take than a page copied (noteTokens): the whole of its code
+// and tables, the explanation besides, and the model's reasoning, which a
+// part of ten pages made run past a 32K answer.
+const storyOutputShare = 3
+
 // storyBeatsMax is how many steps a story has at most, storyBeatsMin at
 // least (fewer for a handout of fewer pages).
 const (
@@ -57,7 +63,9 @@ const (
 // say and how.
 const storyRules = `Voice: Korean, in a plain and even 반말 explaining style: "` + "`time()`" + `은 Epoch부터 흐른 초를 돌려줘.", "그래서 실제 연도는 ` + "`tm_year + 1900`" + `이야." No character or persona, never address the reader by a name or a title, no greetings, cheering, exclamation marks or emoji. Titles are short noun phrases without a sentence ending.
 
-Terms: the first time a term the handout gives in another language (usually English) appears, write it as the handout does with its Korean meaning in parentheses: broken-down time (분해 시간); afterwards the term alone. Keep this one way through the whole note. A Korean handout's terms stay as it writes them. Never translate names of functions, types, commands, code or formulas. Formulas between $ signs ($x^2$; $$…$$ on a line of its own), exact.
+Terms: the first time a term the handout gives in another language (usually English) appears, write it as the handout does with its Korean meaning in parentheses: broken-down time (분해 시간); afterwards the term alone. Keep this one way through the whole note. A Korean handout's terms stay as it writes them. Never translate names of functions, types, commands, code or formulas.
+
+Code and formulas: names of functions, types, fields, constants and any piece of code always between backticks (` + "`time()`, `struct tm`, `tm_year + 1900`" + `), never between $ signs. $ signs are for mathematics only ($x^2$; $$…$$ on a line of its own), exact.
 
 Faithful: write only what the handout and the professor in the class transcript say. Never invent numbers, outputs, dates or facts about the exam. Leave out what is not content: logos, watermarks, a window's title bar, page numbers, the lecturer's contact line.
 
@@ -106,13 +114,13 @@ explain:
 
 Code:
 - A function the page introduces: its synopsis in a fenced code block (the #include lines and the prototype, as the page gives them); then bullets on what it does and on each argument; then its return values as a table "| 반환값 | 뜻 |" (on success, on failure, errno, as the page says). Several functions on one page: their synopses in one block, then a table comparing them (| 함수 | 입력 → 출력 | 비고 |).
-- An example program: the whole code as the page gives it, in a fenced block with its language (` + "```c" + `). Then "실행 결과" and what it prints, in a "text" fenced block, when the page or the class gives it or it is certain from the code; when it depends on when or where it runs, show the form of one run and say so. Then a few bullets on what the program does, step by step. Code, its comments and the strings it prints stay as they are.
+- An example program: the whole code as the page gives it, in a fenced block with its language (` + "```c" + ` for C, ` + "```cpp" + ` for C++, and so on). Then "실행 결과" and what it prints, in a "text" fenced block, when the page or the class gives it or it is certain from the code; when it depends on when or where it runs, show the form of one run and say so. Then a few bullets on what the program does, step by step. Code, its comments and the strings it prints stay as they are.
 
 Marks in the page text:
 - [[covered: X]] marks text hidden under an annotation or a box, read from the file itself: the answer of a blank the professor took out, certain. Use X where it belongs as plain text, without the mark, and end explain with a line "> 가려진 칸 복원: X, Y".
 - A blank that is visible in a page (underscores, empty brackets) and has no covered text is a real blank, and anything put in it is a guess. Fill it only when the page and its context leave no doubt, as ==guess==, and end explain with a line "> 추정으로 채운 빈칸: guess"; otherwise leave ___ and add (후보: …). Use ==…== for nothing else.
 - Pictures: the note holds no pictures, so what a picture says goes into explain as text. A picture with facts, numbers, names, labels or captions: every one of them, in sentences, a list or a table. A picture that is only a structure (a diagram): say in words what it shows and how its parts connect. A photo of a real person, a stock photo or a news capture: only what its caption says. Where a page says it shows pictures you cannot see, write the line "> 그림 N개: 그림 속 내용은 이 노트에 옮기지 못했어." in its explain.
-- Checklist: before you submit, go through each page once more: every sentence, list entry, table cell, value, label and caption of the page is in its explain (a page number or what is not content aside). The server checks the values, restored blanks and bold terms of each page and sends back what is missing.
+- Every page is checked: its values, restored blanks and bold terms are looked for in its explain, and what is missing is sent back.
 
 ` + storyRules + `
 
@@ -178,7 +186,7 @@ The whole handout is in the message, page by page, each between "=== page N ==="
   - problem, answer: one to three sentences each. Where the handout has no problem and solution, problem says why the concept became needed; never make up a conflict.
   - tradeoff: its cost, limit or what it is weighed against, in one or two sentences, only as the handout or the class gives it; otherwise empty.
   - bridge: one sentence from this step to the problem of the next; empty for the last beat unless the handout leads on to the next lecture.
-  - Plain sentences: inline code and formulas between $ signs, no lists, tables, code blocks, headings or page numbers.
+  - Plain sentences: code in backticks, mathematics between $ signs; no lists, tables, code blocks, headings or page numbers.
 - closing, the note's last part ("시험 직전 한 장"), Markdown: "#### 핵심 정리" and a numbered list of the 5 to 10 facts of the handout a student has to know cold (definitions, rules, values, return values, contrasts), one line each, each ending with the page it comes from as a chip, [p.N] or [p.N–M]; then, only when the transcript has the professor saying what the exam asks, "#### 교수님이 시험에 대해 한 말" and those words, each with its transcript and time. No questions, no other headings.
 
 ` + storyRules + `
@@ -389,14 +397,38 @@ func pageItems(p extract.LecturePage) []string {
 	return out
 }
 
+// repeated are the items (pageItems) that half the pages of a handout of
+// four pages or more have alike: a running head or foot (the lecturer's
+// name, the course, a date), which the note leaves out.
+func repeated(pages []extract.LecturePage) map[string]bool {
+	if len(pages) < 4 {
+		return nil
+	}
+	count := map[string]int{}
+	for _, p := range pages {
+		for _, item := range pageItems(p) {
+			count[item]++
+		}
+	}
+	out := map[string]bool{}
+	for item, n := range count {
+		if 2*n >= len(pages) {
+			out[item] = true
+		}
+	}
+	return out
+}
+
 // auditPages is the check after the page checklist (checkPages) passed: every
-// item of every page (pageItems) is in the note of its page. What is missing
-// is named, so the model can put it in.
+// item of every page (pageItems) is in the note of its page, but for those
+// repeated on half the handout's pages. What is missing is named, so the
+// model can put it in.
 func auditPages(raw json.RawMessage, pages []extract.LecturePage) error {
 	var r pagesResult
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return fmt.Errorf("the result is not the expected JSON")
 	}
+	skip := repeated(pages)
 	var missing []string
 	for _, p := range r.Pages {
 		if p.Page < 1 || p.Page > len(pages) {
@@ -405,7 +437,7 @@ func auditPages(raw json.RawMessage, pages []extract.LecturePage) error {
 		note := strings.ToLower(squash(p.Explain + p.Extra + strings.Join(p.Remarks, "")))
 		var lost []string
 		for _, item := range pageItems(pages[p.Page-1]) {
-			if !strings.Contains(note, strings.ToLower(squash(item))) {
+			if !skip[item] && !strings.Contains(note, strings.ToLower(squash(item))) {
 				lost = append(lost, strconv.Quote(item))
 			}
 		}
