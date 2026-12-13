@@ -9,8 +9,8 @@ import (
 )
 
 // The blocks of a note of a story and pages keep their tags, a page written
-// again its new tag; the rollback of 029 leaves the blocks without them, and
-// applying 029 again gives them none.
+// again its new tag; the rollback of 030 leaves the blocks without them, and
+// applying 030 again gives them none.
 func TestNoteBlocksKeepTagsAndRollback(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
@@ -37,7 +37,7 @@ func TestNoteBlocksKeepTagsAndRollback(t *testing.T) {
 		t.Fatalf("blocks: %+v, %v", blocks, err)
 	}
 
-	rollback, err := os.ReadFile("rollback/029_note_tags.sql")
+	rollback, err := os.ReadFile("rollback/030_note_tags.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestNoteBlocksKeepTagsAndRollback(t *testing.T) {
 		t.Fatalf("rollback: %v", err)
 	}
 	var columns, applied int
-	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM pragma_table_info('lecture_note_blocks') WHERE name = 'tag'), (SELECT count(*) FROM schema_migrations WHERE name = '029_note_tags.sql')`).
+	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM pragma_table_info('lecture_note_blocks') WHERE name = 'tag'), (SELECT count(*) FROM schema_migrations WHERE name = '030_note_tags.sql')`).
 		Scan(&columns, &applied); err != nil || columns != 0 || applied != 0 {
 		t.Errorf("after the rollback: %d tag columns, applied %d (%v)", columns, applied, err)
 	}
@@ -53,6 +53,6 @@ func TestNoteBlocksKeepTagsAndRollback(t *testing.T) {
 		t.Fatalf("migrate again: %v", err)
 	}
 	if blocks, err := u.NoteBlocks(ctx, note.ID); err != nil || len(blocks) != 3 || blocks[0].Tag != "" || blocks[0].Markdown != "story" {
-		t.Errorf("blocks after applying 029 again: %+v, %v", blocks, err)
+		t.Errorf("blocks after applying 030 again: %+v, %v", blocks, err)
 	}
 }

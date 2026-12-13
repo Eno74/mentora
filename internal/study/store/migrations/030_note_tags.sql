@@ -10,5 +10,5 @@
 -- an agenda, a closing page). The lecture screen folds background and meta
 -- pages. '' for the blocks of every other version.
 --
--- Undone by store/rollback/029_note_tags.sql.
+-- Undone by store/rollback/030_note_tags.sql.
 ALTER TABLE lecture_note_blocks ADD COLUMN tag TEXT NOT NULL DEFAULT '';
