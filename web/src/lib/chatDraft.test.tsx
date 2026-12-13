@@ -159,8 +159,9 @@ describe('the tutor draft', () => {
     }));
     const first = render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '세션 2' }));
+    fireEvent.click(screen.getByRole('button', { name: '세션 트리' }));
     fireEvent.click(screen.getByRole('button', { name: '예전 대화' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '세션 열기' }));
     expect(await screen.findByRole('heading', { name: '예전 대화' })).not.toBeNull();
     type('이어서 질문');
     first.unmount();
@@ -168,5 +169,23 @@ describe('the tutor draft', () => {
     render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '예전 대화' })).not.toBeNull();
     expect(box().value).toBe('이어서 질문');
+  });
+
+  it('stays in the box when a new session is started, which comes back after a reload', async () => {
+    vi.mocked(api.chats).mockResolvedValue([session(2, '최근 대화')]);
+    vi.spyOn(api, 'chat').mockResolvedValue({ session: session(2, '최근 대화'), inherited: [], messages: [] });
+    const first = render(<Lecture materialId={7} />);
+    expect(await screen.findByRole('heading', { name: '최근 대화' })).not.toBeNull();
+    type('새로 묻기');
+    fireEvent.click(screen.getByRole('button', { name: '새 세션' }));
+    expect(screen.getByRole('heading', { name: '새 대화' })).not.toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '새 세션' }).disabled).toBe(true);
+    expect(box().value).toBe('새로 묻기');
+    first.unmount();
+
+    render(<Lecture materialId={7} />);
+    await act(async () => {});
+    expect(screen.getByRole('heading', { name: '새 대화' })).not.toBeNull();
+    expect(box().value).toBe('새로 묻기');
   });
 });

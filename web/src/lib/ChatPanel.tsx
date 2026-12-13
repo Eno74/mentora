@@ -3,7 +3,7 @@ import { ApiError, api } from './api.ts';
 import { chipLabel, citeMarkdown, layoutTree, sourceLabel } from './chat.ts';
 import { loadChatSession, saveChatSession } from './chatDraft.ts';
 import { SuggestionCard } from './Memory.tsx';
-import { dateTime, failureText, modelText, problemText } from './messages.ts';
+import { failureText, modelText, problemText } from './messages.ts';
 import type {
   ChatDetail,
   ChatEvent,
@@ -70,7 +70,6 @@ export function ChatPanel({
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [detail, setDetail] = useState<ChatDetail | null>(null);
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
-  const [listOpen, setListOpen] = useState(false);
   const [provider, setProvider] = useState(() => localStorage.getItem(PROVIDER_KEY) ?? '');
   const [streaming, setStreaming] = useState<{ sessionId: number; text: string } | null>(null);
   const [error, setError] = useState('');
@@ -172,7 +171,6 @@ export function ChatPanel({
     opened.current = true;
     setSessionId(id);
     setMode('chat');
-    setListOpen(false);
     setError('');
   };
 
@@ -321,35 +319,18 @@ export function ChatPanel({
         <>
           <div className="chat-session-row">
             <h3>{current?.session.title ?? '새 대화'}</h3>
-            <button type="button" className="button" aria-expanded={listOpen} onClick={() => setListOpen((o) => !o)}>
-              세션 {sessions?.length ?? 0}
+            {/* The conversation on screen stays in the tree; the question being written stays in the box. */}
+            <button
+              type="button"
+              className="button"
+              title={`p.${page}에서 새 대화 시작`}
+              disabled={sessionId === null}
+              onClick={() => open(null)}
+            >
+              새 세션
             </button>
             {treeButton}
           </div>
-          {listOpen && (
-            <ul className="list chat-list">
-              {(sessions ?? []).map((s) => (
-                <li key={s.id} className="row">
-                  <button
-                    type="button"
-                    className="button button-quiet grow"
-                    aria-current={s.id === sessionId ? 'true' : undefined}
-                    onClick={() => open(s.id)}
-                  >
-                    {s.title}
-                  </button>
-                  <span className="muted">
-                    p.{s.start_page} · {dateTime(s.updated_at)}
-                  </span>
-                </li>
-              ))}
-              <li className="row">
-                <button type="button" className="button" onClick={() => open(null)}>
-                  새 대화 (p.{page}에서 시작)
-                </button>
-              </li>
-            </ul>
-          )}
 
           <div
             className="chat-log"

@@ -3533,16 +3533,6 @@ html.resizing * {
   font-size: 0.8125rem;
 }
 
-.chat-list {
-  max-height: 14rem;
-  overflow-y: auto;
-  margin: 0;
-}
-
-.chat-list [aria-current="true"] {
-  font-weight: 700;
-}
-
 .chat-log {
   display: flex;
   flex-direction: column;
