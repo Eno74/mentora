@@ -1,8 +1,24 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../lib/api.ts';
-import type { Config, LectureNote, MaterialDetail, NoteBlock, ReadingPlace } from '../lib/model.ts';
+import { loadTabs, saveTabs } from '../lib/materialTabs.ts';
+import type {
+  ChatMessage,
+  ChatRef,
+  ChatSession,
+  Config,
+  CourseHomeDetail,
+  LectureNote,
+  MaterialDetail,
+  NoteBlock,
+  ReadingPlace,
+  StoredKey,
+} from '../lib/model.ts';
+import { parseRoute } from '../lib/route.ts';
+import { LectureCourse, ShellCourse } from '../lib/shell.tsx';
 import { LecturePage } from './LecturePage.tsx';
 
 // jsdom lays nothing out: the PDF's pages are PAGE px tall and the note's blocks BLOCK px, one under the other.
@@ -201,5 +217,210 @@ describe('the note side by side as the lecture opens', () => {
     expect(lecture.pdf().scrollTop).toBe(6 * PAGE);
     expect(lecture.note().scrollTop).toBe(0);
     expect(read).not.toHaveBeenCalled();
+  });
+});
+
+const chipCourse = {
+  id: 4,
+  name: '자료구조',
+  material_list: [
+    { id: 1, name: '강의.pdf' },
+    { id: 12, name: '3주차 스택.pdf' },
+  ],
+  weeks: [],
+} as unknown as CourseHomeDetail;
+
+/** The lecture as the app shows it: the address says the material on screen, and a new one is a new lecture. */
+function Lectures({ onCourse }: { onCourse: (id: number) => void }) {
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  useEffect(() => {
+    const onHash = () => setRoute(parseRoute(window.location.hash));
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  if (route.page !== 'material') return null;
+  return (
+    <ShellCourse.Provider value={onCourse}>
+      <LectureCourse.Provider value={chipCourse}>
+        <LecturePage key={route.id} id={route.id} at={route.at} config={config} />
+      </LectureCourse.Provider>
+    </ShellCourse.Provider>
+  );
+}
+
+describe("a source chip under the tutor's answer", () => {
+  const stack: ChatRef = { material_id: 12, name: '3주차 스택.pdf', page: 5, source: 'note' };
+  const moved: ChatRef = { material_id: 30, name: '트리.pdf', page: 2, source: 'material' };
+  const materials = [
+    material({ id: 1, name: '강의.pdf', course_id: 4, course_name: '자료구조' }),
+    material({ id: 12, name: '3주차 스택.pdf', course_id: 4, course_name: '자료구조' }),
+    // Moved to another course since it was cited.
+    material({ id: 30, name: '트리.pdf', course_id: 5, course_name: '알고리즘' }),
+  ];
+  const key: StoredKey = {
+    provider: 'openai',
+    model: 'gpt',
+    last4: '0000',
+    updated_at: 0,
+    checked_at: 0,
+    images: true,
+  };
+  const chat: ChatSession = {
+    id: 2,
+    course_id: 4,
+    material_id: 1,
+    start_page: 1,
+    title: '스택',
+    named: true,
+    parent_id: 0,
+    branch_message_id: 0,
+    collapsed: false,
+    messages: 2,
+    created_at: 0,
+    updated_at: 0,
+  };
+  const message = (id: number, role: ChatMessage['role'], text: string, refs: ChatRef[] = []): ChatMessage => ({
+    id,
+    session_id: 2,
+    role,
+    text,
+    page: 1,
+    status: 'done',
+    read_pages: [],
+    cites: [],
+    refs,
+    ref_cites: refs,
+    attachments: [],
+    created_at: id,
+  });
+
+  /**
+   * Material 1 of the course opened where it was left (page 3), side by side with its tutor docked, whose answer cites
+   * `refs`. The server keeps the places it is sent.
+   */
+  async function lecture(refs: ChatRef[]) {
+    Object.defineProperty(document.documentElement, 'clientWidth', { configurable: true, value: 1600 });
+    const places = new Map<number, ReadingPlace>([
+      [1, { material_id: 1, page: 3, within: 0, block: -1, paragraph: 0, view: 'split', updated_at: 0 }],
+    ]);
+    vi.spyOn(api, 'material').mockImplementation(async (id) => {
+      const m = materials.find((x) => x.id === id);
+      if (!m) throw new Error(`no material ${id}`);
+      return { ...m, place: places.get(id) ?? null };
+    });
+    const savePlace = vi.spyOn(api, 'savePlace').mockImplementation(async (id, place) => {
+      places.set(id, { ...place, material_id: id, updated_at: 0 });
+    });
+    vi.spyOn(api, 'note').mockResolvedValue(note());
+    vi.spyOn(api, 'keys').mockResolvedValue([key]);
+    vi.spyOn(api, 'chats').mockImplementation(async (id) => (id === 1 ? [chat] : []));
+    vi.spyOn(api, 'chat').mockResolvedValue({
+      session: chat,
+      inherited: [],
+      messages: [message(20, 'user', '스택이 뭐야'), message(21, 'assistant', '지난주에 나왔다 [#12 p.5]', refs)],
+    });
+    const onCourse = vi.fn();
+    window.location.hash = '#/materials/1';
+    const main = document.createElement('main');
+    Object.defineProperty(main, 'clientWidth', { value: 1400 });
+    document.body.append(main);
+    const { container } = render(<Lectures onCourse={onCourse} />, { container: main });
+    await pass();
+    const pane = (selector: string) => {
+      const el = container.querySelector<HTMLElement>(selector);
+      if (!el) throw new Error(`no ${selector}`);
+      return el;
+    };
+    return { savePlace, onCourse, pdf: () => pane('.pdf-pane'), note: () => pane('.note-pane') };
+  }
+
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: '질문' });
+
+  /** Lets what was asked for arrive. Real timers: jsdom follows a link a few tasks later. */
+  async function pass() {
+    for (let i = 0; i < 5; i++) await act(() => sleep(0));
+  }
+
+  /** Clicks a link of the app and lets the lecture of its address come. */
+  async function follow(link: HTMLElement) {
+    const moved = Promise.withResolvers<void>();
+    window.addEventListener('hashchange', () => moved.resolve(), { once: true });
+    fireEvent.click(link);
+    await act(() => moved.promise);
+    await pass();
+  }
+  const tabs = () =>
+    within(screen.getByRole('navigation', { name: '열린 자료' }))
+      .getAllByRole('link')
+      .map((a) => `${a.textContent}${a.getAttribute('aria-current') ? ' *' : ''}`);
+
+  beforeEach(() => {
+    vi.useRealTimers();
+    sessionStorage.clear();
+    // jsdom scrolls nothing into view (the panel's page list does).
+    Element.prototype.scrollIntoView = () => {};
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    Reflect.deleteProperty(document.documentElement, 'clientWidth');
+    window.location.hash = '';
+  });
+
+  it('opens the material on that page as a new tab of the lecture, and the lecture left keeps its draft and place', async () => {
+    const shown = await lecture([stack]);
+    fireEvent.change(box(), { target: { value: '이어서 물어볼 것' } });
+    expect(tabs()).toEqual(['강의.pdf *']);
+
+    const chip = screen.getByRole('link', { name: '3주차 스택 p.5' });
+    // A plain link of the app: Ctrl/⌘-click and a middle click open it in a browser tab instead.
+    expect(chip.getAttribute('href')).toBe('#/materials/12/5');
+    expect(chip.getAttribute('target')).toBeNull();
+    await follow(chip);
+
+    expect(window.location.hash).toBe('#/materials/12/5');
+    expect(tabs()).toEqual(['강의.pdf', '3주차 스택.pdf *']);
+    expect(loadTabs(4).active).toBe(12);
+    // Page 5, and side by side the note at its part (page 5 is block 3).
+    expect(shown.pdf().scrollTop).toBe(4 * PAGE);
+    expect(shown.note().scrollTop).toBe(3 * BLOCK);
+    expect(shown.savePlace).toHaveBeenCalledWith(1, expect.objectContaining({ page: 3 }), true);
+    expect(box().value).toBe('');
+
+    await follow(screen.getByRole('link', { name: '강의.pdf' }));
+    expect(window.location.hash).toBe('#/materials/1');
+    expect(tabs()).toEqual(['강의.pdf *', '3주차 스택.pdf']);
+    expect(box().value).toBe('이어서 물어볼 것');
+    expect(shown.pdf().scrollTop).toBe(2 * PAGE);
+  });
+
+  it('switches to the tab of a material already open, where it stands, and goes to the page', async () => {
+    saveTabs(4, {
+      tabs: [
+        { id: 12, name: '3주차 스택.pdf' },
+        { id: 1, name: '강의.pdf' },
+      ],
+      active: 1,
+    });
+    const shown = await lecture([stack]);
+    expect(tabs()).toEqual(['3주차 스택.pdf', '강의.pdf *']);
+
+    await follow(screen.getByRole('link', { name: '3주차 스택 p.5' }));
+    expect(tabs()).toEqual(['3주차 스택.pdf *', '강의.pdf']);
+    expect(shown.pdf().scrollTop).toBe(4 * PAGE);
+    expect(shown.note().scrollTop).toBe(3 * BLOCK);
+  });
+
+  it("opens a material moved to another course among that course's tabs, beside that course", async () => {
+    saveTabs(5, { tabs: [{ id: 31, name: '그래프.pdf' }], active: 31 });
+    const shown = await lecture([moved]);
+
+    await follow(screen.getByRole('link', { name: '트리 p.2' }));
+    expect(window.location.hash).toBe('#/materials/30/2');
+    expect(tabs()).toEqual(['그래프.pdf', '트리.pdf *']);
+    expect(loadTabs(4).tabs.map((t) => t.id)).toEqual([1]);
+    expect(screen.getByRole('link', { name: /알고리즘/ }).getAttribute('href')).toBe('#/courses/5');
+    expect(shown.onCourse).toHaveBeenLastCalledWith(5);
+    expect(shown.pdf().scrollTop).toBe(PAGE);
   });
 });
