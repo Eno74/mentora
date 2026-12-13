@@ -63,8 +63,9 @@ The task gives the question, the answer and the explanation the exam itself give
 
 - result: correct when the answer is right in substance (wording, order, notation and language may differ; for the output of a program, the lines it prints must be the same, spacing aside); partial when part of it is right or something asked for is missing; wrong otherwise, also when it is empty.
 - score: 0 to 100, how much of the question's points the answer earns. 100 for correct, 0 for wrong.
-- feedback: for the student, in the language of the question, in at most six sentences: what is right, what is wrong or missing, and why the answer is what it is. For a program, follow it line by line as far as needed. Markdown; formulas between $ signs. No HTML, no images.
-- model_answer: the answer the student should have given, as short as the question allows. The exam's own, as it is, when it gives one; else the one you worked out.`,
+- Write in Korean, whatever the language of the question, the exam or the materials: the student reads Korean. A technical term goes in Korean with the English in parentheses the first time (교착 상태(deadlock)); code, identifiers, commands and a program's output stay exactly as they are.
+- feedback: for the student, in at most six sentences: what is right, what is wrong or missing, and why the answer is what it is. For a program, follow it line by line as far as needed. Markdown; formulas between $ signs. No HTML, no images.
+- model_answer: the answer the student should have given, as short as the question allows. The exam's own, as it is, when it gives one; else the one you worked out, in Korean as above (an answer that is itself a word of the question's language, a value, code or an output stays as it is).`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"result", "score", "feedback", "model_answer"},
@@ -348,7 +349,9 @@ func (s *Service) AnswerPast(ctx context.Context, us *store.UserStore, questionI
 		if a, err = s.markByModel(ctx, us, exam, q, a, in.Provider); err != nil {
 			return fail(err)
 		}
-		if a.Estimated && q.EstAnswer == "" && a.ModelAnswer != "" {
+		// The newest model answer is kept: marking again (in Korean, say)
+		// replaces one written before.
+		if a.Estimated && a.ModelAnswer != "" && a.ModelAnswer != q.EstAnswer {
 			if err := us.SetPastEstimate(ctx, q.ID, a.ModelAnswer); err != nil {
 				return fail(err)
 			}
