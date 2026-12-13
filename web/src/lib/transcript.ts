@@ -28,7 +28,6 @@ export function guessText(guess: TranscriptGuess): string {
 const kinds: Record<RemarkKind, string> = {
   explain: '자료 설명',
   extra: '자료에 없는 말',
-  exam: '시험 언급',
 };
 
 export function kindText(kind: RemarkKind): string {
@@ -101,9 +100,9 @@ export function remarksOfPages(
   );
 }
 
-/** "시험 언급 1 · 자료에 없는 말 2" for a summary line; '' when there is nothing. Explanations are counted last. */
+/** "자료에 없는 말 2 · 자료 설명 1" for a summary line; '' when there is nothing. Explanations are counted last. */
 export function kindCounts(remarks: readonly TranscriptParagraph[]): string {
-  const order: RemarkKind[] = ['exam', 'extra', 'explain'];
+  const order: RemarkKind[] = ['extra', 'explain'];
   return order
     .map((kind) => [kind, remarks.filter((r) => r.kind === kind).length] as const)
     .filter(([, n]) => n > 0)

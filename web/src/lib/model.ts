@@ -774,8 +774,8 @@ export interface MaterialDetail extends Material {
   page_texts?: string[];
 }
 
-/** What a paragraph of a class transcript is to the material: it explains the page, says what is not in the material, or is about the exam. */
-export type RemarkKind = 'explain' | 'extra' | 'exam';
+/** What a paragraph of a class transcript is to the material: it explains the page, or says what is not in the material. */
+export type RemarkKind = 'explain' | 'extra';
 
 /** How a paragraph's page and kind were found; 'pending' is a guess waiting for the model. */
 export type Decided = 'text' | 'order' | 'model' | 'pending';
@@ -840,14 +840,13 @@ export interface TranscriptEstimate {
   output_tokens: number;
 }
 
-/** What a course's transcripts say that its materials do not, and what they say about the exam. */
+/** What a course's transcripts say that its materials do not, with the course's memories about the exam. */
 export interface Remarks {
   course_id: number;
   course_name: string;
   /** The course's memories about the exam that are on, its own and those for every course. */
   memories: Memory[];
   extra: Remark[];
-  exam: Remark[];
 }
 
 /** One conversation of the AI chat. The sessions of a material are one tree. */

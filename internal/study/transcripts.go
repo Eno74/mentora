@@ -76,11 +76,10 @@ For every paragraph:
 - kind:
   - "explain": explains, reads out, expands or gives an example of what the page says.
   - "extra": says something the material does not have: a fact, an example, a story or background that is not in the pages, or an announcement about the class.
-  - "exam": says anything about the exam or a quiz: that something will or will not be asked, what to memorize, the form or scope of the questions. This comes before the other two.
 
 The transcript was made by speech recognition: expect misheard words, missing punctuation and odd spacing, and judge by meaning. Names of people were replaced by ○○○.
 
-` + memoryRule + ` Use it in telling the kinds apart: where it says the exam also asks what the material does not have, mark as "extra" every fact, example or explanation the professor adds beyond the pages rather than filing it under "explain"; where it says how the professor announces what will be asked, mark such paragraphs "exam".`,
+` + memoryRule + ` Use it in telling the kinds apart: where it says the exam also asks what the material does not have, mark as "extra" every fact, example or explanation the professor adds beyond the pages rather than filing it under "explain".`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"placed"},
@@ -91,7 +90,7 @@ The transcript was made by speech recognition: expect misheard words, missing pu
 				Properties: map[string]agent.Schema{
 					"paragraph": {Type: "integer", Description: "The number S of the paragraph."},
 					"page":      {Type: "integer", Description: "The page it goes to, one of those the paragraph names."},
-					"kind":      {Type: "string", Enum: []string{string(transcript.Explain), string(transcript.Extra), string(transcript.Exam)}},
+					"kind":      {Type: "string", Enum: []string{string(transcript.Explain), string(transcript.Extra)}},
 				},
 			}, MaxItems: 100},
 			"memory": {Type: "string", Description: "Only if a paragraph of this run says whether or how the exam asks what the material does not have (for example that what was said in class will be asked too) and the student's memory does not say it yet: that, as one short sentence for the student to keep in mind, in the language of the transcript. Otherwise empty or left out.", MaxLength: 1000},
@@ -708,6 +707,9 @@ func checkPlaced(raw json.RawMessage, paragraphs []store.TranscriptParagraph, ba
 		seen[p.Paragraph] = true
 		if p.Page < w.From || p.Page > w.To {
 			return fmt.Errorf("paragraph %d may go to pages %d to %d, not %d", p.Paragraph, w.From, w.To, p.Page)
+		}
+		if k := transcript.Kind(p.Kind); k != transcript.Explain && k != transcript.Extra {
+			return fmt.Errorf("paragraph %d: kind is %q or %q, not %q", p.Paragraph, transcript.Explain, transcript.Extra, p.Kind)
 		}
 	}
 	var missing []string

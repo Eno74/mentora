@@ -254,7 +254,7 @@ func TestMatchPlacesParagraphsOnPages(t *testing.T) {
 	}{
 		{1, Explain, ByText}, // today: processes and threads
 		{2, Explain, ByText}, // what a process is, the PCB
-		{2, Exam, ByText},    // "the PCB is on the exam"
+		{2, Explain, ByText}, // "the PCB is on the exam": about the page, like any other
 		{0, Extra, Pending},  // a story between pages 2 and 3: which page was on screen?
 		{3, Explain, ByText}, // threads
 		{3, Explain, ByText}, // the student's question about the stack
@@ -271,8 +271,8 @@ func TestMatchPlacesParagraphsOnPages(t *testing.T) {
 	}
 }
 
-// Off-topic talk between paragraphs of the same page is placed on that page
-// by order, as not in the slides.
+// Off-topic talk between paragraphs of the same page, talk about the exam
+// included, is placed on that page by order, as not in the slides.
 func TestMatchSettlesByOrder(t *testing.T) {
 	paragraphs := []Paragraph{
 		{Text: "스레드는 프로세스 안의 실행 흐름이고 코드 데이터 힙은 공유해요"},
@@ -285,8 +285,8 @@ func TestMatchSettlesByOrder(t *testing.T) {
 	if p := got[1]; p.Page != 3 || p.Kind != Extra || p.Decided != ByOrder {
 		t.Errorf("aside: %+v", p)
 	}
-	if p := got[3]; p.Page != 3 || p.Kind != Exam || p.Decided != ByOrder {
-		t.Errorf("exam remark: %+v", p)
+	if p := got[3]; p.Page != 3 || p.Kind != Extra || p.Decided != ByOrder {
+		t.Errorf("talk about the exam: %+v", p)
 	}
 }
 

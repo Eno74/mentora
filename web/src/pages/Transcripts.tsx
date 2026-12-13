@@ -607,8 +607,7 @@ export function courseRemark(r: Remark): ShownRemark {
 }
 
 /**
- * The course's transcripts: the list with their AI runs, then everything they say that the materials do not and
- * everything they say about the exam.
+ * The course's transcripts: the list with their AI runs, then everything they say that the materials do not.
  */
 export function RemarksPage({ id, config }: { id: number; config: Config }) {
   const { course, keys, error: courseError, refresh } = useCourseDetail(id);
@@ -648,26 +647,15 @@ export function RemarksPage({ id, config }: { id: number; config: Config }) {
       />
       {error && <p className="error">{error}</p>}
       {remarks && (
-        <>
-          <section className="card">
-            <h2>시험 언급 {remarks.exam.length}개</h2>
-            {remarks.exam.length === 0 ? (
-              <p className="muted">녹취에서 시험 이야기를 찾지 못했습니다.</p>
-            ) : (
-              <RemarkList remarks={remarks.exam.map(courseRemark)} />
-            )}
-          </section>
-
-          <section className="card">
-            <h2>자료에 없는 말 {remarks.extra.length}개</h2>
-            <p className="muted help">"추정"은 AI로 정리하기 전에 글과 순서로 짐작한 것입니다.</p>
-            {remarks.extra.length === 0 ? (
-              <p className="muted">강의자료에 없는 말로 분류된 문단이 없습니다.</p>
-            ) : (
-              <RemarkList remarks={remarks.extra.map(courseRemark)} />
-            )}
-          </section>
-        </>
+        <section className="card">
+          <h2>자료에 없는 말 {remarks.extra.length}개</h2>
+          <p className="muted help">"추정"은 AI로 정리하기 전에 글과 순서로 짐작한 것입니다.</p>
+          {remarks.extra.length === 0 ? (
+            <p className="muted">강의자료에 없는 말로 분류된 문단이 없습니다.</p>
+          ) : (
+            <RemarkList remarks={remarks.extra.map(courseRemark)} />
+          )}
+        </section>
       )}
     </>
   );

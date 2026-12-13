@@ -79,13 +79,19 @@ type TranscriptParagraph struct {
 	Start, End int64 // milliseconds, -1 without times
 	Text       string
 	Page       int    // of the transcript's PDFs taken together (Transcript.Locate)
-	Kind       string // explain, extra, exam
+	Kind       string // explain, extra (read through paragraphKind)
 	Decided    string // text, order, model, pending
 	From, To   int    // the pages a model chooses from while pending
 	// Failed marks a pending paragraph a model could not place: its answer
 	// was too long even for this paragraph alone.
 	Failed bool
 }
+
+// paragraphKind is the kind of a paragraph p as it is read. Paragraphs kept
+// before the exam kind was removed (item 116) may still be 'exam' in the
+// table; they read as what the page explains when their text placed them,
+// else as what the material does not have.
+const paragraphKind = `CASE WHEN p.kind != 'exam' THEN p.kind WHEN p.decided = 'text' THEN 'explain' ELSE 'extra' END`
 
 // NewTranscript is a transcript read, filtered and placed, ready to keep.
 type NewTranscript struct {
@@ -233,11 +239,12 @@ func (u *UserStore) CourseTranscripts(ctx context.Context, courseID int64) ([]Tr
 // TranscriptParagraphs returns the paragraphs of a transcript in order; only
 // the pending ones when pending is set.
 func (u *UserStore) TranscriptParagraphs(ctx context.Context, id int64, pending bool) ([]TranscriptParagraph, error) {
-	query := `SELECT seq, start_ms, end_ms, text, page, kind, decided, page_from, page_to, failed FROM transcript_paragraphs WHERE user_id = ?1 AND transcript_id = ?2`
+	query := `SELECT p.seq, p.start_ms, p.end_ms, p.text, p.page, ` + paragraphKind + `, p.decided, p.page_from, p.page_to, p.failed
+		FROM transcript_paragraphs p WHERE p.user_id = ?1 AND p.transcript_id = ?2`
 	if pending {
-		query += ` AND decided = 'pending'`
+		query += ` AND p.decided = 'pending'`
 	}
-	rows, err := u.db.Query(ctx, query+` ORDER BY seq`, id)
+	rows, err := u.db.Query(ctx, query+` ORDER BY p.seq`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -398,17 +405,16 @@ type Remark struct {
 // MaxRemarks bounds the remarks one course lists.
 const MaxRemarks = 2000
 
-// Remarks lists the paragraphs of one kind (extra, exam) of every transcript
-// of the user's course, by material, transcript and order. The planner reads
-// the exam ones: material, page and what was said.
-func (u *UserStore) Remarks(ctx context.Context, courseID int64, kind string) ([]Remark, error) {
-	rows, err := u.db.Query(ctx, `SELECT t.id, t.name, m.id, m.name, p.seq, p.start_ms, p.end_ms, p.text, p.page - l.first_page, p.kind, p.decided, p.page_from, p.page_to
+// Remarks lists what the transcripts of the user's course say that the
+// materials do not (kind extra), by material, transcript and order.
+func (u *UserStore) Remarks(ctx context.Context, courseID int64) ([]Remark, error) {
+	rows, err := u.db.Query(ctx, `SELECT t.id, t.name, m.id, m.name, p.seq, p.start_ms, p.end_ms, p.text, p.page - l.first_page, 'extra', p.decided, p.page_from, p.page_to
 		FROM transcript_paragraphs p
 		JOIN transcripts t ON t.user_id = p.user_id AND t.id = p.transcript_id
 		JOIN transcript_materials l ON l.user_id = p.user_id AND l.transcript_id = p.transcript_id AND p.page > l.first_page AND p.page <= l.first_page + l.pages
 		JOIN materials m ON m.user_id = l.user_id AND m.id = l.material_id
-		WHERE p.user_id = ?1 AND m.course_id = ?2 AND p.kind = ?3
-		ORDER BY m.id, t.id, p.seq LIMIT ?4`, courseID, kind, MaxRemarks)
+		WHERE p.user_id = ?1 AND m.course_id = ?2 AND p.kind IN ('extra', 'exam') AND `+paragraphKind+` = 'extra'
+		ORDER BY m.id, t.id, p.seq LIMIT ?3`, courseID, MaxRemarks)
 	if err != nil {
 		return nil, err
 	}

@@ -154,8 +154,8 @@ func TestTranscriptUploadHidesTheRollCallAndPlacesParagraphs(t *testing.T) {
 				pages["pcb"] = p.Page
 			case strings.Contains(p.Text, "시험에 꼭 나옵니다"):
 				pages["exam"] = p.Page
-				if p.Kind != "exam" {
-					t.Errorf("%s: exam remark is %s", file, p.Kind)
+				if p.Kind != "explain" {
+					t.Errorf("%s: talk about the exam on the page is %s", file, p.Kind)
 				}
 			case strings.Contains(p.Text, "context switch"):
 				pages["switch"] = p.Page
@@ -199,7 +199,7 @@ func TestTranscriptUploadHidesTheRollCallAndPlacesParagraphs(t *testing.T) {
 
 // The paragraphs left open are placed by a model in a job the student starts;
 // what it decides is saved, a failed job is resumed with what is still open,
-// and the course lists the off-material and exam remarks.
+// and the course lists the off-material remarks.
 func TestTranscriptPlacementJob(t *testing.T) {
 	model := &placer{fail: true, wrong: true}
 	e := newEnv(t, func(o *options) { o.provider = model.provider })
@@ -276,7 +276,7 @@ func TestTranscriptPlacementJob(t *testing.T) {
 	}
 	refused(t, "place a finished transcript", alice.do(http.MethodPost, fmt.Sprintf("/api/transcripts/%d/place", v.ID), map[string]string{"provider": "anthropic"}), http.StatusConflict, "transcript_busy")
 
-	// The course's collection: what is not in the material, what is about the exam.
+	// The course's collection: what is not in the material.
 	type remark struct {
 		MaterialID   int64  `json:"material_id"`
 		MaterialName string `json:"material_name"`
@@ -288,14 +288,40 @@ func TestTranscriptPlacementJob(t *testing.T) {
 	type remarks struct {
 		Memories []memoryView `json:"memories"`
 		Extra    []remark     `json:"extra"`
-		Exam     []remark     `json:"exam"`
+		Exam     []remark     `json:"exam"` // no longer sent
 	}
 	r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK)
-	if len(r.Memories) != 1 || r.Memories[0].Text != "자료 밖 내용도 출제됨" || len(r.Exam) != 1 || len(r.Extra) != pending {
+	if len(r.Memories) != 1 || r.Memories[0].Text != "자료 밖 내용도 출제됨" || r.Exam != nil || len(r.Extra) != pending {
 		t.Fatalf("remarks: %+v", r)
 	}
-	if x := r.Exam[0]; x.MaterialID != material || x.MaterialName != "week1.pdf" || x.Page != 2 || x.Start != 45000 || !strings.Contains(x.Text, "시험에 꼭 나옵니다") {
-		t.Fatalf("exam remark: %+v", x)
+	for _, x := range r.Extra {
+		if x.MaterialID != material || x.MaterialName != "week1.pdf" || x.Kind != "extra" || strings.Contains(x.Text, "시험에 꼭 나옵니다") {
+			t.Fatalf("remark: %+v", x)
+		}
+	}
+
+	// Paragraphs kept as 'exam' before that kind was removed stay in the
+	// table and read as explain (placed by their text) or extra (otherwise).
+	var examSeq, modelSeq int
+	for _, p := range done.Items {
+		switch {
+		case strings.Contains(p.Text, "시험에 꼭 나옵니다"):
+			examSeq = p.Seq
+		case p.Decided == "model" && modelSeq == 0:
+			modelSeq = p.Seq
+		}
+	}
+	if _, err := e.db.Exec(`UPDATE transcript_paragraphs SET kind = 'exam' WHERE transcript_id = ? AND seq IN (?, ?)`, v.ID, examSeq, modelSeq); err != nil {
+		t.Fatal(err)
+	}
+	legacy := expect[transcriptView](t, alice.do(http.MethodGet, fmt.Sprintf("/api/transcripts/%d", v.ID), nil), http.StatusOK)
+	for _, p := range legacy.Items {
+		if (p.Seq == examSeq && p.Kind != "explain") || (p.Seq == modelSeq && p.Kind != "extra") {
+			t.Errorf("legacy exam paragraph %d (%s) reads as %s", p.Seq, p.Decided, p.Kind)
+		}
+	}
+	if r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK); len(r.Extra) != pending {
+		t.Fatalf("remarks with legacy rows: %d, want %d", len(r.Extra), pending)
 	}
 	type courseBody struct {
 		Transcripts []transcriptView `json:"transcripts"`
@@ -306,7 +332,7 @@ func TestTranscriptPlacementJob(t *testing.T) {
 
 	// Deleting the transcript takes its remarks with it.
 	expect[struct{}](t, alice.do(http.MethodDelete, fmt.Sprintf("/api/transcripts/%d", v.ID), nil), http.StatusNoContent)
-	if r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK); len(r.Exam)+len(r.Extra) != 0 {
+	if r := expect[remarks](t, alice.do(http.MethodGet, fmt.Sprintf("/api/courses/%d/remarks", course), nil), http.StatusOK); len(r.Extra) != 0 {
 		t.Fatalf("remarks after delete: %+v", r)
 	}
 }

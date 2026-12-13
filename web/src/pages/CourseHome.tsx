@@ -434,13 +434,10 @@ const DAY_MS = 86_400_000;
  */
 export function CourseBoard({
   course,
-  examMentions,
   refresh,
   onAdd,
 }: {
   course: CourseHomeDetail;
-  /** How many paragraphs of the course's transcripts are about the exam. */
-  examMentions: number;
   refresh: () => Promise<void>;
   onAdd: (tab: AddTab) => void;
 }) {
@@ -636,19 +633,6 @@ export function CourseBoard({
               <span className="item-meta">{j.result?.title || '저장하기 전에 확인 화면에서 고칠 수 있습니다.'}</span>
             </Alert>
           ))}
-          {examMentions > 0 && (
-            <Alert
-              glyph="transcript"
-              side={
-                <a className="button button-small button-quiet" href={`#/courses/${course.id}/exam`}>
-                  시험 대비
-                </a>
-              }
-            >
-              <span className="row-title">녹취에서 시험 언급 {examMentions}개</span>
-              <span className="item-meta">교수님이 수업 중에 시험 이야기를 한 문단</span>
-            </Alert>
-          )}
           {failedNotes
             .filter((j) => latestNote.get(j.material_ids[0] ?? 0) === j)
             .map((j) => (
