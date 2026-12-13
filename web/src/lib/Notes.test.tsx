@@ -127,3 +127,11 @@ describe('Notes of a lecture', () => {
     expect(render('본문 [p.3] ‖답‖')).toContain('본문 [p.3] ‖답‖');
   });
 });
+
+describe('Notes ranges', () => {
+  it('keeps a range written with single tildes as text', () => {
+    const html = render('24시간 %H (00~23)와 12시간 %I (01~12), ~~지움~~');
+    expect(html).toContain('(00~23)와 12시간 %I (01~12)');
+    expect(html).toContain('<del>지움</del>');
+  });
+});

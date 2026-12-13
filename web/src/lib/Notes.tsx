@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { createContext, type ReactNode, useContext, useState } from 'react';
 import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
@@ -182,43 +182,58 @@ const base: Components = {
 };
 
 /**
+ * What a page chip opens. It reaches the chips through context, so that the components below stay the same from one
+ * render to the next: new ones would mount the note anew, closing opened answers and losing a press on a chip.
+ */
+const PageOpener = createContext<(page: number) => void>(() => {});
+
+/** A page chip: opens the first page it names. */
+function Chip({ page, last, children }: { page: number; last: number; children: ReactNode }) {
+  const onPage = useContext(PageOpener);
+  return (
+    <button
+      type="button"
+      className="note-chip"
+      data-chip-page={page}
+      data-chip-last={last}
+      title={page === last ? `원문 ${page}쪽 열기` : `원문 ${page}–${last}쪽 열기`}
+      onClick={() => onPage(page)}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
  * What a lecture note shows besides Markdown: its page chips as buttons that open the page, its folded answers, the
  * professor's words (a quote that starts with 「교수님」) and its cue tables (단서 | 정리) in looks of their own. Only these
  * plugins make buttons and spans: HTML written in a note stays text.
  */
-function lectureComponents(onPage: (page: number) => void): Components {
-  return {
-    ...base,
-    button: ({ node, children }) => {
-      const page = Number(node?.properties?.dataChipPage);
-      const last = Number(node?.properties?.dataChipLast);
-      return (
-        <button
-          type="button"
-          className="note-chip"
-          data-chip-page={page}
-          data-chip-last={last}
-          title={page === last ? `원문 ${page}쪽 열기` : `원문 ${page}–${last}쪽 열기`}
-          onClick={() => onPage(page)}
-        >
-          {children}
-        </button>
-      );
-    },
-    span: ({ node, children }) =>
-      Array.isArray(node?.properties?.className) && node.properties.className.includes('note-fold') ? (
-        <Fold>{children}</Fold>
-      ) : (
-        <span>{children}</span>
-      ),
-    blockquote: ({ node, children }) => (
-      <blockquote className={firstText(node).startsWith('「교수님') ? 'note-remark' : undefined}>{children}</blockquote>
+const lecture: Components = {
+  ...base,
+  button: ({ node, children }) => (
+    <Chip page={Number(node?.properties?.dataChipPage)} last={Number(node?.properties?.dataChipLast)}>
+      {children}
+    </Chip>
+  ),
+  span: ({ node, children }) =>
+    Array.isArray(node?.properties?.className) && node.properties.className.includes('note-fold') ? (
+      <Fold>{children}</Fold>
+    ) : (
+      <span>{children}</span>
     ),
-    table: ({ node, children }) => (
-      <table className={firstText(node) === '단서' ? 'note-cues' : undefined}>{children}</table>
-    ),
-  };
-}
+  blockquote: ({ node, children }) => (
+    <blockquote className={firstText(node).startsWith('「교수님') ? 'note-remark' : undefined}>{children}</blockquote>
+  ),
+  table: ({ node, children }) => (
+    <table className={firstText(node) === '단서' ? 'note-cues' : undefined}>{children}</table>
+  ),
+};
+
+/** GFM, with strikethrough only between double tildes: notes write ranges as 00~23. */
+const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
+const plainPlugins = [gfm, remarkHighlight];
+const lecturePlugins = [gfm, remarkHighlight, remarkNoteMarks];
 
 /**
  * Renders notes written by a model as Markdown. With `onPage` they are a lecture note: its page chips open the page
@@ -229,15 +244,16 @@ function lectureComponents(onPage: (page: number) => void): Components {
  * is a way to send what the notes say to another server, and links open in a new tab without a referrer.
  */
 export function Notes({ markdown, onPage }: { markdown: string; onPage?: (page: number) => void }) {
+  const notes = (
+    <Markdown
+      remarkPlugins={onPage ? lecturePlugins : plainPlugins}
+      urlTransform={safeUrl}
+      components={onPage ? lecture : base}
+    >
+      {markdown}
+    </Markdown>
+  );
   return (
-    <div className="notes">
-      <Markdown
-        remarkPlugins={onPage ? [remarkGfm, remarkHighlight, remarkNoteMarks] : [remarkGfm, remarkHighlight]}
-        urlTransform={safeUrl}
-        components={onPage ? lectureComponents(onPage) : base}
-      >
-        {markdown}
-      </Markdown>
-    </div>
+    <div className="notes">{onPage ? <PageOpener.Provider value={onPage}>{notes}</PageOpener.Provider> : notes}</div>
   );
 }
