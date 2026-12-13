@@ -281,6 +281,14 @@ describe('the tutor draft', () => {
 describe('과목 전체 참고', () => {
   const scope = () => screen.getByRole('button', { name: '과목 전체 참고' });
 
+  it('shares the row under the box with the model menu only, no disclaimer between them', async () => {
+    render(<Lecture materialId={7} />);
+    const row = scope().parentElement as HTMLElement;
+    expect([...row.children].map((el) => el.className)).toEqual(['chat-scope', 'menu chat-model']);
+    expect(screen.queryByText('AI는 실수할 수 있어요')).toBeNull();
+    await act(async () => {});
+  });
+
   it('is on at first, and turned off it stays off for every material and goes with the question', async () => {
     vi.spyOn(api, 'createChat').mockResolvedValue(session(5, '새 대화'));
     const ask = vi.spyOn(api, 'ask').mockResolvedValue(undefined);

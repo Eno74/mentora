@@ -4062,15 +4062,6 @@ html.resizing * {
   font-size: 0.75rem;
 }
 
-.chat-hint {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-tools .menu-button {
   display: inline-flex;
   align-items: center;
@@ -4166,13 +4157,6 @@ a.chat-model {
 .chat-tools [aria-checked="true"] {
   color: var(--accent-ink);
   font-weight: 650;
-}
-
-/* A narrow panel or sheet leaves out the hint. */
-@container chat (max-width: 22rem) {
-  .chat-hint {
-    visibility: hidden;
-  }
 }
 
 .chat-chips {

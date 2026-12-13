@@ -636,7 +636,6 @@ export function ChatPanel({
                 <Glyph name={course ? 'check' : 'file'} size={14} />
                 과목 전체 참고
               </button>
-              <span className="chat-hint">AI는 실수할 수 있어요</span>
               {key ? (
                 <Menu
                   label={`모델: ${providerLabel(key.provider)} · ${modelText(key.model)}`}
