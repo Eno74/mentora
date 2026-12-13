@@ -76,8 +76,11 @@ export interface LectureState {
   page: number;
   /** The paragraph of the note on screen, or null before the note has been looked at. */
   place: NotePlace | null;
-  /** Set when a side has to move to the state's position: the PDF to `page`, the note to `place`; 'both' moves both. */
-  scroll: { pane: View | 'both'; seq: number } | null;
+  /**
+   * Set when a side has to move to the state's position: the PDF to `page` (`within` of the way down it, 0 to 1, where
+   * the lecture was left; else its top), the note to `place`; 'both' moves both.
+   */
+  scroll: { pane: View | 'both'; seq: number; within?: number } | null;
 }
 
 /** Whether the state asks `pane` to move to its position. */
@@ -95,12 +98,26 @@ export type LectureAction =
   | { type: 'note-scrolled'; place: NotePlace; reading: number }
   /** The other tab, at the same place (the shortcut, or a tab button). */
   | { type: 'switch'; to: View }
-  /** A page label in the note was pressed: show that page of the PDF. */
-  | { type: 'open-page'; page: number }
+  /**
+   * A page was opened (the address, the page buttons, the page list, a source in the tutor's answer): show it in the
+   * PDF, and side by side the note goes along to the page's part. `inNote`: the page label of a note block was pressed,
+   * and the note stays where the reader is.
+   */
+  | { type: 'open-page'; page: number; inNote?: boolean }
   /** Wide screen: the reader started using one side; the other side follows it from now on. */
   | { type: 'lead'; view: View }
-  /** The lecture opens where it was left: a page, a paragraph of the note (null: the page's own), and the view. */
-  | { type: 'restore'; page: number; place: NotePlace | null; view: View };
+  /**
+   * Side by side, the note may not be at the PDF's page although the PDF leads: it was just read in or written further
+   * (it follows the PDF only as that is scrolled or a page is opened), or the sides just came side by side. The note
+   * goes to the part of the PDF's page, unless it is there already. While the note leads it stays where the reader
+   * moved it.
+   */
+  | { type: 'follow' }
+  /**
+   * The lecture opens where it was left: a page and how far down it, a paragraph of the note (null: the page's own),
+   * and the view.
+   */
+  | { type: 'restore'; page: number; within: number; place: NotePlace | null; view: View };
 
 export function initialLecture(view: View = 'pdf'): LectureState {
   return { view, page: 1, place: null, scroll: null };
@@ -216,18 +233,27 @@ export function lectureReducer(
         scroll: { pane: 'pdf', seq },
       };
     }
-    case 'open-page':
-      return { ...state, view: 'pdf', page: action.page, scroll: { pane: 'pdf', seq } };
+    case 'open-page': {
+      const next: LectureState = { ...state, view: 'pdf', page: action.page };
+      if (!split || action.inNote) return { ...next, scroll: { pane: 'pdf', seq } };
+      return { ...next, place: placeForPage(blocks, action.page, state.place), scroll: { pane: 'both', seq } };
+    }
+    case 'follow': {
+      if (!split || state.view !== 'pdf') return state;
+      const place = placeForPage(blocks, state.page, state.place);
+      if (!place || (place.block === state.place?.block && place.paragraph === state.place.paragraph)) return state;
+      return { ...state, place, scroll: { pane: 'note', seq } };
+    }
     case 'lead':
       return action.view === state.view ? state : { ...state, view: action.view };
     case 'restore': {
       const kept = action.place && blocks[action.place.block] ? action.place : null;
-      return {
-        view: action.view,
-        page: action.page,
-        place: kept ?? placeForPage(blocks, action.page, null),
-        scroll: { pane: 'both', seq },
-      };
+      // While the PDF leads side by side, the note opens at the PDF's page: a paragraph kept off it gives way.
+      const place =
+        split && action.view === 'pdf'
+          ? placeForPage(blocks, action.page, kept)
+          : (kept ?? placeForPage(blocks, action.page, null));
+      return { view: action.view, page: action.page, place, scroll: { pane: 'both', seq, within: action.within } };
     }
   }
 }
