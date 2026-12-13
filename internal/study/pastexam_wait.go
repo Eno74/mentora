@@ -57,7 +57,7 @@ func (s *Service) startPastWaits(ctx context.Context, us *store.UserStore, excep
 		}
 		_, err = us.StartPastExamJob(ctx, next.ID, jobRunning(ctx, jobs), func(tx tenant.DB) (int64, error) {
 			job, err := jobs.In(tx).Enqueue(ctx, PastExam.Name, CourseSubject(next.CourseID),
-				JobInput{CourseID: next.CourseID, MaterialIDs: []int64{}, Provider: next.WaitProvider, ExamID: next.ID})
+				JobInput{CourseID: next.CourseID, MaterialIDs: []int64{}, Provider: next.WaitProvider, ExamID: next.ID, QuestionID: next.WaitQuestion})
 			return job.ID, err
 		})
 		switch {

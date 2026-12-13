@@ -495,10 +495,11 @@ export const api = {
   deletePastExam: (id: number) => send<void>('DELETE', `/api/past-exams/${id}`),
   /**
    * Has the questions of a past exam read with the student's key: it waits in the student's line (`waiting`) until the
-   * server starts it, a few at a time, whether or not the page is open.
+   * server starts it, a few at a time, whether or not the page is open. With a question, that one alone is read again,
+   * in its place.
    */
-  extractPastExam: (id: number, provider: string) =>
-    json<PastExam>('POST', `/api/past-exams/${id}/extract`, { provider }),
+  extractPastExam: (id: number, provider: string, questionId = 0) =>
+    json<PastExam>('POST', `/api/past-exams/${id}/extract`, { provider, question_id: questionId }),
   /** Takes a past exam out of the line, or cancels the reading of its questions under way. */
   stopPastExtract: (id: number) => send<PastExam>('DELETE', `/api/past-exams/${id}/extract`),
   /** The PDF or the picture of a past exam, as bytes for the page to draw. */

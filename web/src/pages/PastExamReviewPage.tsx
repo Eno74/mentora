@@ -12,8 +12,9 @@ import type {
   PastRegion,
 } from '../lib/model.ts';
 import { Notes } from '../lib/Notes.tsx';
-import { PastPagePicker, PastRegions } from '../lib/PastSource.tsx';
+import { figuresOf, PastFigureView, PastPagePicker, PastRegions } from '../lib/PastSource.tsx';
 import { linesOf, PAST_KINDS, PAST_TERMS, pageCount, QUESTION_KINDS, questionKindText } from '../lib/pastExams.ts';
+import { addFigure, removeFigure } from '../lib/pastMarks.ts';
 import { Dialog } from '../lib/popup.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { jobLine, ProviderPick, usePastProvider } from './PastExams.tsx';
@@ -30,6 +31,7 @@ const blank: PastQuestionEdit = {
   answer: '',
   explanation: '',
   regions: [],
+  figures: [],
   line_from: 0,
   line_to: 0,
 };
@@ -67,11 +69,13 @@ export function PastExamPage({
   }, [refresh]);
 
   const active = detail?.exam.job?.status === 'queued' || detail?.exam.job?.status === 'running';
+  // A set waiting in the line starts without the page asking: it is looked at until it has been read.
+  const polling = active || (detail?.exam.waiting ?? 0) > 0;
   useEffect(() => {
-    if (!active) return;
+    if (!polling) return;
     const timer = window.setInterval(() => void refresh(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [active, refresh]);
+  }, [polling, refresh]);
 
   if (!course) return <CourseLoading error={courseError} />;
   const head = <CourseHeader id={id} name={course.name} title="기출 검토" current="exam" />;
@@ -104,13 +108,28 @@ export function PastExamPage({
     if (
       questions.length > 0 &&
       !window.confirm(
-        '다시 추출하면 지금 문항과 고친 내용, 이 세트의 풀이 기록이 새로 추출한 문항으로 바뀝니다. 계속할까요?',
+        '다시 추출하면 문항이 새로 추출한 것으로 바뀝니다. 직접 고치거나 추가한 문항은 그대로 두고, 번호가 같은 문항의 풀이 기록은 남습니다. 계속할까요?',
       )
     ) {
       return;
     }
     void act(() => api.extractPastExam(exam.id, provider));
   };
+  const extractOne = (question: PastQuestion) => {
+    const name = question.number || question.position;
+    if (
+      question.edited &&
+      !window.confirm(
+        `${name}번은 직접 고친 문항입니다. 다시 추출하면 고친 내용이 새로 추출한 내용으로 바뀝니다. 계속할까요?`,
+      )
+    ) {
+      return;
+    }
+    void act(() => api.extractPastExam(exam.id, provider, question.id));
+  };
+  const busyWith = active || exam.waiting > 0;
+  const rereading = (question: PastQuestion) =>
+    (active && exam.job?.question_id === question.id) || (exam.waiting > 0 && exam.wait_question === question.id);
   const remove = (question: PastQuestion) => {
     if (!window.confirm(`${question.number || question.position}번 문항과 그 풀이 기록을 지울까요?`)) return;
     void act(() => api.deletePastQuestion(question.id));
@@ -154,7 +173,12 @@ export function PastExamPage({
             )}
           </div>
         </div>
-        {active && <p className="notice">문제를 추출하는 중입니다. 끝나면 여기에 나타납니다.</p>}
+        {active && !exam.job?.question_id && (
+          <p className="notice">문제를 추출하는 중입니다. 끝나면 여기에 나타납니다.</p>
+        )}
+        {exam.waiting > 0 && !exam.wait_question && (
+          <p className="notice">추출 차례를 기다리는 중입니다({exam.waiting}번째).</p>
+        )}
         {exam.job?.status === 'failed' && <p className="error">추출 실패: {failureText(exam.job)}</p>}
         {jobLine(exam) && <p className="muted">{jobLine(exam)}</p>}
         {exam.pictures && <p className="muted">그림으로 된 기출입니다. 그림을 읽는 모델로만 추출할 수 있습니다.</p>}
@@ -171,14 +195,15 @@ export function PastExamPage({
               onChange={setProvider}
               label="추출에 쓸 모델"
             />
-            <button type="button" className="button" disabled={busy || active} onClick={extract}>
+            <button type="button" className="button" disabled={busy || busyWith} onClick={extract}>
               {questions.length > 0 ? '다시 추출' : '문제 추출'}
             </button>
           </div>
         )}
         <p className="muted help">
-          추출한 문항은 틀릴 수 있습니다. 원본 영역과 나란히 보고 고치세요. 정답·해설은 자료에 있는 것만 가져오고,
-          없으면 비워 둡니다(풀 때 AI가 수업자료를 참고해 '추정' 답을 씁니다).
+          추출한 문항은 틀릴 수 있습니다. 원본 영역과 나란히 보고 고치거나, 그 문항만 다시 추출하세요. 정답·해설은
+          자료에 있는 것만 가져오고, 없으면 비워 둡니다(풀 때 AI가 수업자료를 참고해 '추정' 답을 씁니다). 문제 속 그림은
+          원본에서 잘라 문제에 붙입니다.
         </p>
       </section>
 
@@ -206,6 +231,20 @@ export function PastExamPage({
                 {q.edited && <span className="muted">· 고침</span>}
               </h3>
               <div className="actions">
+                {rereading(q) ? (
+                  <span className="badge badge-muted">{active ? '다시 추출 중' : '다시 추출 대기'}</span>
+                ) : (
+                  keys.length > 0 && (
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      disabled={busy || busyWith}
+                      onClick={() => extractOne(q)}
+                    >
+                      이 문항 다시 추출
+                    </button>
+                  )
+                )}
                 <button type="button" className="button button-quiet" disabled={busy} onClick={() => setEditing(q.id)}>
                   고치기
                 </button>
@@ -216,7 +255,10 @@ export function PastExamPage({
             </div>
             <div className="past-compare">
               <div className="past-read">
-                <Notes markdown={q.body} />
+                <Notes
+                  markdown={q.body}
+                  figure={figuresOf(exam.id, exam.files, q.figures, q.number || String(q.position))}
+                />
                 {q.choices.length > 0 && (
                   <ol className="past-choice-list">
                     {q.choices.map((c, i) => (
@@ -437,11 +479,12 @@ function QuestionForm({
     answer: initial.answer,
     explanation: initial.explanation,
     regions: initial.regions,
+    figures: initial.figures,
     line_from: initial.line_from,
     line_to: initial.line_to,
   });
   const [choices, setChoices] = useState(initial.choices.join('\n'));
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<'region' | 'figure' | null>(null);
   const textSource = detail.exam.files.some((f) => f.kind === 'text');
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -493,7 +536,7 @@ function QuestionForm({
           </label>
         </div>
         <label className="field">
-          <span>문제 (마크다운: 코드는 ``` 블록, 수식은 $…$)</span>
+          <span>문제 (마크다운: 코드는 ``` 블록, 수식은 $…$, 그림은 ⟦그림 1⟧, 빈칸은 ⟦(A)⟧)</span>
           <AutoTextarea
             className="past-code-text"
             rows={8}
@@ -574,8 +617,46 @@ function QuestionForm({
                 </li>
               ))}
             </ul>
-            <button type="button" className="button" onClick={() => setPicking(true)}>
+            <button type="button" className="button" onClick={() => setPicking('region')}>
               원본에서 영역 잡기
+            </button>
+          </div>
+        )}
+        {pages > 0 && (
+          <div className="past-region-edit">
+            <p className="muted">문제 속 그림 {edit.figures.length}개 · 문제의 ⟦그림 N⟧ 자리에 보입니다</p>
+            <ul className="list past-figure-list">
+              {edit.figures.map((f, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the figures of a question, in their order
+                <li key={i} className="row">
+                  <span className="past-figure-thumb">
+                    <PastFigureView
+                      examId={detail.exam.id}
+                      files={detail.exam.files}
+                      figure={f}
+                      label={`그림 ${i + 1}`}
+                    />
+                  </span>
+                  <span>
+                    그림 {i + 1} · {f.page}쪽
+                  </span>
+                  <button
+                    type="button"
+                    className="button button-quiet"
+                    onClick={() => setEdit({ ...edit, ...removeFigure(edit.body, edit.figures, i) })}
+                  >
+                    빼기
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="button"
+              disabled={edit.figures.length >= 8}
+              onClick={() => setPicking('figure')}
+            >
+              원본에서 그림 잘라 넣기
             </button>
           </div>
         )}
@@ -588,15 +669,31 @@ function QuestionForm({
           </button>
         </div>
       </form>
-      {picking && (
+      {picking === 'region' && (
         <RegionDialog
+          title="원본에서 영역 잡기"
+          hint="문항이 있는 곳을 끌어서 고르세요"
           detail={detail}
           pages={pages}
           regions={edit.regions}
-          onClose={() => setPicking(false)}
+          onClose={() => setPicking(null)}
           onPick={(region) => {
             setEdit({ ...edit, regions: [...edit.regions, region].slice(-8) });
-            setPicking(false);
+            setPicking(null);
+          }}
+        />
+      )}
+      {picking === 'figure' && (
+        <RegionDialog
+          title="원본에서 그림 잘라 넣기"
+          hint="그림을 끌어서 고르세요. 문제 끝에 ⟦그림 N⟧으로 붙고, 자리는 옮길 수 있습니다"
+          detail={detail}
+          pages={pages}
+          regions={edit.figures.length > 0 ? edit.figures : edit.regions}
+          onClose={() => setPicking(null)}
+          onPick={(figure) => {
+            setEdit({ ...edit, ...addFigure(edit.body, edit.figures, figure) });
+            setPicking(null);
           }}
         />
       )}
@@ -606,12 +703,16 @@ function QuestionForm({
 
 /** A page of the original to drag an area on. */
 function RegionDialog({
+  title,
+  hint,
   detail,
   pages,
   regions,
   onClose,
   onPick,
 }: {
+  title: string;
+  hint: string;
   detail: PastExamDetail;
   pages: number;
   regions: PastRegion[];
@@ -620,13 +721,13 @@ function RegionDialog({
 }) {
   const [page, setPage] = useState(regions[0]?.page ?? 1);
   return (
-    <Dialog title="원본에서 영역 잡기" className="add-dialog past-region-dialog" onClose={onClose}>
+    <Dialog title={title} className="add-dialog past-region-dialog" onClose={onClose}>
       <div className="inline-form past-extract">
         <button type="button" className="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
           ← 이전 쪽
         </button>
         <span className="muted">
-          {page} / {pages}쪽 · 문항이 있는 곳을 끌어서 고르세요
+          {page} / {pages}쪽 · {hint}
         </span>
         <button type="button" className="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
           다음 쪽 →

@@ -199,8 +199,8 @@ func examPDF() []byte {
 
 var examFound = found{
 	Questions: []foundQuestion{
-		{Number: "1", Kind: "code_output", Topic: "Processes", Points: 3, Body: "What does this print?\n\n```c\nint main() { return 0; }\n```", FromLine: 2, ToLine: 3},
-		{Number: "2", Kind: "ox", Topic: "Processes", Body: "True or false: a process is a program in execution.", FromLine: 4, ToLine: 4},
+		{Number: "1", Kind: "code_output", Topic: "Processes", Points: 3, Body: "What does this print?\n\n```c\nint main() { return 0; }\n```\n\n⟦그림 1⟧", FromLine: 2, ToLine: 4},
+		{Number: "2", Kind: "ox", Topic: "Processes", Body: "True or false: a process is a program in execution.", FromLine: 5, ToLine: 5},
 		// The title is not a question, and one that starts nowhere is dropped.
 		{Number: "9", Kind: "short", Body: "Invented.", FromLine: 0, ToLine: 0},
 	},
@@ -256,15 +256,28 @@ func TestPastExamUploadAndReadingOfItsQuestions(t *testing.T) {
 		t.Fatalf("%d model calls", len(calls))
 	}
 	task := calls[0].Messages[0].Text
-	for _, want := range []string{"=== page 1 ===", "L1: Midterm 2023", "L2: 1. What does this print?", "L3: int main() { return 0; }", "L5: Answer key: 2 O", `"exam":"2023 2학기 중간"`} {
+	// The picture under the first question is a figure where it stands, which
+	// a model that reads no pictures is told it cannot see.
+	for _, want := range []string{"=== page 1 ===", "L1: Midterm 2023", "L2: 1. What does this print?", "L3: int main() { return 0; }",
+		"L4: ⟦그림 1⟧ (a picture you cannot see)", "L6: Answer key: 2 O", `"exam":"2023 2학기 중간"`} {
 		if !strings.Contains(task, want) {
 			t.Errorf("the task lacks %q:\n%s", want, task)
 		}
 	}
+	if len(calls[0].Messages[0].Images) != 0 {
+		t.Errorf("a model that reads no pictures got %d", len(calls[0].Messages[0].Images))
+	}
 	first, second := read.Questions[0], read.Questions[1]
 	if first.Number != "1" || first.Kind != "code_output" || first.Points != 3 || first.HasAnswer || first.Instant || first.Answer != "" ||
-		!strings.Contains(first.Body, "```c\nint main() { return 0; }\n```") {
+		!strings.Contains(first.Body, "```c\nint main() { return 0; }\n```\n\n⟦그림 1⟧") {
 		t.Errorf("first question: %+v", first)
+	}
+	// Its figure: the picture, x 72..172 and y 560..620 of the page.
+	if len(first.Figures) != 1 {
+		t.Fatalf("figures of the first question: %+v", first.Figures)
+	}
+	if f := first.Figures[0]; f.Page != 1 || !close2(f.X, 72.0/612) || !close2(f.W, 100.0/612) || !close2(f.Y, 1-620.0/792) || !close2(f.H, 60.0/792) {
+		t.Errorf("the figure: %+v", f)
 	}
 	// Its area: from its first line (baseline 680 of 792 points) down past
 	// the figure that ends at 560, as wide as its lines and the figure.
@@ -299,7 +312,7 @@ func TestPastExamUploadAndReadingOfItsQuestions(t *testing.T) {
 }
 
 // What the student corrects is kept; a question can be added and deleted;
-// reading the exam again replaces the questions.
+// reading the exam again replaces the questions the student did not change.
 func TestPastExamQuestionsAreCheckedAndCorrected(t *testing.T) {
 	p := newPastEnv(t)
 	exam := expect[pastExamView](t, p.alice.pastUpload(p.course, nil, "os.pdf", examPDF()), http.StatusCreated)
@@ -342,9 +355,49 @@ func TestPastExamQuestionsAreCheckedAndCorrected(t *testing.T) {
 	}
 	refused(t, "a year that is none", p.alice.do(http.MethodPatch, fmt.Sprintf("/api/past-exams/%d", exam.ID), map[string]any{"name": "x", "year": 12}), http.StatusBadRequest, "invalid_past_exam")
 
-	// Read again: what the model finds is what the set has.
-	if again := p.alice.pastRead(exam.ID, "deepseek"); len(again.Questions) != 2 || again.Questions[0].Number != "1" || again.Questions[0].Edited {
-		t.Errorf("read again: %+v", again.Questions)
+	// Read again: what the model finds, and after it what the student
+	// changed or wrote, as they left it.
+	again := p.alice.pastRead(exam.ID, "deepseek").Questions
+	var numbers []string
+	for _, q := range again {
+		numbers = append(numbers, fmt.Sprintf("%s:%v", q.Number, q.Edited))
+	}
+	if strings.Join(numbers, " ") != "1:false 2:false 1-a:true 3:true" || again[2].Body != "What does this print?" {
+		t.Errorf("read again: %q", numbers)
+	}
+
+	// One question alone, read again by a model that reads pictures: only its
+	// lines are read and only it changes.
+	before := len(p.model.calls())
+	p.model.read = func(string) any {
+		return found{Questions: []foundQuestion{{Number: "2", Kind: "ox", Body: "True or false, read again.", FromLine: 5, ToLine: 5}}}
+	}
+	started := expect[pastExamView](t, p.alice.do(http.MethodPost, fmt.Sprintf("/api/past-exams/%d/extract", exam.ID),
+		map[string]any{"provider": "anthropic", "question_id": again[1].ID}), http.StatusAccepted)
+	if started.Job == nil || started.Job.QuestionID != again[1].ID {
+		t.Fatalf("started: %+v", started)
+	}
+	if job := p.alice.await(started.Job.ID); job.Status != "done" {
+		t.Fatalf("reading one question: %+v", job)
+	}
+	calls := p.model.calls()[before:]
+	if len(calls) != 1 || !strings.Contains(calls[0].Messages[0].Text, "This run covers lines L5 to L5 of 6.") {
+		t.Fatalf("the task of one question: %+v", calls)
+	}
+	one := p.alice.pastExam(exam.ID).Questions
+	if len(one) != 4 || one[1].ID != again[1].ID || one[1].Body != "True or false, read again." || one[0].Body != again[0].Body || one[2].Body != again[2].Body {
+		t.Errorf("after reading one again: %+v", one)
+	}
+	refused(t, "a question of another set", p.alice.do(http.MethodPost, fmt.Sprintf("/api/past-exams/%d/extract", exam.ID),
+		map[string]any{"provider": "anthropic", "question_id": 999}), http.StatusNotFound, "not_found")
+
+	// A model that reads pictures sees the figure where it stands.
+	p.model.read = func(string) any { return examFound }
+	before = len(p.model.calls())
+	p.alice.pastRead(exam.ID, "anthropic")
+	if calls := p.model.calls()[before:]; len(calls) != 1 || len(calls[0].Messages[0].Images) != 1 ||
+		!strings.Contains(calls[0].Messages[0].Text, "L4: ⟦그림 1⟧ (a picture: the attached picture #1)") {
+		t.Errorf("the task for a model that reads pictures: %+v", calls)
 	}
 }
 

@@ -84,8 +84,10 @@ export function jobLine(exam: PastExam): string {
   const job = exam.job;
   if (job?.status !== 'done') return '';
   const tokens = job.input_tokens + job.output_tokens;
-  const each = job.questions > 0 ? ` · 문항당 약 ${Math.round(tokens / job.questions).toLocaleString('ko-KR')}` : '';
-  return `추출에 ${tokens.toLocaleString('ko-KR')} 토큰(입력 ${job.input_tokens.toLocaleString('ko-KR')} · 출력 ${job.output_tokens.toLocaleString('ko-KR')})${each}${job.model ? ` · ${modelText(job.model)}` : ''}`;
+  const one = job.question_id > 0;
+  const each =
+    !one && job.questions > 0 ? ` · 문항당 약 ${Math.round(tokens / job.questions).toLocaleString('ko-KR')}` : '';
+  return `${one ? '문항 하나 다시 추출에' : '추출에'} ${tokens.toLocaleString('ko-KR')} 토큰(입력 ${job.input_tokens.toLocaleString('ko-KR')} · 출력 ${job.output_tokens.toLocaleString('ko-KR')})${each}${job.model ? ` · ${modelText(job.model)}` : ''}`;
 }
 
 /** Whether the reading of a past exam's questions is in the job queue: waiting there to start, or running. */

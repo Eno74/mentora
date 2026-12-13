@@ -3,6 +3,8 @@ import Markdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { prepareMath } from './markdownMath.ts';
+import { blankBoxes, codeWithBlanks } from './PastBlanks.tsx';
+import { markPieces } from './pastMarks.ts';
 
 /**
  * A link target is kept only when it is an absolute http(s) address. Everything else a model could
@@ -150,6 +152,46 @@ export function remarkNoteMarks() {
   return (tree: MdNode) => visit(tree);
 }
 
+/**
+ * The marks of a past exam question (pastMarks.ts): ⟦그림 N⟧ becomes where its figure is shown, ⟦label⟧ a blank box.
+ * Code keeps its characters here; the code block shows its blanks itself.
+ */
+export function remarkPastMarks() {
+  const visit = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child): MdNode[] => {
+      if (child.type !== 'text' || !child.value?.includes('⟦')) {
+        visit(child);
+        return [child];
+      }
+      return markPieces(child.value).map((piece): MdNode => {
+        if ('text' in piece) return { type: 'text', value: piece.text };
+        if ('figure' in piece) {
+          return {
+            type: 'pastFigure',
+            data: { hName: 'span', hProperties: { className: ['past-figure-mark'], dataFigure: piece.figure } },
+          };
+        }
+        return {
+          type: 'pastBlank',
+          data: { hName: 'span', hProperties: { className: ['past-blank'] } },
+          children: [{ type: 'text', value: piece.blank || '\u00a0' }],
+        };
+      });
+    });
+  };
+  return (tree: MdNode) => visit(tree);
+}
+
+/** What shows the figures of a past exam question; null outside one, where ⟦…⟧ is text like any. */
+const PastFigures = createContext<((n: number) => ReactNode) | null>(null);
+
+/** Where a question's figure stands: the figure, or nothing when the question has no such figure. */
+function FigureSlot({ n }: { n: number }) {
+  const show = useContext(PastFigures);
+  return show ? show(n) : null;
+}
+
 /** A folded answer: a button until it is opened, then the answer with a button to fold it again. */
 function Fold({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -220,17 +262,7 @@ const base: Components = {
   // remark-math writes a formula in a line as code of class math-inline, and one standing apart (or a ```math
   // block) as code of class language-math in a <pre>. A code block of a language (```cpp) is code of class
   // language-cpp, highlighted once highlight.js has loaded.
-  code: ({ className, children }) => {
-    if (className?.split(' ').includes('math-inline')) return <TeX tex={String(children)} display={false} />;
-    const plain = <code className={className}>{children}</code>;
-    const language = /(?:^|\s)language-(\S+)/.exec(className ?? '')?.[1];
-    if (!language || typeof children !== 'string') return plain;
-    return (
-      <Suspense fallback={plain}>
-        <Highlight code={children} language={language} />
-      </Suspense>
-    );
-  },
+  code: ({ className, children }) => <Code className={className}>{children}</Code>,
   pre: ({ node, children }) => {
     const code = node?.children[0];
     const classes = code?.type === 'element' ? code.properties.className : undefined;
@@ -238,6 +270,38 @@ const base: Components = {
       return <pre>{children}</pre>;
     }
     return <TeX tex={code.children.map((c) => (c.type === 'text' ? c.value : '')).join('')} display />;
+  },
+};
+
+/** Code in a line or a block: a formula, highlighted code of a language, or plain. In a past exam question, its blanks. */
+function Code({ className, children }: { className?: string; children: ReactNode }) {
+  const past = useContext(PastFigures) !== null;
+  if (className?.split(' ').includes('math-inline')) return <TeX tex={String(children)} display={false} />;
+  const language = /(?:^|\s)language-(\S+)/.exec(className ?? '')?.[1];
+  if (typeof children !== 'string') return <code className={className}>{children}</code>;
+  const { code, blanks } = past ? codeWithBlanks(children) : { code: children, blanks: [] };
+  const plain = <code className={className}>{blanks.length > 0 ? blankBoxes(code, blanks) : code}</code>;
+  if (!language) return plain;
+  return (
+    <Suspense fallback={plain}>
+      <Highlight code={code} language={language} blanks={blanks} />
+    </Suspense>
+  );
+}
+
+/** A past exam question's marks: its figures where they stand and its blanks as boxes. */
+const past: Components = {
+  ...base,
+  span: ({ node, children }) => {
+    const classes = node?.properties?.className;
+    if (Array.isArray(classes) && classes.includes('past-figure-mark')) {
+      return <FigureSlot n={Number(node?.properties?.dataFigure)} />;
+    }
+    return (
+      <span className={Array.isArray(classes) && classes.includes('past-blank') ? 'past-blank' : undefined}>
+        {children}
+      </span>
+    );
   },
 };
 
@@ -294,27 +358,45 @@ const lecture: Components = {
 const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
 const plainPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags];
 const lecturePlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkNoteMarks];
+const pastPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkPastMarks];
 
 /**
  * Renders notes written by a model as Markdown (GitHub's: tables, task lists, strikethrough), with formulas between
  * `$` signs (or `\(…\)`, `\[…\]`) typeset by KaTeX; see prepareMath for how they are told from the rest. With
  * `onPage` they are a lecture note: its page chips open the page of the original (onPage) and its answers are folded.
  *
+ * With `figure` they are a past exam question: ⟦그림 N⟧ shows `figure(N)` there and ⟦(A)⟧ a blank box, in code too.
+ *
  * The text is untrusted. It is turned into React elements, never into an HTML string: tags written in
  * the notes show up as the characters they are. Images are not loaded at all, because an image address
  * is a way to send what the notes say to another server, and links open in a new tab without a referrer.
  */
-export function Notes({ markdown, onPage }: { markdown: string; onPage?: (page: number) => void }) {
+export function Notes({
+  markdown,
+  onPage,
+  figure,
+}: {
+  markdown: string;
+  onPage?: (page: number) => void;
+  figure?: (n: number) => ReactNode;
+}) {
   const notes = (
     <Markdown
-      remarkPlugins={onPage ? lecturePlugins : plainPlugins}
+      remarkPlugins={onPage ? lecturePlugins : figure ? pastPlugins : plainPlugins}
       urlTransform={safeUrl}
-      components={onPage ? lecture : base}
+      components={onPage ? lecture : figure ? past : base}
     >
       {prepareMath(markdown)}
     </Markdown>
   );
+  if (onPage) {
+    return (
+      <div className="notes">
+        <PageOpener.Provider value={onPage}>{notes}</PageOpener.Provider>
+      </div>
+    );
+  }
   return (
-    <div className="notes">{onPage ? <PageOpener.Provider value={onPage}>{notes}</PageOpener.Provider> : notes}</div>
+    <div className="notes">{figure ? <PastFigures.Provider value={figure}>{notes}</PastFigures.Provider> : notes}</div>
   );
 }

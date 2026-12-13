@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -61,7 +62,8 @@ var pastQuestionSchema = agent.Schema{
 			"blank: fill in a blank (of a sentence or of code). essay: explain or describe in sentences. code_output: say what a program prints, or that it does not compile. code: write code."},
 		"topic":  {Type: "string", Description: "What the question is about, in a few words: one of the course's topics the task lists when one fits, else your own. In the language of the exam.", MaxLength: 160},
 		"points": {Type: "number", Description: "The points the exam gives for it, or 0 when it does not say."},
-		"body": {Type: "string", Description: "The question itself as Markdown: its instruction, passage, code (in a fenced block, indented as code is) and tables. Without its number, its choices and its answer. " +
+		"body": {Type: "string", Description: "The question itself as Markdown: its instruction, passage, code (in a fenced block, indented as code is), tables, output examples, " +
+			"its figures as ⟦그림 N⟧ and its blanks as ⟦label⟧ where they stand. Without its number, its choices and its answer. " +
 			"When several questions share an instruction (\"(1~3) say whether each is true\"), each gets that instruction too.", MaxLength: maxPastBody},
 		"choices":     {Type: "array", Description: "The choices of a choice question, in order, each without its mark (①, a., (1)). Empty otherwise.", Items: &agent.Schema{Type: "string", MaxLength: maxPastChoice}, MaxItems: maxPastChoices},
 		"answer":      {Type: "string", Description: "The answer the exam itself gives, word for word; of a choice question the number of the right choice (1 for the first; \"2,4\" for several), of a true-or-false question O or X. Empty when the exam gives none: never work one out.", MaxLength: maxPastAnswer},
@@ -71,6 +73,8 @@ var pastQuestionSchema = agent.Schema{
 		"page":        {Type: "integer", Description: "For a question on a picture page: that page's number. Else 0 or left out."},
 		"box": {Type: "array", Description: "For a question on a picture page: the box around the whole question on the picture, as [left, top, right, bottom] in thousandths of the picture's width and height from its top left. Else left out.",
 			Items: &agent.Schema{Type: "integer"}, MaxItems: 4},
+		"figures": {Type: "array", Description: "For a question on a picture page: the box of each figure of the question its body names, ⟦그림 1⟧ first, as [left, top, right, bottom] in thousandths of the picture. Else left out.",
+			Items: &agent.Schema{Type: "array", Items: &agent.Schema{Type: "integer"}, MaxItems: 4}, MaxItems: maxPastFigures},
 	},
 }
 
@@ -92,7 +96,11 @@ The exam is in the message line by line, each line as "L<number>: <text>". A doc
 - A line that only says where an answer goes ("답:", "내 답:", a blank to write in) is not an answer.
 - from_line and to_line are line numbers of this message. Only take a question whose first line is among the lines this run covers; lines given after them as context are there to finish such a question, never to start one.
 - answers: when the exam has its answers apart from the questions (an answer key at the end, a solutions page), list each there with the number of its question, instead of or besides putting it in the question.
-- A figure a question refers to is not text: say "[그림]" (in the exam's language) where it stands; the student sees the original beside it.`,
+- What the exam prints that is not text comes as a mark in ⟦ ⟧ on a line of its own: ⟦그림 N⟧ is a figure (a picture or a drawing), ⟦(A)⟧ or ⟦ ⟧ a box printed to fill in, a blank, with its label. Write each mark in the body exactly as it comes and exactly where it stands among the lines: a blank inside code stays inside the code block, on its own line, indented as the code around it. The student sees a figure cut out of the original there and a blank as a box.
+- A figure stays a figure even when you can see it: never leave out its mark. When an attached picture of a figure shows text the question needs (a program's output, a table, labels and values), also write that text under the mark: an output as a fenced code block.
+- An output example ("Result", "실행 결과", "출력 예시") is part of its question, with all of its text or its figure.
+- Text between "[[covered: " and "]]" is hidden in the printed exam under something drawn over it: a blank whose answer the file still holds. Write ⟦ ⟧ in its place, never the hidden text; when it is plainly the answer of the question, it is the answer.
+- On a picture page, write ⟦그림 1⟧, ⟦그림 2⟧, ... where the question's figures stand (a diagram, a graph, a picture; not what you wrote out as text) and give their boxes in figures; a blank as ⟦label⟧.`,
 	Result: agent.Schema{
 		Type:     "object",
 		Required: []string{"questions"},
@@ -128,6 +136,21 @@ type pastLine struct {
 	// known (a text, a document whose PDF has no text).
 	box    extract.Box
 	placed bool
+	// blank: the line is a box drawn to fill in, text its label ("(A)").
+	blank bool
+	// figure is the figure of the source the line stands for (from 1 in
+	// pastSource.shown); 0 for a line of text.
+	figure int
+}
+
+// pastFigure is a figure of a document a question may show by itself.
+type pastFigure struct {
+	page int
+	box  extract.Box
+	// picture: a picture, not a drawing; image is that picture when it could
+	// be taken out of the file, for a model that reads pictures.
+	picture bool
+	image   *llm.Image
 }
 
 // pastPicture is a page read as a picture.
@@ -144,6 +167,8 @@ type pastSource struct {
 	lines    []pastLine
 	pictures []pastPicture
 	figures  map[int][]extract.Box
+	// shown are the figures lines stand for, numbered from 1.
+	shown []pastFigure
 	// text says the source is a text: a question is found by its lines.
 	text bool
 }
@@ -191,8 +216,20 @@ func (s *Service) pastSourceOf(ctx context.Context, exam store.PastExam) (*pastS
 			}
 			for i, p := range read.Pages {
 				n := page + i + 1
+				first := len(src.shown)
+				for _, f := range p.Shown {
+					shown := pastFigure{page: n, box: f.Box, picture: f.Picture}
+					if f.Image != nil {
+						shown.image = &llm.Image{MediaType: f.Image.MediaType, Data: f.Image.Data}
+					}
+					src.shown = append(src.shown, shown)
+				}
 				for _, l := range p.Lines {
-					src.lines = append(src.lines, pastLine{page: n, text: l.Text, box: l.Box, placed: true})
+					line := pastLine{page: n, text: l.Text, box: l.Box, placed: true, blank: l.Kind == extract.LineBlank}
+					if l.Kind == extract.LineFigure {
+						line.figure = first + l.Figure
+					}
+					src.lines = append(src.lines, line)
 				}
 				src.figures[n] = p.Figures
 				if p.Scan != nil && len(p.Lines) == 0 && paged == nil {
@@ -269,8 +306,13 @@ func pastParts(src *pastSource, budget, ahead, perRun int) []pastPart {
 	return parts
 }
 
-// task writes a part as the model reads it.
-func (src *pastSource) task(heading string, part pastPart) (string, []llm.Image) {
+// pastFigurePictures is how many pictures of figures one run is given.
+const pastFigurePictures = 8
+
+// task writes a part as the model reads it. With vision, the pictures of the
+// figures among its lines are attached.
+func (src *pastSource) task(heading string, part pastPart, vision bool) (string, []llm.Image) {
+	var images []llm.Image
 	var b strings.Builder
 	b.WriteString(heading)
 	b.WriteByte('\n')
@@ -297,39 +339,68 @@ func (src *pastSource) task(heading string, part pastPart) (string, []llm.Image)
 			if i == part.to+1 {
 				b.WriteString("--- context only from here ---\n")
 			}
-			fmt.Fprintf(&b, "L%d: %s\n", i, l.text)
+			fmt.Fprintf(&b, "L%d: %s\n", i, src.lineText(l, vision, &images))
 		}
 		closePage()
 	}
-	var images []llm.Image
-	for i, p := range part.pictures {
-		fmt.Fprintf(&b, "=== page %d (a picture: the attached picture #%d) ===\n", p.page, i+1)
+	for _, p := range part.pictures {
 		images = append(images, p.image)
+		fmt.Fprintf(&b, "=== page %d (a picture: the attached picture #%d) ===\n", p.page, len(images))
 	}
 	return b.String(), images
 }
 
+// lineText is a line as the model reads it: a blank box as ⟦its label⟧, a
+// figure as ⟦그림 N⟧ with what the model can know of it. The picture of a
+// figure the model is shown is added to images.
+func (src *pastSource) lineText(l pastLine, vision bool, images *[]llm.Image) string {
+	switch {
+	case l.blank:
+		label := strings.TrimSpace(l.text)
+		if label == "" {
+			label = " "
+		}
+		return "⟦" + label + "⟧ (a box printed to fill in)"
+	case l.figure > 0 && l.figure <= len(src.shown):
+		f := src.shown[l.figure-1]
+		mark := fmt.Sprintf("⟦그림 %d⟧", l.figure)
+		switch {
+		case !f.picture:
+			return mark + " (a drawing)"
+		case vision && f.image != nil && len(*images) < pastFigurePictures:
+			*images = append(*images, *f.image)
+			return fmt.Sprintf("%s (a picture: the attached picture #%d)", mark, len(*images))
+		}
+		return mark + " (a picture you cannot see)"
+	}
+	return l.text
+}
+
 // pastFound is what a run submits.
 type pastFound struct {
-	Questions []struct {
-		Number      string   `json:"number"`
-		Kind        string   `json:"kind"`
-		Topic       string   `json:"topic"`
-		Points      float64  `json:"points"`
-		Body        string   `json:"body"`
-		Choices     []string `json:"choices"`
-		Answer      string   `json:"answer"`
-		Explanation string   `json:"explanation"`
-		FromLine    int      `json:"from_line"`
-		ToLine      int      `json:"to_line"`
-		Page        int      `json:"page"`
-		Box         []int    `json:"box"`
-	} `json:"questions"`
-	Answers []struct {
+	Questions []pastFoundQuestion `json:"questions"`
+	Answers   []struct {
 		Number      string `json:"number"`
 		Answer      string `json:"answer"`
 		Explanation string `json:"explanation"`
 	} `json:"answers"`
+}
+
+// pastFoundQuestion is a question a run found (pastQuestionSchema).
+type pastFoundQuestion struct {
+	Number      string   `json:"number"`
+	Kind        string   `json:"kind"`
+	Topic       string   `json:"topic"`
+	Points      float64  `json:"points"`
+	Body        string   `json:"body"`
+	Choices     []string `json:"choices"`
+	Answer      string   `json:"answer"`
+	Explanation string   `json:"explanation"`
+	FromLine    int      `json:"from_line"`
+	ToLine      int      `json:"to_line"`
+	Page        int      `json:"page"`
+	Box         []int    `json:"box"`
+	Figures     [][]int  `json:"figures"`
 }
 
 // pastAnswer is an answer an exam gives apart from its question.
@@ -346,9 +417,34 @@ func (src *pastSource) questions(part pastPart, found pastFound) ([]store.PastQu
 			Body:        cleanText(f.Body, maxPastBody),
 			Answer:      cleanText(f.Answer, maxPastAnswer),
 			Explanation: cleanText(f.Explanation, maxPastExplain),
-			Choices:     []string{}, Regions: []store.PastRegion{},
+			Choices:     []string{}, Regions: []store.PastRegion{}, Figures: []store.PastRegion{},
 		}
 		if q.Body == "" || !containsString(pastQuestionKinds, q.Kind) {
+			continue
+		}
+		// The figures it shows, in the order the body names them.
+		var figure func(n int) (store.PastRegion, bool)
+		if part.to > 0 {
+			figure = func(n int) (store.PastRegion, bool) {
+				if n < 1 || n > len(src.shown) {
+					return store.PastRegion{}, false
+				}
+				f := src.shown[n-1]
+				return padRegion(f.page, f.box), true
+			}
+		} else {
+			figure = func(n int) (store.PastRegion, bool) {
+				for _, p := range part.pictures {
+					if p.page == f.Page && n >= 1 && n <= len(f.Figures) && len(f.Figures[n-1]) == 4 {
+						r := pictureRegion(p, f.Figures[n-1])
+						return r, r != pictureRegion(p, nil)
+					}
+				}
+				return store.PastRegion{}, false
+			}
+		}
+		q.Body, q.Figures = pastFigures(q.Body, figure)
+		if q.Body == "" {
 			continue
 		}
 		if q.Points < 0 || q.Points > 1000 {
@@ -393,6 +489,40 @@ func (src *pastSource) questions(part pastPart, found pastFound) ([]store.PastQu
 		}
 	}
 	return out, answers
+}
+
+// figureMark is how a body names a figure: ⟦그림 3⟧.
+var figureMark = regexp.MustCompile(`⟦그림\s*(\d{1,3})⟧`)
+
+// pastFigures turns the figures a body names, by the numbers of the source
+// (figure says where each is), into the question's own: its list of figures
+// and its body naming them by their place in that list, from 1. A mark of no
+// figure goes, as do marks past maxPastFigures.
+func pastFigures(body string, figure func(n int) (store.PastRegion, bool)) (string, []store.PastRegion) {
+	figures := []store.PastRegion{}
+	own := map[int]int{}
+	body = figureMark.ReplaceAllStringFunc(body, func(mark string) string {
+		n, _ := strconv.Atoi(figureMark.FindStringSubmatch(mark)[1])
+		if k, ok := own[n]; ok {
+			return fmt.Sprintf("⟦그림 %d⟧", k)
+		}
+		r, ok := figure(n)
+		if !ok || len(figures) >= maxPastFigures {
+			return ""
+		}
+		figures = append(figures, r)
+		own[n] = len(figures)
+		return fmt.Sprintf("⟦그림 %d⟧", len(figures))
+	})
+	return strings.TrimSpace(body), figures
+}
+
+// padRegion is a figure's place with a little of the page around it.
+func padRegion(page int, b extract.Box) store.PastRegion {
+	const pad = 0.004
+	x0, y0 := max(b.X-pad, 0), max(b.Y-pad, 0)
+	x1, y1 := min(b.X+b.W+pad, 1), min(b.Y+b.H+pad, 1)
+	return store.PastRegion{Page: page, X: round4(x0), Y: round4(y0), W: round4(x1 - x0), H: round4(y1 - y0)}
 }
 
 // pastNumber is a question's number as it is compared: digits, letters and
@@ -526,6 +656,17 @@ func (s *Service) runPastExam(ctx context.Context, job queue.Job) (json.RawMessa
 	if err != nil {
 		return nil, err
 	}
+	var only *store.PastQuestion
+	if in.QuestionID != 0 {
+		q, owner, err := us.PastQuestion(ctx, in.QuestionID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && owner.ID != exam.ID) {
+			return nil, &queue.Failure{Code: "past_question_missing", Message: "The question no longer exists."}
+		}
+		if err != nil {
+			return nil, err
+		}
+		only = &q
+	}
 	src, err := s.pastSourceOf(ctx, exam)
 	if err != nil {
 		return nil, err
@@ -546,6 +687,14 @@ func (s *Service) runPastExam(ctx context.Context, job queue.Job) (json.RawMessa
 	var questions []store.PastQuestion
 	var answers []pastAnswer
 	parts := pastParts(src, pastPartTokens, pastAheadTokens, pastPartPictures)
+	if only != nil {
+		part, ok := src.partOf(*only)
+		if !ok {
+			return nil, &queue.Failure{Code: "past_question_unplaced", Message: "Where the question stands in its exam is not known, so it cannot be read again alone. Read the whole exam again."}
+		}
+		parts = []pastPart{part}
+	}
+	vision := m.info.Images(m.model) || m.delegate != nil
 	for len(parts) > 0 {
 		part := parts[0]
 		kind := PastExam
@@ -553,7 +702,7 @@ func (s *Service) runPastExam(ctx context.Context, job queue.Job) (json.RawMessa
 		if kind.Limits.MaxTokens <= 0 {
 			return nil, failure(job, &agent.StopError{Reason: agent.ReasonTokens})
 		}
-		task, images := src.task(string(heading), part)
+		task, images := src.task(string(heading), part, vision)
 		res, err := agent.Run(ctx, m.input(agent.Input{Kind: kind, Task: task, Images: images}))
 		if res != nil {
 			out.InputTokens += res.Usage.InputTokens
@@ -580,16 +729,91 @@ func (s *Service) runPastExam(ctx context.Context, job queue.Job) (json.RawMessa
 		parts = parts[1:]
 	}
 	questions = withPastAnswers(questions, answers)
+	if only != nil {
+		q, ok := pastPick(questions, only.Number)
+		if !ok {
+			return nil, &queue.Failure{Code: "past_question_not_read", Message: "The question was not found where it stands in the exam."}
+		}
+		if err := us.RereadPastQuestion(ctx, only.ID, q); errors.Is(err, store.ErrNotFound) {
+			return nil, &queue.Failure{Code: "past_question_missing", Message: "The question no longer exists."}
+		} else if err != nil {
+			return nil, err
+		}
+		out.Questions = 1
+		return json.Marshal(out)
+	}
 	if len(questions) > store.MaxPastQuestions {
 		questions = questions[:store.MaxPastQuestions]
 	}
-	if err := us.ReplacePastQuestions(ctx, exam.ID, questions); errors.Is(err, store.ErrNotFound) {
+	if err := us.ReplacePastQuestions(ctx, exam.ID, questions, samePastNumber); errors.Is(err, store.ErrNotFound) {
 		return nil, gone
 	} else if err != nil {
 		return nil, err
 	}
 	out.Questions = len(questions)
 	return json.Marshal(out)
+}
+
+// samePastNumber tells whether two questions have the same number.
+func samePastNumber(a, b string) bool {
+	n := pastNumber(a)
+	return n != "" && n == pastNumber(b)
+}
+
+// pastPick is the question of number among what a run read where a question
+// stands: the one of that number, else the only one read.
+func pastPick(questions []store.PastQuestion, number string) (store.PastQuestion, bool) {
+	for _, q := range questions {
+		if samePastNumber(q.Number, number) {
+			return q, true
+		}
+	}
+	if len(questions) == 1 {
+		return questions[0], true
+	}
+	return store.PastQuestion{}, false
+}
+
+// partOf is what is read to read one question again: its lines (of a text,
+// or those of a document in its areas), or the picture page it is on.
+func (src *pastSource) partOf(q store.PastQuestion) (pastPart, bool) {
+	from, to := 0, 0
+	if src.text {
+		if q.LineFrom >= 1 && q.LineTo >= q.LineFrom && q.LineTo <= len(src.lines) {
+			from, to = q.LineFrom, q.LineTo
+		}
+	} else {
+		for i, l := range src.lines {
+			if !l.placed {
+				continue
+			}
+			x, y := l.box.X+l.box.W/2, l.box.Y+l.box.H/2
+			for _, r := range q.Regions {
+				if r.Page == l.page && x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H {
+					if from == 0 {
+						from = i + 1
+					}
+					to = i + 1
+					break
+				}
+			}
+		}
+	}
+	if from > 0 {
+		part := pastPart{from: from, to: to, ahead: to}
+		for used := 0; part.ahead < len(src.lines) && used < pastAheadTokens; part.ahead++ {
+			used += llm.EstimateTokens(src.lines[part.ahead].text) + 4
+		}
+		return part, true
+	}
+	for _, r := range q.Regions {
+		for _, p := range src.pictures {
+			if p.page == r.Page {
+				return pastPart{pictures: []pastPicture{p}}, true
+			}
+		}
+	}
+	return pastPart{}, false
 }
 
 // halvePastPart cuts a part in two: its lines at the middle, or its pictures.

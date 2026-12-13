@@ -1121,6 +1121,8 @@ export interface PastJob {
   id: number;
   status: JobStatus;
   error?: { code: string; message: string };
+  /** The question it reads again alone; 0: the whole set. */
+  question_id: number;
   /** What a finished one found and took. */
   questions: number;
   model?: string;
@@ -1153,6 +1155,8 @@ export interface PastExam {
    * The server starts the reading of the sets in the line a few at a time, with or without the page open.
    */
   waiting: number;
+  /** The question it waits to read again alone; 0: the whole set. */
+  wait_question: number;
   /** Its questions, and those of them by the last answer the student gave to each. */
   questions: number;
   answered: number;
@@ -1179,10 +1183,15 @@ export interface PastQuestion {
   kind: PastQuestionKind;
   topic: string;
   points: number;
-  /** Markdown: the passage, code and tables. */
+  /**
+   * Markdown: the passage, code and tables. ⟦그림 N⟧ stands where its Nth figure is shown, ⟦(A)⟧ (or ⟦ ⟧) where a box
+   * of the exam is to be filled in.
+   */
   body: string;
   choices: string[];
   regions: PastRegion[];
+  /** The figures it shows by itself, cut out of its source: ⟦그림 1⟧ is the first. */
+  figures: PastRegion[];
   /** Its lines of a text source, from 1, inclusive; 0 for none. */
   line_from: number;
   line_to: number;
@@ -1297,6 +1306,7 @@ export type PastQuestionEdit = Pick<
   | 'answer'
   | 'explanation'
   | 'regions'
+  | 'figures'
   | 'line_from'
   | 'line_to'
 >;

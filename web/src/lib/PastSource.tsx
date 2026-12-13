@@ -6,6 +6,7 @@ import { dragBox } from './ask.ts';
 import { problemText } from './messages.ts';
 import type { PastFile, PastRegion } from './model.ts';
 import { pageFile } from './pastExams.ts';
+import { trimBox } from './pastMarks.ts';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -163,6 +164,91 @@ export function PastRegionView({
       <canvas ref={canvas} role="img" aria-label={label} />
     </div>
   );
+}
+
+/** Pixels of white kept around a figure trimmed to what it shows, on a page drawn PAGE_WIDTH wide (about 2 mm). */
+const FIGURE_PAD = 20;
+
+/**
+ * A figure of a question, cut out of its page as PastRegionView cuts an area, and trimmed to what it shows: the white
+ * around it goes, as the exam's own margin would. One on a dark ground is shown as cut. It is shown about as large as
+ * it was printed, never larger than the page column.
+ */
+export function PastFigureView({
+  examId,
+  files,
+  figure,
+  label,
+}: {
+  examId: number;
+  files: PastFile[];
+  figure: PastRegion;
+  label: string;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState('');
+  const [size, setSize] = useState<{ ratio: number; share: number }>({
+    ratio: (figure.h * Math.SQRT2) / figure.w,
+    share: figure.w,
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    drawPastPage(examId, files, figure.page).then(
+      (page) => {
+        const target = canvas.current;
+        if (cancelled || !target) return;
+        const sx = Math.round(figure.x * page.width);
+        const sy = Math.round(figure.y * page.height);
+        const sw = Math.max(1, Math.round(figure.w * page.width));
+        const sh = Math.max(1, Math.round(figure.h * page.height));
+        const cut = document.createElement('canvas');
+        cut.width = sw;
+        cut.height = sh;
+        const context = cut.getContext('2d', { willReadFrequently: true });
+        if (!context) return;
+        context.fillStyle = '#ffffff';
+        context.fillRect(0, 0, sw, sh);
+        context.drawImage(page, sx, sy, sw, sh, 0, 0, sw, sh);
+        const trim = trimBox(context.getImageData(0, 0, sw, sh).data, sw, sh, FIGURE_PAD) ?? {
+          x: 0,
+          y: 0,
+          w: sw,
+          h: sh,
+        };
+        target.width = trim.w;
+        target.height = trim.h;
+        target.getContext('2d')?.drawImage(cut, trim.x, trim.y, trim.w, trim.h, 0, 0, trim.w, trim.h);
+        setSize({ ratio: trim.h / trim.w, share: trim.w / page.width });
+      },
+      (failure) => {
+        if (!cancelled) setError(problemText(failure));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [examId, files, figure.page, figure.x, figure.y, figure.w, figure.h]);
+
+  if (error) return <span className="error">{error}</span>;
+  return (
+    // A page column is about 48rem: a figure a fifth of the page wide is shown about a fifth of that, at least 6rem.
+    <span
+      className="past-figure"
+      style={{ aspectRatio: `1 / ${size.ratio}`, maxWidth: `max(6rem, ${(size.share * 48).toFixed(2)}rem)` }}
+    >
+      <canvas ref={canvas} role="img" aria-label={label} />
+    </span>
+  );
+}
+
+/** What shows the figures of a question in its body (Notes `figure`): the Nth of figures, or nothing. */
+export function figuresOf(examId: number, files: PastFile[], figures: PastRegion[], number: string) {
+  return (n: number) => {
+    const figure = figures[n - 1];
+    if (!figure) return null;
+    return <PastFigureView examId={examId} files={files} figure={figure} label={`${number}번 그림 ${n}`} />;
+  };
 }
 
 /** The areas of a question in its original, one under the other, each named by its page. */
