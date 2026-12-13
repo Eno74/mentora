@@ -258,6 +258,26 @@ func TestChatQuestionMayQuoteTheConversation(t *testing.T) {
 	}
 }
 
+// A part of a past exam's original cut out as a picture (its tab's "영역
+// 선택") is a quote of the past exam: of no page of the material.
+func TestChatQuestionMayCarryAPartOfAPastExam(t *testing.T) {
+	c := newChatEnv(t)
+	c.model.answers = []string{"The box is where the loop's body goes."}
+	s := c.session(c.alice, 1)
+	cut := map[string]any{"kind": "image", "source": "exam", "page": 0, "media_type": "image/png", "data": pngPicture(t)}
+	refused(t, "a cut-out of a past exam on a page", c.alice.ask(s.ID, map[string]any{"text": "x", "attachments": []any{
+		map[string]any{"kind": "image", "source": "exam", "page": 1, "media_type": "image/png", "data": pngPicture(t)}}}),
+		http.StatusBadRequest, "invalid_attachment")
+	got := readStream(t, c.alice.ask(s.ID, map[string]any{"text": "(A)에 뭐가 들어가?", "attachments": []any{cut}}))
+	if got.answer == nil || got.answer.Status != "done" {
+		t.Fatalf("answer: %+v", got)
+	}
+	saved := c.alice.chat(s.ID).Messages
+	if a := saved[len(saved)-2].Attachments; len(a) != 1 || a[0].Source != "exam" || a[0].Kind != "image" || a[0].Page != 0 {
+		t.Errorf("saved cut-out: %+v", a)
+	}
+}
+
 func pngPicture(t *testing.T) []byte {
 	t.Helper()
 	var b bytes.Buffer

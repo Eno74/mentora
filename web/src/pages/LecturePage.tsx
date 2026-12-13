@@ -633,7 +633,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
         <MaterialTabs
           key={tabsCourse}
           courseId={tabsCourse}
-          current={id}
+          current={{ kind: 'material', id }}
           currentName={material?.name ?? ''}
           course={shellCourse}
         />

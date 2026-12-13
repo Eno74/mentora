@@ -291,7 +291,9 @@ export function PastExamSection({
                       type="button"
                       className="button button-primary"
                       disabled={busy}
-                      onClick={() => void start({ mode: 'set', exam_id: exam.id })}
+                      onClick={() => {
+                        window.location.hash = `#/past/${exam.id}`;
+                      }}
                     >
                       풀기
                     </button>
@@ -368,7 +370,14 @@ export function PastExamSection({
           <ul className="list past-runs">
             {overview.runs.map((run) => (
               <li key={run.id} className="row">
-                <a className="row-link" href={`#/courses/${courseId}/solve/${run.id}`}>
+                <a
+                  className="row-link"
+                  href={
+                    run.mode === 'set' && run.exam_id !== 0
+                      ? `#/past/${run.exam_id}/${run.id}`
+                      : `#/courses/${courseId}/solve/${run.id}`
+                  }
+                >
                   <span className="row-title">{run.title}</span>
                   <span className="muted">
                     {dateTime(run.created_at)} · {run.questions.length}문항 중 {run.answered}문항 풂 · 정답{' '}

@@ -125,6 +125,16 @@ beforeEach(() => {
   vi.spyOn(api, 'materialFile').mockReturnValue(new Promise(() => {}));
   vi.spyOn(api, 'keys').mockResolvedValue([]);
   vi.spyOn(api, 'savePlace').mockResolvedValue(undefined);
+  vi.spyOn(api, 'pastExams').mockResolvedValue({
+    exams: [],
+    runs: [],
+    questions: 0,
+    answered: 0,
+    correct: 0,
+    wrong: 0,
+    topics: [],
+    years: [],
+  });
 });
 
 afterEach(() => {
@@ -224,8 +234,8 @@ const chipCourse = {
   id: 4,
   name: '자료구조',
   material_list: [
-    { id: 1, name: '강의.pdf' },
-    { id: 12, name: '3주차 스택.pdf' },
+    { kind: 'material', id: 1, name: '강의.pdf' },
+    { kind: 'material', id: 12, name: '3주차 스택.pdf' },
   ],
   weeks: [],
 } as unknown as CourseHomeDetail;
@@ -380,7 +390,7 @@ describe("a source chip under the tutor's answer", () => {
 
     expect(window.location.hash).toBe('#/materials/12/5');
     expect(tabs()).toEqual(['강의.pdf', '3주차 스택.pdf *']);
-    expect(loadTabs(4).active).toBe(12);
+    expect(loadTabs(4).active).toBe('m12');
     // Page 5, and side by side the note at its part (page 5 is block 3).
     expect(shown.pdf().scrollTop).toBe(4 * PAGE);
     expect(shown.note().scrollTop).toBe(3 * BLOCK);
@@ -397,10 +407,10 @@ describe("a source chip under the tutor's answer", () => {
   it('switches to the tab of a material already open, where it stands, and goes to the page', async () => {
     saveTabs(4, {
       tabs: [
-        { id: 12, name: '3주차 스택.pdf' },
-        { id: 1, name: '강의.pdf' },
+        { kind: 'material', id: 12, name: '3주차 스택.pdf' },
+        { kind: 'material', id: 1, name: '강의.pdf' },
       ],
-      active: 1,
+      active: 'm1',
     });
     const shown = await lecture([stack]);
     expect(tabs()).toEqual(['3주차 스택.pdf', '강의.pdf *']);
@@ -412,7 +422,7 @@ describe("a source chip under the tutor's answer", () => {
   });
 
   it("opens a material moved to another course among that course's tabs, beside that course", async () => {
-    saveTabs(5, { tabs: [{ id: 31, name: '그래프.pdf' }], active: 31 });
+    saveTabs(5, { tabs: [{ kind: 'material', id: 31, name: '그래프.pdf' }], active: 'm31' });
     const shown = await lecture([moved]);
 
     await follow(screen.getByRole('link', { name: '트리 p.2' }));

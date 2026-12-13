@@ -25,6 +25,7 @@ export function LectureTools({
   onPage,
   onRegion,
   onAsk,
+  second = '정리 노트',
 }: {
   /** The side whose head line they are in. */
   side: View;
@@ -47,7 +48,10 @@ export function LectureTools({
   onSplit: (on: boolean) => void;
   onPage: (page: number) => void;
   onRegion: () => void;
-  onAsk: () => void;
+  /** Asking about the page; none where the page is not what is asked about. */
+  onAsk?: () => void;
+  /** The name of the side beside the original: the note, or a past exam's questions. */
+  second?: string;
 }) {
   const regionLabel = regionMode ? '영역 선택 끄기' : '영역 선택';
   return (
@@ -77,7 +81,7 @@ export function LectureTools({
           aria-selected={view === 'note'}
           onClick={() => onSwitch('note')}
         >
-          정리 노트
+          {second}
         </button>
       </div>
       {split !== null && (
@@ -139,16 +143,18 @@ export function LectureTools({
         ) : (
           edit
         ))}
-      <button
-        type="button"
-        className="button button-quiet lecture-ask"
-        data-tool="ask"
-        title={`${page}쪽 질문`}
-        onClick={onAsk}
-      >
-        <Glyph name="question" size={16} />
-        <span className="tool-label">{page}쪽 질문</span>
-      </button>
+      {onAsk && (
+        <button
+          type="button"
+          className="button button-quiet lecture-ask"
+          data-tool="ask"
+          title={`${page}쪽 질문`}
+          onClick={onAsk}
+        >
+          <Glyph name="question" size={16} />
+          <span className="tool-label">{page}쪽 질문</span>
+        </button>
+      )}
     </div>
   );
 }

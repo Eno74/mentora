@@ -7,6 +7,7 @@ import { modelProblemText, modelText, problemText } from '../lib/messages.ts';
 import {
   type ChatRef,
   type CourseHomeDetail,
+  type DraftAttachment,
   type PastAttempt,
   type PastQuestion,
   type PastResult,
@@ -32,8 +33,14 @@ import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx'
 import { AnswerBlock } from './PastExamReviewPage.tsx';
 import { ProviderPick, usePastProvider } from './PastExams.tsx';
 
+/**
+ * Asks the AI tutor of a material about a question, with `quote` (the question and the answer given) attached. Without
+ * one, the lecture of the material opens on its tutor.
+ */
+export type AskTutor = (materialId: number, quote: DraftAttachment) => void;
+
 /** The material the AI tutor is opened on for a question: the page of the course it is about, else where the student read last. */
-function tutorTarget(refs: ChatRef[], course: CourseHomeDetail): { materialId: number; href: string } | null {
+export function tutorTarget(refs: ChatRef[], course: CourseHomeDetail): { materialId: number; href: string } | null {
   const ref = refs[0];
   if (ref) return { materialId: ref.material_id, href: refHref(ref) };
   const last = course.last_place?.material_id ?? 0;
@@ -46,11 +53,12 @@ function tutorTarget(refs: ChatRef[], course: CourseHomeDetail): { materialId: n
  * The pages of the course's materials a question is about, as chips that open them, and "AI 튜터에 묻기": the lecture
  * of the best match opens on its AI tutor with the question quoted, as "질문하기" quotes a selection.
  */
-function QuestionHelp({
+export function QuestionHelp({
   question,
   answer,
   given,
   course,
+  onAsk,
 }: {
   question: PastSolveQuestion;
   /** The student's answer, quoted with the question. */
@@ -58,6 +66,7 @@ function QuestionHelp({
   /** The pages the marking was given, shown first. */
   given: ChatRef[];
   course: CourseHomeDetail;
+  onAsk?: AskTutor;
 }) {
   const [found, setFound] = useState<ChatRef[] | null>(null);
   useEffect(() => {
@@ -82,7 +91,12 @@ function QuestionHelp({
   const target = tutorTarget(refs, course);
   const ask = () => {
     if (!target) return;
-    queueTutorQuote(target.materialId, tutorQuote(question.exam_label, question, answer));
+    const quote = tutorQuote(question.exam_label, question, answer);
+    if (onAsk) {
+      onAsk(target.materialId, quote);
+      return;
+    }
+    queueTutorQuote(target.materialId, quote);
     window.location.hash = target.href;
   };
   return (
@@ -126,8 +140,11 @@ function QuestionHelp({
  */
 const ORIGINAL_KEY = 'mentora.past.original';
 
-/** The question as it is asked: what set it is of, its text, and the area of the original it was read from. */
-function QuestionBody({ question }: { question: PastSolveQuestion }) {
+/**
+ * The question as it is asked: what set it is of, its text, and the area of the original it was read from (not where
+ * the original is shown `beside` it).
+ */
+function QuestionBody({ question, beside }: { question: PastSolveQuestion; beside: boolean }) {
   const [original, setOriginal] = useState(() => localStorage.getItem(ORIGINAL_KEY) === '1');
   return (
     <>
@@ -147,7 +164,7 @@ function QuestionBody({ question }: { question: PastSolveQuestion }) {
           question.number || String(question.position),
         )}
       />
-      {question.regions.length > 0 && (
+      {!beside && question.regions.length > 0 && (
         <details
           className="past-original"
           open={original}
@@ -166,7 +183,7 @@ function QuestionBody({ question }: { question: PastSolveQuestion }) {
           />
         </details>
       )}
-      {question.lines !== '' && (
+      {!beside && question.lines !== '' && (
         <details className="past-original">
           <summary>
             원문 보기 ({question.line_from}–{question.line_to}줄)
@@ -306,6 +323,21 @@ function AnswerInput({
   );
 }
 
+/** Where a sitting was left: the first question not answered in it; -1 when every one is. */
+export function firstUnanswered(sitting: PastSitting): number {
+  const answered = new Set(sitting.attempts.map((a) => a.question_id));
+  return sitting.questions.findIndex((q) => !answered.has(q.id));
+}
+
+/** A sitting with an answer given, or marked again: the answer kept, the question as the answer showed it. */
+export function withAnswer(sitting: PastSitting, attempt: PastAttempt, question: PastQuestion): PastSitting {
+  return {
+    ...sitting,
+    attempts: [...sitting.attempts.filter((a) => a.id !== attempt.id), attempt],
+    questions: sitting.questions.map((q) => (q.id === question.id ? { ...q, ...question } : q)),
+  };
+}
+
 /**
  * A sitting: the questions of a set, a mix or the wrong ones, one at a time. An answer is marked at once where it can
  * be compared with the exam's own; else by a model with the student's key, or by the student after seeing the answer.
@@ -331,9 +363,7 @@ export function PastRunPage({
       (loaded) => {
         if (!current) return;
         setSitting(loaded);
-        // Where the sitting was left: the first question not answered in it.
-        const answered = new Set(loaded.attempts.map((a) => a.question_id));
-        const next = loaded.questions.findIndex((q) => !answered.has(q.id));
+        const next = firstUnanswered(loaded);
         setAt(Math.max(next, 0));
         setDone(next < 0 && loaded.questions.length > 0);
       },
@@ -346,20 +376,6 @@ export function PastRunPage({
     };
   }, [runId]);
 
-  const answered = useCallback(
-    (attempt: PastAttempt, question: PastQuestion) =>
-      setSitting((s) =>
-        s === null
-          ? s
-          : {
-              ...s,
-              attempts: [...s.attempts.filter((a) => a.id !== attempt.id), attempt],
-              questions: s.questions.map((q) => (q.id === question.id ? { ...q, ...question } : q)),
-            },
-      ),
-    [],
-  );
-
   if (!course) return <CourseLoading error={courseError} />;
   const head = <CourseHeader id={id} name={course.name} title={sitting?.run.title ?? '기출 풀기'} current="exam" />;
   if (!sitting) {
@@ -370,6 +386,68 @@ export function PastRunPage({
       </>
     );
   }
+  return (
+    <>
+      {head}
+      <p className="crumb">
+        <a href={`#/courses/${id}/exam`}>← 시험 대비</a>
+      </p>
+      <Sitting
+        courseId={id}
+        sitting={sitting}
+        onSitting={(update) => setSitting((s) => (s ? update(s) : s))}
+        at={at}
+        onAt={setAt}
+        done={done}
+        onDone={setDone}
+        keys={keys}
+        providers={providers}
+        course={course}
+      />
+    </>
+  );
+}
+
+/**
+ * The questions of a sitting, one at a time, with their pills to move between them and, once every one is answered,
+ * how it went. Where it is (`at`, `done`) and the answers being written (`drafts`) are its owner's: a tab of the study
+ * screen keeps them while another tab is on screen. `beside`: the original is shown beside the questions.
+ */
+export function Sitting({
+  courseId,
+  sitting,
+  onSitting,
+  at,
+  onAt,
+  done,
+  onDone,
+  keys,
+  providers,
+  course,
+  drafts,
+  onDraft,
+  beside = false,
+  onAsk,
+}: {
+  courseId: number;
+  sitting: PastSitting;
+  onSitting: (update: (s: PastSitting) => PastSitting) => void;
+  at: number;
+  onAt: (at: number) => void;
+  done: boolean;
+  onDone: (done: boolean) => void;
+  keys: StoredKey[];
+  providers: { name: string; label: string }[];
+  course: CourseHomeDetail;
+  drafts?: Readonly<Record<number, string>>;
+  onDraft?: (questionId: number, value: string) => void;
+  beside?: boolean;
+  onAsk?: AskTutor;
+}) {
+  const answered = useCallback(
+    (attempt: PastAttempt, question: PastQuestion) => onSitting((s) => withAnswer(s, attempt, question)),
+    [onSitting],
+  );
   const { questions, attempts } = sitting;
   const last = new Map<number, PastAttempt>();
   for (const a of [...attempts].sort((x, y) => x.id - y.id)) last.set(a.question_id, a);
@@ -377,21 +455,18 @@ export function PastRunPage({
   const question = questions[Math.min(at, questions.length - 1)];
   if (question === undefined) {
     return (
-      <>
-        {head}
-        <p className="muted">
-          이 풀이의 문항이 모두 지워졌습니다. <a href={`#/courses/${id}/exam`}>시험 대비로</a>
-        </p>
-      </>
+      <p className="muted">
+        이 풀이의 문항이 모두 지워졌습니다. <a href={`#/courses/${courseId}/exam`}>시험 대비로</a>
+      </p>
     );
   }
+  const go = (i: number) => {
+    onAt(i);
+    onDone(false);
+  };
 
   return (
     <>
-      {head}
-      <p className="crumb">
-        <a href={`#/courses/${id}/exam`}>← 시험 대비</a>
-      </p>
       <div className="past-progress">
         <span>
           {last.size} / {questions.length}문항 풂 · {accuracyText(correct, last.size)}
@@ -408,10 +483,7 @@ export function PastRunPage({
               className={`past-pill${result ? ` past-pill-${result}` : ''}`}
               aria-current={!done && i === at ? 'true' : undefined}
               aria-label={`${i + 1}번째 문항${result ? ` · ${resultText(result)}` : ''}`}
-              onClick={() => {
-                setAt(i);
-                setDone(false);
-              }}
+              onClick={() => go(i)}
             >
               {i + 1}
             </button>
@@ -428,14 +500,7 @@ export function PastRunPage({
               .filter((q) => last.get(q.id)?.result !== 'correct')
               .map((q) => (
                 <li key={q.id} className="row">
-                  <button
-                    type="button"
-                    className="row-link past-row-button"
-                    onClick={() => {
-                      setAt(questions.indexOf(q));
-                      setDone(false);
-                    }}
-                  >
+                  <button type="button" className="row-link past-row-button" onClick={() => go(questions.indexOf(q))}>
                     <span className="row-title">
                       {q.exam_label} {q.number || q.position}번{' '}
                       <span className={`badge ${resultClass[last.get(q.id)?.result ?? 'wrong']}`}>
@@ -448,11 +513,11 @@ export function PastRunPage({
               ))}
           </ul>
           <div className="actions">
-            <a className="button" href={`#/courses/${id}/exam`}>
+            <a className="button" href={`#/courses/${courseId}/exam`}>
               시험 대비로
             </a>
             {correct < last.size && (
-              <a className="button button-primary" href={`#/courses/${id}/past-wrong`}>
+              <a className="button button-primary" href={`#/courses/${courseId}/past-wrong`}>
                 틀린 문제 모아보기
               </a>
             )}
@@ -462,7 +527,7 @@ export function PastRunPage({
         <QuestionCard
           key={question.id}
           question={question}
-          runId={runId}
+          runId={sitting.run.id}
           attempt={last.get(question.id) ?? null}
           keys={keys}
           providers={providers}
@@ -470,9 +535,13 @@ export function PastRunPage({
           isLast={at >= questions.length - 1}
           onAnswered={answered}
           onNext={() => {
-            if (at < questions.length - 1) setAt(at + 1);
-            else setDone(true);
+            if (at < questions.length - 1) onAt(at + 1);
+            else onDone(true);
           }}
+          draft={drafts?.[question.id] ?? ''}
+          onDraft={onDraft ? (value) => onDraft(question.id, value) : undefined}
+          beside={beside}
+          onAsk={onAsk}
         />
       )}
     </>
@@ -490,6 +559,10 @@ function QuestionCard({
   isLast,
   onAnswered,
   onNext,
+  draft,
+  onDraft,
+  beside,
+  onAsk,
 }: {
   question: PastSolveQuestion;
   runId: number;
@@ -500,8 +573,17 @@ function QuestionCard({
   isLast: boolean;
   onAnswered: (attempt: PastAttempt, question: PastQuestion) => void;
   onNext: () => void;
+  /** The answer being written, kept by the sitting's owner while the question is away. */
+  draft: string;
+  onDraft?: (value: string) => void;
+  beside: boolean;
+  onAsk?: AskTutor;
 }) {
-  const [value, setValue] = useState('');
+  const [value, setDraftValue] = useState(draft);
+  const setValue = (next: string) => {
+    setDraftValue(next);
+    onDraft?.(next);
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   // Answering again a question already answered; and the answer shown to mark one's own answer by.
@@ -522,6 +604,7 @@ function QuestionCard({
         ...extra,
       });
       onAnswered(out.attempt, out.question);
+      onDraft?.('');
       setAgain(false);
       setShown(null);
     } catch (failure) {
@@ -563,11 +646,17 @@ function QuestionCard({
   const byModel = !question.instant;
   return (
     <section className="card past-question" aria-label={`${question.number || question.position}번 문항`}>
-      <QuestionBody question={question} />
+      <QuestionBody question={question} beside={beside} />
       {marked && attempt ? (
         <>
           <ResultPanel question={question} attempt={attempt} />
-          <QuestionHelp question={question} answer={attempt.answer} given={attempt.refs} course={course} />
+          <QuestionHelp
+            question={question}
+            answer={attempt.answer}
+            given={attempt.refs}
+            course={course}
+            onAsk={onAsk}
+          />
           {error && <p className="error">{error}</p>}
           <div className="actions past-next">
             {attempt.result !== 'correct' && (
@@ -739,7 +828,7 @@ export function PastWrongPage({ id }: { id: number }) {
           className="card past-question"
           aria-label={`${question.exam_label} ${question.number || question.position}번`}
         >
-          <QuestionBody question={question} />
+          <QuestionBody question={question} beside={false} />
           <ResultPanel question={question} attempt={attempt} />
           <QuestionHelp question={question} answer={attempt.answer} given={attempt.refs} course={course} />
         </section>
