@@ -664,6 +664,26 @@ button.category-head:hover {
   align-self: center;
 }
 
+/* The panel's button at the right end of the row, across from the sidebar's at the left end. */
+.lecture-crumb > .panel-unfold {
+  margin-left: auto;
+}
+
+/* Where the panel docks, the button sits on the very spot of the panel's own fold button (the right end of the
+   panel's head, at the window's right edge), so it does not move as the panel folds and unfolds. */
+@media (min-width: 960px) {
+  .lecture-crumb:has(> .panel-unfold-docks:not([hidden])) {
+    padding-right: 2.5rem;
+  }
+
+  .lecture-crumb > .panel-unfold-docks {
+    position: fixed;
+    z-index: 10;
+    top: calc((var(--header-h) - 2rem) / 2);
+    right: 0.5rem;
+  }
+}
+
 .lecture-back {
   display: inline-flex;
   flex: none;
