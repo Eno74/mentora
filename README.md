@@ -316,6 +316,10 @@ deploy/podman/deploy.sh study-convert      # 한글·PPTX를 PDF로 바꾸는 �
 | `scripts/test.sh` | 한도 안에서 테스트 돌리기 |
 | `docs/` | `containers.md`(컨테이너 방식), `deploy.md`(처음 준비와 운영 메모), `study-container-cutover.md`(컨테이너로 옮긴 절차와 되돌리기), `widget-api.md`(위젯 API 계약) |
 
+## 라이선스
+
+코드는 [MIT](LICENSE)다. 화면의 코드 글꼴(`web/src/fonts`)은 JetBrains Mono와 D2Coding을 고친 것으로 SIL Open Font License 1.1을 따르고, 라이선스 전문은 같은 폴더의 `OFL-JetBrainsMono.txt`, `OFL-D2Coding.txt`에 있다. Go·npm 의존성은 저장소에 들어 있지 않고 각자의 라이선스를 따른다(`go.mod`, `web/package.json`, `desktop/package.json`).
+
 ## 알려진 한계
 
 - PDF 2.0 머리(`%PDF-2.`) 파일은 읽지 못한다. 다단 편집이나 표는 읽는 순서가 섞일 수 있다.

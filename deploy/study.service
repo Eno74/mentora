@@ -33,7 +33,7 @@ UMask=0077
 
 # Network: LLM providers and Google out, the tunnel on loopback in. Private
 # ranges are refused in the kernel, so no bug in the service can reach the
-# dashboard (100.88.225.5, in the CGNAT range Tailscale uses) or the LAN.
+# dashboard (on the tailnet, in the CGNAT range Tailscale uses) or the LAN.
 IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 

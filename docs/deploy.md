@@ -65,7 +65,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable study
 ```
 
-유닛은 프로세스를 가둔다: 다른 홈 디렉터리(`/home/dashboard` 포함)는 보이지 않고, 자기 디렉터리는 읽기 전용이며 `data/`만 쓸 수 있다. 사설 대역과 tailnet 대역(100.64.0.0/10)으로는 패킷이 나가지 않으므로 대시보드(`100.88.225.5:8090`)에 닿을 수 없다.
+유닛은 프로세스를 가둔다: 다른 홈 디렉터리(`/home/dashboard` 포함)는 보이지 않고, 자기 디렉터리는 읽기 전용이며 `data/`만 쓸 수 있다. 사설 대역과 tailnet 대역(100.64.0.0/10)으로는 패킷이 나가지 않으므로 tailnet의 대시보드에 닿을 수 없다.
 
 ## study 5. 배포 (Windows PowerShell, 저장소 루트)
 
