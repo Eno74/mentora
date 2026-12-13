@@ -3,6 +3,7 @@ import { ApiError, api } from './api.ts';
 import {
   chipLabel,
   citeMarkdown,
+  isQuote,
   loadCourseScope,
   MAX_DRAFTS,
   refHref,
@@ -542,11 +543,11 @@ export function ChatPanel({
 
           <form className="chat-composer" onSubmit={send}>
             {/* A reply: text quoted from the conversation ("답글" on a selection in it), a line or two of it. */}
-            {drafts.some((d) => d.source === 'chat') && (
+            {drafts.some(isQuote) && (
               <div className="chat-replies">
                 {drafts.map(
                   (d, i) =>
-                    d.source === 'chat' && (
+                    isQuote(d) && (
                       // A draft has no identity but its place; the list only grows at the end or loses an item.
                       // biome-ignore lint/suspicious/noArrayIndexKey: see above
                       <div key={i} className="chat-reply">
@@ -564,11 +565,11 @@ export function ChatPanel({
                 )}
               </div>
             )}
-            {drafts.some((d) => d.source !== 'chat') && (
+            {drafts.some((d) => !isQuote(d)) && (
               <div className="chat-chips">
                 {drafts.map(
                   (d, i) =>
-                    d.source !== 'chat' && (
+                    !isQuote(d) && (
                       // biome-ignore lint/suspicious/noArrayIndexKey: as above
                       <span key={i} className="chat-chip">
                         {d.kind === 'image' && d.data && <img src={`data:${d.media_type};base64,${d.data}`} alt="" />}

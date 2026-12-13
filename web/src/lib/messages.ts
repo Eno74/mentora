@@ -8,6 +8,14 @@ const problems: Record<string, string> = {
   not_allowed: '이 계정은 아직 사용할 수 없습니다. 허용 목록에 없는 주소입니다.',
   not_found: '찾을 수 없습니다. 이미 지워졌을 수 있습니다.',
   rate_limited: '요청이 너무 많습니다. 잠시 뒤 다시 시도하세요.',
+  invalid_past_exam: '기출 정보가 맞지 않습니다. 이름·연도·학기·종류를 확인하세요.',
+  past_exam_mixed: '기출 세트 하나는 문서 하나, 글 하나, 또는 쪽을 찍은 그림 여러 장입니다. 문서는 따로 올려 주세요.',
+  past_exam_too_long: '기출 하나로 올리기에는 너무 깁니다. 나눠서 올려 주세요.',
+  past_exam_busy: '이 기출의 문제를 이미 추출하는 중입니다.',
+  invalid_question: '문항 내용이 맞지 않습니다. 문제 글과 유형, 영역을 확인하세요.',
+  no_questions: '조건에 맞는 문항이 없습니다.',
+  grader_needed: '이 문항은 AI가 채점합니다. API 키를 저장하거나, 정답을 보고 직접 채점하세요.',
+  answer_too_long: '답이 너무 깁니다.',
   limit_reached: '만들 수 있는 개수를 다 썼습니다. 안 쓰는 것을 지운 뒤 다시 시도하세요.',
   storage_full: '계정에 올릴 수 있는 용량을 다 썼습니다. 안 쓰는 자료를 지운 뒤 다시 시도하세요.',
   invalid_name: '이름을 입력하세요.',
@@ -243,6 +251,9 @@ const failures: Record<string, string> = {
   material_missing: '고른 자료가 작업이 시작되기 전에 지워졌습니다.',
   course_missing: '과목이 지워졌습니다.',
   import_missing: '올린 파일이 지워졌습니다. 다시 올려 주세요.',
+  past_exam_missing: '기출이 지워졌습니다.',
+  no_vision: '고른 모델은 그림을 읽지 못합니다. 그림으로 된 기출은 그림을 읽는 모델로 추출하세요.',
+  no_text: '기출에서 읽을 수 있는 내용을 찾지 못했습니다.',
   unreadable: 'PDF를 다시 읽지 못했습니다. 손상된 파일일 수 있습니다.',
   note_busy: '다른 작업이 이 노트를 이어받았습니다.',
   transcript_busy: '다른 작업이 이 녹취를 이어받았습니다.',
@@ -260,6 +271,16 @@ const failures: Record<string, string> = {
 export function failureText(job: Pick<Job, 'error'>): string {
   const code = job.error?.code ?? '';
   return failures[code] ?? '서버 안에서 오류가 났습니다. 다시 실행해 보세요.';
+}
+
+/**
+ * What to tell the user when a model call made while they wait failed (marking a past exam answer): the provider's
+ * failure in the words of a failed job, anything else as any refused request.
+ */
+export function modelProblemText(error: unknown): string {
+  const failure = error instanceof ApiError ? failures[error.code] : undefined;
+  if (failure !== undefined && error instanceof ApiError && problems[error.code] === undefined) return failure;
+  return problemText(error);
 }
 
 const statuses: Record<JobStatus | 'ready' | 'waiting', string> = {

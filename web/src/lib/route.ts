@@ -14,6 +14,12 @@ export type Route =
   | { page: 'course-exam'; id: number }
   /** What the LMS's notices announce about the course's exams, to apply or dismiss. */
   | { page: 'course-notices'; id: number }
+  /** A past exam of the course: its questions, to check and correct. */
+  | { page: 'past-exam'; id: number; exam: number }
+  /** A sitting: past exam questions answered one by one. */
+  | { page: 'past-run'; id: number; run: number }
+  /** The past exam questions of the course last answered wrong. */
+  | { page: 'past-wrong'; id: number }
   | { page: 'course-memory'; id: number }
   /** The course's importance, its materials and notes, and the danger zone. */
   | { page: 'course-settings'; id: number }
@@ -69,9 +75,16 @@ export function parseRoute(hash: string): Route {
     if (head === 'courses' && rest.length === 1 && rest[0] === 'memory') return { page: 'course-memory', id };
     if (head === 'courses' && rest.length === 1 && rest[0] === 'settings') return { page: 'course-settings', id };
     if (head === 'courses' && rest.length === 1 && rest[0] === 'progress') return { page: 'course-progress', id };
+    if (head === 'courses' && rest.length === 1 && rest[0] === 'past-wrong') return { page: 'past-wrong', id };
     const [sub, job] = rest;
     if (head === 'courses' && rest.length === 2 && sub === 'import' && job !== undefined && ID.test(job)) {
       return { page: 'course-import', id, job: Number(job) };
+    }
+    if (head === 'courses' && rest.length === 2 && sub === 'past' && job !== undefined && ID.test(job)) {
+      return { page: 'past-exam', id, exam: Number(job) };
+    }
+    if (head === 'courses' && rest.length === 2 && sub === 'solve' && job !== undefined && ID.test(job)) {
+      return { page: 'past-run', id, run: Number(job) };
     }
   }
   return { page: 'missing' };

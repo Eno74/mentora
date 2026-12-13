@@ -18,6 +18,8 @@ import { JobPage } from './pages/JobPage.tsx';
 import { CalendarPage, PlannerPage, ReplanPage, TimePage } from './pages/PlannerPages.tsx';
 import { LecturePage } from './pages/LecturePage.tsx';
 import { CourseNoticesPage } from './pages/NoticeExamsPage.tsx';
+import { PastExamPage } from './pages/PastExamReviewPage.tsx';
+import { PastRunPage, PastWrongPage } from './pages/PastSolvePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { TimetableImportPage } from './pages/TimetableImportPage.tsx';
@@ -30,6 +32,9 @@ const COURSE_ID_PAGES: Route['page'][] = [
   'course',
   'course-exam',
   'course-notices',
+  'past-exam',
+  'past-run',
+  'past-wrong',
   'course-memory',
   'course-settings',
   'course-progress',
@@ -256,7 +261,14 @@ export default function App() {
               {route.page === 'time' && <TimePage />}
               {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
               {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
-              {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} />}
+              {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} config={config} />}
+              {route.page === 'past-exam' && (
+                <PastExamPage key={route.exam} id={route.id} examId={route.exam} providers={config.providers} />
+              )}
+              {route.page === 'past-run' && (
+                <PastRunPage key={route.run} id={route.id} runId={route.run} providers={config.providers} />
+              )}
+              {route.page === 'past-wrong' && <PastWrongPage key={route.id} id={route.id} />}
               {route.page === 'course-notices' && <CourseNoticesPage key={route.id} id={route.id} />}
               {route.page === 'course-memory' && <CourseMemoryPage key={route.id} id={route.id} />}
               {route.page === 'course-settings' && <CourseSettingsPage key={route.id} id={route.id} config={config} />}

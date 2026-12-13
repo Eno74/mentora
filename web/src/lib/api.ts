@@ -6,6 +6,7 @@ import type {
   Block,
   ChatDetail,
   ChatEvent,
+  ChatRef,
   ChatSession,
   DraftAttachment,
   Config,
@@ -33,6 +34,18 @@ import type {
   MaterialEdit,
   NoticeApplied,
   Organizing,
+  PastAttempt,
+  PastExam,
+  PastExamDetail,
+  PastMeta,
+  PastOverview,
+  PastQuestion,
+  PastQuestionEdit,
+  PastResult,
+  PastRun,
+  PastRunRequest,
+  PastSitting,
+  PastWrongItem,
   Planner,
   PlannerSettings,
   ReadingPlace,
@@ -207,6 +220,20 @@ function uploadInbox(file: File, courseId: number, modified: string, onSent: () 
   };
   request.send(form);
   return promise;
+}
+
+/** The form of a past exam's file: the fields the server reads first, then the file. */
+function pastForm(meta: PastMeta | null, file: File): FormData {
+  const form = new FormData();
+  if (meta) {
+    form.append('name', meta.name);
+    form.append('year', String(meta.year));
+    form.append('term', meta.term);
+    form.append('kind', meta.kind);
+    form.append('credit', meta.credit);
+  }
+  form.append('file', file);
+  return form;
 }
 
 export interface AskBody {
@@ -431,6 +458,59 @@ export const api = {
   retryChat: (id: number, provider: string, page: number, course: boolean, onEvent: (event: ChatEvent) => void) =>
     stream(`/api/chats/${id}/retry`, { provider, page, course }, onEvent),
   attachmentUrl: (id: number) => `/api/chat-attachments/${id}`,
+
+  /** The past exams of a course with how the student stands with them. */
+  pastExams: (courseId: number) => send<PastOverview>('GET', `/api/courses/${courseId}/past-exams`),
+  /** Makes a past exam from one file: a document, a text, or the first picture of its pages. */
+  uploadPastExam: (courseId: number, meta: PastMeta, file: File) =>
+    send<PastExam>('POST', `/api/courses/${courseId}/past-exams`, pastForm(meta, file)),
+  /** Adds a picture of a further page to a past exam of pictures. */
+  addPastPicture: (examId: number, file: File) =>
+    send<PastExam>('POST', `/api/past-exams/${examId}/files`, pastForm(null, file)),
+  /** Makes a past exam from text typed or pasted in. */
+  pastePastExam: (courseId: number, meta: PastMeta, text: string) =>
+    json<PastExam>('POST', `/api/courses/${courseId}/past-exams/text`, { ...meta, text }),
+  pastExam: (id: number) => send<PastExamDetail>('GET', `/api/past-exams/${id}`),
+  savePastExam: (id: number, meta: PastMeta) => json<PastExam>('PATCH', `/api/past-exams/${id}`, meta),
+  deletePastExam: (id: number) => send<void>('DELETE', `/api/past-exams/${id}`),
+  /** Starts reading the questions of a past exam with the student's key. */
+  extractPastExam: (id: number, provider: string) =>
+    json<PastExam>('POST', `/api/past-exams/${id}/extract`, { provider }),
+  /** The PDF or the picture of a past exam, as bytes for the page to draw. */
+  pastExamFile: async (examId: number, fileId: number): Promise<ArrayBuffer> => {
+    let response: Response;
+    try {
+      response = await fetch(`/api/past-exams/${examId}/files/${fileId}`, { credentials: 'same-origin' });
+    } catch {
+      throw new ApiError(0, 'network');
+    }
+    if (!response.ok) throw new ApiError(response.status, response.status === 404 ? 'not_found' : 'unknown');
+    return response.arrayBuffer();
+  },
+  addPastQuestion: (examId: number, question: PastQuestionEdit) =>
+    json<PastQuestion>('POST', `/api/past-exams/${examId}/questions`, question),
+  /** A question with its answer: what "정답 보기" shows. */
+  pastQuestion: (id: number) => send<PastQuestion>('GET', `/api/past-questions/${id}`),
+  savePastQuestion: (id: number, question: PastQuestionEdit) =>
+    json<PastQuestion>('PUT', `/api/past-questions/${id}`, question),
+  deletePastQuestion: (id: number) => send<void>('DELETE', `/api/past-questions/${id}`),
+  /** The pages of the course's materials a question is about. */
+  pastRefs: (questionId: number) => send<{ refs: ChatRef[] }>('GET', `/api/past-questions/${questionId}/refs`),
+  startPastRun: (courseId: number, request: PastRunRequest) =>
+    json<PastRun>('POST', `/api/courses/${courseId}/past-runs`, request),
+  pastRun: (id: number) => send<PastSitting>('GET', `/api/past-runs/${id}`),
+  /**
+   * Answers a question in a sitting. `provider` marks what cannot be compared; `self` is the student's own mark;
+   * `model` asks for a model's marking of an answer that could be compared.
+   */
+  answerPast: (
+    questionId: number,
+    answer: { run_id: number; answer: string; provider?: string; self?: PastResult; model?: boolean },
+  ) => json<{ attempt: PastAttempt; question: PastQuestion }>('POST', `/api/past-questions/${questionId}/attempts`, answer),
+  /** Changes the mark of an answer to the student's own. */
+  remarkPast: (attemptId: number, result: PastResult) =>
+    json<PastAttempt>('PATCH', `/api/past-attempts/${attemptId}`, { result }),
+  pastWrong: (courseId: number) => send<{ items: PastWrongItem[] }>('GET', `/api/courses/${courseId}/past-wrong`),
 
   tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),
   createToken: (name: string) => json<WidgetToken>('POST', '/api/tokens', { name }),

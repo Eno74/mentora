@@ -197,7 +197,13 @@ const sources: Record<ChatSource, string> = {
   note: '정리 노트',
   transcript: '녹취',
   chat: '대화 인용',
+  exam: '기출문제',
 };
+
+/** A quote of text of no page: of the conversation, or of a past exam question. It shows over the input as a quote. */
+export function isQuote(a: Pick<DraftAttachment, 'source'>): boolean {
+  return a.source === 'chat' || a.source === 'exam';
+}
 
 /** Where an attachment comes from: "원문 PDF · 5쪽". */
 export function sourceLabel(a: Pick<ChatAttachment, 'source' | 'page'>): string {

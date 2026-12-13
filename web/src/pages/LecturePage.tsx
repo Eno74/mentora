@@ -12,7 +12,7 @@ import {
 import { api } from '../lib/api.ts';
 import { askButtonAt, type Box, boxOnScreen } from '../lib/ask.ts';
 import { ChatPanel } from '../lib/ChatPanel.tsx';
-import { useChatDraft } from '../lib/chatDraft.ts';
+import { CHAT_CLOSED_KEY, PANEL_TAB_KEY, tutorOpenAsked, tutorOpened, useChatDraft } from '../lib/chatDraft.ts';
 import { MAX_DRAFTS, MAX_QUOTE } from '../lib/chat.ts';
 import {
   blockAtLine,
@@ -93,8 +93,6 @@ const POLL_MS = 2000;
  * (see resize.ts); the bars between the columns change their widths, each keeping its least width.
  */
 const SPLIT_MIN_WIDTH = 960;
-const CHAT_CLOSED_KEY = 'mentora.chat.closed';
-const PANEL_TAB_KEY = 'mentora.panel.tab';
 /** How long the reader has to stay put before the reading place is sent. */
 const PLACE_SAVE_MS = 3000;
 /** Steps of the arrow keys on a bar, in pixels (with Shift: the big step). */
@@ -195,7 +193,9 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
   const chatPx = chatWidth(view, chatShare);
   const sheet = !chatDocks(view, chatPx);
   const [docked, setDocked] = useState(() => localStorage.getItem(CHAT_CLOSED_KEY) !== '1');
-  const [sheetOpen, setSheetOpen] = useState(false);
+  // A past exam question sent here to be asked about opens the tutor, also where it is a sheet.
+  const [sheetOpen, setSheetOpen] = useState(() => tutorOpenAsked(id));
+  useEffect(() => tutorOpened(id), [id]);
   const [panelTab, setPanelTab] = useState<PanelTab>(() => {
     const kept = localStorage.getItem(PANEL_TAB_KEY);
     return kept === 'summary' || kept === 'transcripts' ? kept : 'tutor';
