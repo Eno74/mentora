@@ -2,6 +2,30 @@
    and its materials by week) beside it, the page in the middle, and on the lecture a panel at the right edge (요약 ·
    AI 튜터 · 녹취). Three greys from dark to light carry the layers, one blurple marks what is chosen. The system's
    theme by default; the user panel's button keeps light or dark. The tokens are the Figma file's "v3 / tokens". */
+
+/* Code: JetBrains Mono for Latin, signs and box drawing, and for Hangul D2Coding made two of its cells wide, so a
+   comment in Korean keeps the columns (scripts/code-fonts.py; licenses in src/fonts). A face is fetched only when a
+   page shows a character of its range; until it arrives the text shows in the next font. */
+@font-face {
+  font-family: "Mentora Code";
+  src: url("./fonts/jetbrains-mono-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20A9, U+20AC, U+2122, U+2190-22FF,
+    U+2500-25FF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Mentora Code";
+  src: url("./fonts/mentora-code-hangul.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3131-318E, U+AC00-D7A3, U+FF01-FF60;
+}
+
 :root {
   color-scheme: light dark;
 
@@ -64,6 +88,19 @@
   /* The lecture's one gap: between its columns, to the rail or the window's edge, under the tab row and at the bottom.
      The bars that resize the columns stand in it (BAR_WIDTH in resize.ts). */
   --lecture-gap: 2px;
+
+  /* Code highlighting, after the chat app's code blocks: soft colours on its darkest grey, deeper ones on light. */
+  --code-font: "Mentora Code", ui-monospace, "Cascadia Mono", Consolas, "D2Coding", monospace;
+  --code-bg: light-dark(#f2f3f5, #1e1f22);
+  --code-text: light-dark(#313338, #dbdee1);
+  --code-comment: light-dark(#6d6f78, #80848e);
+  --code-keyword: light-dark(#a626a4, #c792ea);
+  --code-string: light-dark(#2d7d32, #a5d6a7);
+  --code-number: light-dark(#b35900, #f78c6c);
+  --code-title: light-dark(#1d5fd6, #82aaff);
+  --code-type: light-dark(#8a6100, #ffcb6b);
+  --code-attr: light-dark(#c4314b, #f07178);
+  --code-meta: light-dark(#0f7c8c, #89ddff);
 
   /* Type */
   font-family:
@@ -1305,7 +1342,7 @@ a.row-title:hover {
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
   background: var(--surface-2);
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--code-font);
   font-size: 0.875rem;
   user-select: all;
 }
@@ -1375,11 +1412,19 @@ a.row-title:hover {
   font-weight: 700;
 }
 
+/* Code shows the characters it is made of: no ligatures (=> stays = and >), tabs four columns wide. */
 .notes code {
-  padding: 0.05rem 0.3rem;
-  border-radius: 4px;
-  background: var(--surface-2);
-  font-size: 0.9em;
+  padding: 0.1em 0.3em;
+  border-radius: var(--radius-s);
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: var(--code-font);
+  font-size: 0.85em;
+  font-variant-ligatures: none;
+  font-feature-settings:
+    "liga" 0,
+    "calt" 0;
+  tab-size: 4;
 }
 
 .notes pre {
@@ -1387,12 +1432,88 @@ a.row-title:hover {
   padding: 0.75rem 0.9rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-m);
-  background: var(--surface-2);
+  background: var(--code-bg);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  tab-size: 4;
 }
 
 .notes pre code {
   padding: 0;
   background: none;
+  font-size: inherit;
+  white-space: pre;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--code-comment);
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-literal {
+  color: var(--code-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-template-tag,
+.hljs-char.escape_ {
+  color: var(--code-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--code-number);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-title.function_ {
+  color: var(--code-title);
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-title.class_,
+.hljs-selector-class,
+.hljs-variable.language_ {
+  color: var(--code-type);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-name,
+.hljs-tag,
+.hljs-selector-id,
+.hljs-deletion {
+  color: var(--code-attr);
+}
+
+.hljs-meta,
+.hljs-meta .hljs-keyword,
+.hljs-operator {
+  color: var(--code-meta);
+}
+
+.hljs-params,
+.hljs-subst {
+  color: var(--code-text);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
 }
 
 .notes table {
@@ -1465,6 +1586,29 @@ a.row-title:hover {
 
 .notes-image {
   color: var(--muted);
+}
+
+/* A formula standing apart scrolls sideways on its own when it is wider than the column, like a table. */
+.notes .math-display {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.notes .math-display .katex-display {
+  margin: 0.6rem 0;
+}
+
+/* A formula as it was written: until the typesetter loads, or when it cannot read it. */
+.notes .math-raw {
+  font-family: var(--code-font);
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.notes .math-display.math-raw {
+  margin: 0.6rem 0;
 }
 
 /* ── Page layouts ──────────────────────────────────────────────────────────────────────────────────────────── */
@@ -2348,7 +2492,7 @@ a.row-title:hover {
 }
 
 .model-id {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-family: var(--code-font);
   font-size: 0.8125rem;
 }
 
@@ -5132,7 +5276,7 @@ a.chat-model {
 
 .past-paste textarea,
 .past-code {
-  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "D2Coding", monospace;
+  font-family: var(--code-font);
   font-size: 0.875rem;
   line-height: 1.5;
 }
@@ -5249,7 +5393,7 @@ details.past-original > summary {
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-m);
   background: var(--surface-2);
-  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "D2Coding", monospace;
+  font-family: var(--code-font);
   font-size: 0.8125rem;
   line-height: 1.5;
   white-space: pre-wrap;

@@ -10,8 +10,9 @@ import type {
   PastQuestionKind,
   PastRegion,
 } from '../lib/model.ts';
+import { Notes } from '../lib/Notes.tsx';
+import { PastPagePicker, PastRegions } from '../lib/PastSource.tsx';
 import { linesOf, PAST_KINDS, PAST_TERMS, pageCount, QUESTION_KINDS, questionKindText } from '../lib/pastExams.ts';
-import { PastPagePicker, PastRegions, PastText } from '../lib/PastSource.tsx';
 import { Dialog } from '../lib/popup.tsx';
 import { CourseHeader, CourseLoading, useCourseDetail } from './CourseFrame.tsx';
 import { jobLine, ProviderPick, usePastProvider } from './PastExams.tsx';
@@ -214,7 +215,7 @@ export function PastExamPage({
             </div>
             <div className="past-compare">
               <div className="past-read">
-                <PastText markdown={q.body} />
+                <Notes markdown={q.body} />
                 {q.choices.length > 0 && (
                   <ol className="past-choice-list">
                     {q.choices.map((c, i) => (
@@ -288,7 +289,7 @@ export function AnswerBlock({ question }: { question: PastQuestion }) {
       {question.has_answer ? (
         <>
           <p className="past-answer-label">정답</p>
-          <PastText markdown={choice(question.answer)} />
+          <Notes markdown={choice(question.answer)} />
         </>
       ) : (
         question.est_answer && (
@@ -296,14 +297,14 @@ export function AnswerBlock({ question }: { question: PastQuestion }) {
             <p className="past-answer-label">
               모범 답안 <span className="badge badge-warn">추정</span>
             </p>
-            <PastText markdown={question.est_answer} />
+            <Notes markdown={question.est_answer} />
           </>
         )
       )}
       {question.explanation && (
         <>
           <p className="past-answer-label">해설</p>
-          <PastText markdown={question.explanation} />
+          <Notes markdown={question.explanation} />
         </>
       )}
     </div>

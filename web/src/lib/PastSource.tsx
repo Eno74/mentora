@@ -1,28 +1,13 @@
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { lazy, type PointerEvent, Suspense, useEffect, useRef, useState } from 'react';
+import { type PointerEvent, useEffect, useRef, useState } from 'react';
 import { api } from './api.ts';
 import { dragBox } from './ask.ts';
 import { problemText } from './messages.ts';
 import type { PastFile, PastRegion } from './model.ts';
-import { Notes } from './Notes.tsx';
 import { pageFile } from './pastExams.ts';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
-
-const MathNotes = lazy(() => import('./MathNotes.tsx'));
-
-/**
- * The text of a past exam question, its answer or its marking: Markdown with formulas. The typesetting of formulas
- * is loaded when first needed; until then the text shows as plain Markdown.
- */
-export function PastText({ markdown }: { markdown: string }) {
-  return (
-    <Suspense fallback={<Notes markdown={markdown} />}>
-      <MathNotes markdown={markdown} />
-    </Suspense>
-  );
-}
 
 /** A page of a past exam's source, drawn: what an area is cut out of. */
 type Drawn = HTMLCanvasElement | ImageBitmap;
