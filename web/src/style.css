@@ -3783,13 +3783,45 @@ a.chat-model {
   border: 1px solid var(--border);
 }
 
-.chat-chip button {
+.chat-chip button,
+.chat-reply button {
   padding: 0 0.35rem;
   border: 0;
   background: transparent;
   color: inherit;
   font-size: 1rem;
   cursor: pointer;
+}
+
+/* A reply's quote of the conversation above the box: a line or two of it, cut with an ellipsis. */
+.chat-replies {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.chat-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 0.25rem 0.2rem 0.25rem 0.6rem;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.chat-reply-text {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .chat-tree-box {

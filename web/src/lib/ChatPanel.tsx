@@ -422,24 +422,49 @@ export function ChatPanel({
           )}
 
           <form className="chat-composer" onSubmit={send}>
-            {drafts.length > 0 && (
+            {/* A reply: text quoted from the conversation ("답글" on a selection in it), a line or two of it. */}
+            {drafts.some((d) => d.source === 'chat') && (
+              <div className="chat-replies">
+                {drafts.map(
+                  (d, i) =>
+                    d.source === 'chat' && (
+                      // A draft has no identity but its place; the list only grows at the end or loses an item.
+                      // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                      <div key={i} className="chat-reply">
+                        <p className="chat-reply-text">{d.text}</p>
+                        <button
+                          type="button"
+                          className="button-quiet"
+                          aria-label={`답글 빼기: ${chipLabel(d)}`}
+                          onClick={() => onDrafts(drafts.filter((_, j) => j !== i))}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ),
+                )}
+              </div>
+            )}
+            {drafts.some((d) => d.source !== 'chat') && (
               <div className="chat-chips">
-                {drafts.map((d, i) => (
-                  // A draft has no identity but its place; the list only grows at the end or loses an item.
-                  // biome-ignore lint/suspicious/noArrayIndexKey: see above
-                  <span key={i} className="chat-chip">
-                    {d.kind === 'image' && d.data && <img src={`data:${d.media_type};base64,${d.data}`} alt="" />}
-                    {chipLabel(d)}
-                    <button
-                      type="button"
-                      className="button-quiet"
-                      aria-label={`첨부 빼기: ${chipLabel(d)}`}
-                      onClick={() => onDrafts(drafts.filter((_, j) => j !== i))}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                {drafts.map(
+                  (d, i) =>
+                    d.source !== 'chat' && (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: as above
+                      <span key={i} className="chat-chip">
+                        {d.kind === 'image' && d.data && <img src={`data:${d.media_type};base64,${d.data}`} alt="" />}
+                        {chipLabel(d)}
+                        <button
+                          type="button"
+                          className="button-quiet"
+                          aria-label={`첨부 빼기: ${chipLabel(d)}`}
+                          onClick={() => onDrafts(drafts.filter((_, j) => j !== i))}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ),
+                )}
               </div>
             )}
             <div className="chat-input">
@@ -515,9 +540,10 @@ function Message({
   /** Absent for a message a branch inherits, and for a question. */
   onBranch?: () => void;
 }) {
+  // Text selected in a message can be quoted in the next question ("답글", see LecturePage).
   if (message.role === 'user') {
     return (
-      <div className="chat-question">
+      <div className="chat-question" data-ask-source="chat" data-ask-page={0}>
         {message.attachments.map((a) => (
           <div key={a.id} className="chat-quote">
             <p className="muted">{sourceLabel(a)}</p>
@@ -533,7 +559,7 @@ function Message({
     );
   }
   return (
-    <div className="chat-answer">
+    <div className="chat-answer" data-ask-source="chat" data-ask-page={0}>
       <p className="chat-who">Mentora</p>
       {message.text && <Notes markdown={citeMarkdown(message.text)} />}
       {message.status === 'stopped' && <p className="muted">중지한 답입니다.</p>}
@@ -548,8 +574,8 @@ function Message({
             </button>
           ))}
           {onBranch && (
-            <button type="button" className="button" onClick={onBranch}>
-              여기서 갈래
+            <button type="button" className="icon-button" aria-label="갈래" title="갈래" onClick={onBranch}>
+              <Glyph name="fork" />
             </button>
           )}
         </div>

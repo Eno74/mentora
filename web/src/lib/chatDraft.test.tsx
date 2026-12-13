@@ -5,11 +5,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api.ts';
 import { ChatPanel } from './ChatPanel.tsx';
 import { useChatDraft } from './chatDraft.ts';
-import type { ChatSession, DraftAttachment, MaterialDetail, StoredKey } from './model.ts';
+import type { ChatMessage, ChatSession, DraftAttachment, MaterialDetail, StoredKey } from './model.ts';
 import { PanelBody, type PanelTab, SidePanel } from './SidePanel.tsx';
 
 const key: StoredKey = { provider: 'openai', model: 'gpt', last4: '0000', updated_at: 0, checked_at: 0, images: true };
 const quote: DraftAttachment = { kind: 'text', source: 'note', page: 3, text: '미분의 정의' };
+
+const message = (id: number, role: ChatMessage['role'], text: string): ChatMessage => ({
+  id,
+  session_id: 2,
+  role,
+  text,
+  page: 1,
+  status: 'done',
+  read_pages: [],
+  cites: [],
+  attachments: [],
+  created_at: id,
+});
 
 const session = (id: number, title: string): ChatSession => ({
   id,
@@ -169,6 +182,46 @@ describe('the tutor draft', () => {
     render(<Lecture materialId={7} />);
     expect(await screen.findByRole('heading', { name: '예전 대화' })).not.toBeNull();
     expect(box().value).toBe('이어서 질문');
+  });
+
+  it('keeps a reply quote above the box, folded or reloaded, until its × takes it away', async () => {
+    const reply: DraftAttachment = { kind: 'text', source: 'chat', page: 0, text: '극한은 다가가는 값이다.\n둘째 줄' };
+    sessionStorage.setItem('mentora.chat.draft.7', JSON.stringify({ text: '왜?', attachments: [reply] }));
+    render(<Lecture materialId={7} />);
+    const quote = () => document.querySelector('.chat-reply-text')?.textContent;
+    expect(quote()).toBe('극한은 다가가는 값이다.\n둘째 줄');
+    fireEvent.click(screen.getByRole('button', { name: '패널 접기' }));
+    fireEvent.click(screen.getByRole('button', { name: '패널 펴기' }));
+    expect(quote()).toBe('극한은 다가가는 값이다.\n둘째 줄');
+    fireEvent.click(screen.getByRole('button', { name: /^답글 빼기/ }));
+    expect(quote()).toBeUndefined();
+    expect(box().value).toBe('왜?');
+    await act(async () => {});
+  });
+
+  it('shows the conversation quoted in a question, and lets its messages be quoted and branched', async () => {
+    vi.mocked(api.chats).mockResolvedValue([session(2, '최근 대화')]);
+    vi.spyOn(api, 'chat').mockResolvedValue({
+      session: session(2, '최근 대화'),
+      inherited: [],
+      messages: [
+        message(10, 'assistant', '극한은 다가가는 값이다.'),
+        {
+          ...message(11, 'user', '왜 그런가요?'),
+          attachments: [{ id: 1, kind: 'text', source: 'chat', page: 0, text: '다가가는 값' }],
+        },
+      ],
+    });
+    render(<Lecture materialId={7} />);
+    const question = (await screen.findByText('왜 그런가요?')).closest('.chat-question');
+    expect(question?.textContent).toContain('대화 인용');
+    expect(question?.textContent).toContain('다가가는 값');
+    expect(question?.getAttribute('data-ask-source')).toBe('chat');
+    const answer = screen.getByText('극한은 다가가는 값이다.').closest('.chat-answer');
+    expect(answer?.getAttribute('data-ask-source')).toBe('chat');
+    const fork = screen.getByRole('button', { name: '갈래' });
+    expect(fork.getAttribute('title')).toBe('갈래');
+    expect(fork.querySelector('svg')).not.toBeNull();
   });
 
   it('stays in the box when a new session is started, which comes back after a reload', async () => {

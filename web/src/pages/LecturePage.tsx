@@ -29,7 +29,6 @@ import {
 import type { MenuItem } from '../lib/Menu.tsx';
 import { dateTime, failureText, modelText, pdfReasonText, problemText, statusText } from '../lib/messages.ts';
 import {
-  type ChatSource,
   type Config,
   type DraftAttachment,
   documentType,
@@ -62,6 +61,7 @@ import {
 } from '../lib/resize.ts';
 import { PanelBody, type PanelTab, type PanelTabInfo, SidePanel } from '../lib/SidePanel.tsx';
 import { Splitter } from '../lib/Splitter.tsx';
+import { useTextPick } from '../lib/textPick.ts';
 import { Glyph, ShellCourse, SidebarFold } from '../lib/shell.tsx';
 import { classPages, classPagesText, isPlacing, kindCounts, remarksOfPages } from '../lib/transcript.ts';
 import { MaterialTranscripts } from './Transcripts.tsx';
@@ -426,35 +426,10 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Text selected in the lecture (anything marked data-ask-source: a PDF page, a note block, the professor's words
-  // from a transcript in the panel) can be asked about. The selection is read once the pointer or key that made it is
-  // released.
+  // Text selected in the lecture can be asked about (see textPick.ts); selecting nothing of it lets go of picked text
+  // but not of a region cut out.
+  useTextPick(layout, (pick) => setPending(pick ?? ((p) => (p?.attachment.kind === 'text' ? null : p))));
   useEffect(() => {
-    const onRelease = (event: Event) => {
-      if ((event.target as Element | null)?.closest?.('.ask-button, #panel-tutor')) return;
-      window.setTimeout(() => {
-        const selection = window.getSelection();
-        const text = selection?.toString().trim() ?? '';
-        const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
-        const start = range?.startContainer;
-        const marked = (start instanceof Element ? start : start?.parentElement)?.closest<HTMLElement>(
-          '[data-ask-source]',
-        );
-        if (!range || text === '' || !marked || !layout.current?.contains(marked)) {
-          setPending((p) => (p?.attachment.kind === 'text' ? null : p));
-          return;
-        }
-        setPending({
-          attachment: {
-            kind: 'text',
-            source: marked.dataset.askSource as ChatSource,
-            page: Number(marked.dataset.askPage) || 0,
-            text: text.slice(0, MAX_QUOTE),
-          },
-          range: range.cloneRange(),
-        });
-      }, 0);
-    };
     // The pointer going down anywhere but on the button lets go of what was picked; a drag that picks something new
     // picks it when the pointer is released (above, or the region's own handler).
     const onPress = (event: Event) => {
@@ -468,13 +443,9 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       setPending(null);
       setRegionMode(false);
     };
-    document.addEventListener('pointerup', onRelease);
-    document.addEventListener('keyup', onRelease);
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('keydown', onEscape);
     return () => {
-      document.removeEventListener('pointerup', onRelease);
-      document.removeEventListener('keyup', onRelease);
       document.removeEventListener('pointerdown', onPress, true);
       document.removeEventListener('keydown', onEscape);
     };
@@ -601,7 +572,8 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       mark: { page: region.page, box: region.box },
     });
   };
-  // Where the "질문하기" button goes, beside the selection or the region; nowhere while that is out of sight.
+  // Where the "질문하기" (or, for the conversation, "답글") button goes, beside the selection or the region; nowhere
+  // while that is out of sight.
   const askAt = (() => {
     if (!pending) return null;
     let target: Box | null = null;
@@ -615,7 +587,7 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
       if (from) target = boxOnScreen(from.getBoundingClientRect(), pending.mark.box);
     }
     if (!target) return null;
-    const pane = from?.closest('.pdf-pane, .note-pane')?.getBoundingClientRect() ?? null;
+    const pane = from?.closest('.pdf-pane, .note-pane, .chat-log')?.getBoundingClientRect() ?? null;
     return askButtonAt(target, pane, { width: document.documentElement.clientWidth, height: window.innerHeight });
   })();
 
@@ -1070,11 +1042,13 @@ export function LecturePage({ id, config, at }: { id: number; config: Config; at
           type="button"
           className="button button-primary ask-button"
           style={askAt}
+          // Over the sheet it asks about, which a press on it must not close.
+          data-over-popups
           // Pressing the button must not clear the selection it asks about.
           onPointerDown={(e) => e.preventDefault()}
           onClick={ask}
         >
-          질문하기 ↗
+          {pending?.attachment.source === 'chat' ? '답글' : '질문하기 ↗'}
         </button>
       )}
 

@@ -869,14 +869,14 @@ export interface ChatSession {
   updated_at: number;
 }
 
-/** Where an attachment was taken from. */
-export type ChatSource = 'pdf' | 'note' | 'transcript';
+/** Where an attachment was taken from: 'chat' is text quoted from the conversation (a reply). */
+export type ChatSource = 'pdf' | 'note' | 'transcript' | 'chat';
 
 export interface ChatAttachment {
   id: number;
   kind: 'text' | 'image';
   source: ChatSource;
-  /** Page of the original; 0 for a transcript. */
+  /** Page of the original; 0 for a transcript and the conversation. */
   page: number;
   text?: string;
   media_type?: string;
