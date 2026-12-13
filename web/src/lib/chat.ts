@@ -139,7 +139,7 @@ export function centreView(node: TreeNode, w: number, h: number, k: number): Tre
 }
 
 const citation = /\[p\.\s?(\d{1,4})\]/g;
-const refCitation = /\[#(\d{1,15})(?:,?\s*p\.\s?(\d{1,4}))?\]/g;
+const refCitation = /\[#(Q?)(\d{1,15})(?:,?\s*p\.\s?(\d{1,4}))?\]/g;
 
 /**
  * An answer's citation marks as the page reads them: a page of the material "(5쪽)", an excerpt of another material
@@ -148,29 +148,40 @@ const refCitation = /\[#(\d{1,15})(?:,?\s*p\.\s?(\d{1,4}))?\]/g;
  */
 export function citeMarkdown(text: string, refs: readonly ChatRef[] = []): string {
   return text
-    .replace(refCitation, (_, id: string, page?: string) => {
-      const ref = refs.find((r) => r.material_id === Number(id) && r.page === Number(page ?? 0));
+    .replace(refCitation, (_, exam: string, id: string, page?: string) => {
+      const ref = exam
+        ? refs.find((r) => r.question_id === Number(id))
+        : refs.find((r) => !r.question_id && r.material_id === Number(id) && r.page === Number(page ?? 0));
       if (ref) return `(${refLabel(ref)})`;
+      if (exam) return '(기출)';
       return page ? `(다른 자료 p.${page})` : '(다른 자료)';
     })
     .replace(citation, '($1쪽)');
 }
 
-const refSources: Record<ChatRef['source'], string> = { material: '원문', note: '정리 노트', transcript: '녹취' };
+const refSources: Record<ChatRef['source'], string> = {
+  material: '원문',
+  note: '정리 노트',
+  transcript: '녹취',
+  exam: '기출',
+};
 
-/** An excerpt as its chip says it: "3주차 스택 p.5", the material's name without its file type. */
+/** An excerpt as its chip says it: "3주차 스택 p.5", the material's name without its file type; a past exam question as "2024 2학기 기말 3번". */
 export function refLabel(r: ChatRef): string {
+  if (r.source === 'exam') return r.name;
   const name = r.name.replace(/\.(pdf|hwpx?|pptx|txt|md)$/i, '');
   return r.page > 0 ? `${name} p.${r.page}` : name;
 }
 
 /** What an excerpt was taken from, for its chip's tooltip: "3주차 스택.pdf · 정리 노트 5쪽". */
 export function refTitle(r: ChatRef): string {
+  if (r.source === 'exam') return `기출 · ${r.name}`;
   return r.page > 0 ? `${r.name} · ${refSources[r.source]} ${r.page}쪽` : `${r.name} · ${refSources[r.source]}`;
 }
 
-/** Where an excerpt's chip goes: the material on that page. */
+/** Where an excerpt's chip goes: the material on that page, or a past exam's tab at the question. */
 export function refHref(r: ChatRef): string {
+  if (r.source === 'exam') return `#/past/${r.exam_id}/q/${r.question_id}`;
   return r.page > 0 ? `#/materials/${r.material_id}/${r.page}` : `#/materials/${r.material_id}`;
 }
 

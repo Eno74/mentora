@@ -69,9 +69,13 @@ type ChatMessage struct {
 // says on it.
 type ChatRef struct {
 	MaterialID int64  `json:"material_id"`
-	Name       string `json:"name"`   // the material's name when it was given
+	Name       string `json:"name"`   // the material's name when it was given; of a past exam question, "2024 2학기 기말 3번"
 	Page       int    `json:"page"`   // 0: a piece of a text file, which has no pages
-	Source     string `json:"source"` // material, note or transcript (SearchMaterial, ...)
+	Source     string `json:"source"` // material, note or transcript (SearchMaterial, ...), or exam (SearchExam)
+	// ExamID and QuestionID are the past exam question an excerpt of source
+	// exam is; MaterialID is 0 then.
+	ExamID     int64 `json:"exam_id,omitempty"`
+	QuestionID int64 `json:"question_id,omitempty"`
 }
 
 // ChatAttachment is what a question was asked about.

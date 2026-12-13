@@ -79,7 +79,18 @@ const windowWidth = () => document.documentElement.clientWidth;
  * AI tutor, asked about a question with it quoted. Where the sitting is (the question on screen, the answers being
  * written, how far each side is scrolled) is kept while another tab is on screen.
  */
-export function PastTabPage({ examId, runId, config }: { examId: number; runId?: number; config: Config }) {
+export function PastTabPage({
+  examId,
+  runId,
+  questionId,
+  config,
+}: {
+  examId: number;
+  runId?: number;
+  /** A question to open at (#/past/5/q/12, a past exam question an AI tutor's answer cites). */
+  questionId?: number;
+  config: Config;
+}) {
   const [detail, setDetail] = useState<PastExamDetail | null>(null);
   const [sitting, setSitting] = useState<PastSitting | null>(null);
   const [error, setError] = useState('');
@@ -266,6 +277,16 @@ export function PastTabPage({ examId, runId, config }: { examId: number; runId?:
     const to = followQuestion(question.regions);
     if (to) setGoal((g) => ({ ...to, seq: g.seq + 1 }));
   }, [question]);
+  // Opened at a question (a citation's chip): the sitting goes to it, and the original follows it.
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!questionId || !sitting || opened.current === questionId) return;
+    opened.current = questionId;
+    const i = sitting.questions.findIndex((q) => q.id === questionId);
+    if (i < 0) return;
+    followed.current = -1;
+    setTab((t) => ({ ...t, at: i, done: false }));
+  }, [sitting, questionId]);
 
   // The questions' pane goes back to where it was.
   const solveRestored = useRef(false);
@@ -703,7 +724,7 @@ export function PastTabPage({ examId, runId, config }: { examId: number; runId?:
             <ChatPanel
               key={tutor}
               material={tutorMaterial}
-              page={1}
+              page={refs?.find((r) => r.material_id === tutor)?.page || 1}
               keys={keys}
               providerLabel={providerLabel}
               isLocal={(name) => config.providers.some((p) => p.name === name && p.local)}

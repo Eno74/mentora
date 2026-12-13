@@ -118,13 +118,17 @@ type chatRefView struct {
 	MaterialID int64  `json:"material_id"`
 	Name       string `json:"name"`
 	Page       int    `json:"page"`   // 0: a part of a text file, which has no pages
-	Source     string `json:"source"` // material (its text), note or transcript
+	Source     string `json:"source"` // material (its text), note or transcript; exam: a past exam question
+	// ExamID and QuestionID are the past exam question of an excerpt of
+	// source exam: its chip opens that question in the exam's tab.
+	ExamID     int64 `json:"exam_id,omitempty"`
+	QuestionID int64 `json:"question_id,omitempty"`
 }
 
 func viewChatRefs(list []store.ChatRef) []chatRefView {
 	out := make([]chatRefView, len(list))
 	for i, r := range list {
-		out[i] = chatRefView{r.MaterialID, r.Name, r.Page, r.Source}
+		out[i] = chatRefView{r.MaterialID, r.Name, r.Page, r.Source, r.ExamID, r.QuestionID}
 	}
 	return out
 }

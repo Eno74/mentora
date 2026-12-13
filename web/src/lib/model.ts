@@ -913,14 +913,21 @@ export interface ChatMessage {
   attachments: ChatAttachment[];
 }
 
-/** An excerpt of another material of the course, given with a question: a page of its text, its note or a transcript. */
+/**
+ * An excerpt given with a question: a page of another material of the course (its text, its note or a transcript),
+ * or a question of the course's past exams (`exam`).
+ */
 export interface ChatRef {
+  /** 0 for a past exam question. */
   material_id: number;
-  /** The material's name when it was given. */
+  /** The material's name when it was given; of a past exam question, "2024 2학기 기말 3번". */
   name: string;
   /** 0: a part of a text file, which has no pages. */
   page: number;
-  source: 'material' | 'note' | 'transcript';
+  source: 'material' | 'note' | 'transcript' | 'exam';
+  /** The past exam question of an excerpt of source `exam`. */
+  exam_id?: number;
+  question_id?: number;
 }
 
 /** A session with its conversation: what it inherits from the session it branched from, and its own. */

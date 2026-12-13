@@ -263,7 +263,13 @@ export default function App() {
               {route.page === 'time' && <TimePage />}
               {route.page === 'material' && <LecturePage key={route.id} id={route.id} at={route.at} config={config} />}
               {route.page === 'past-tab' && (
-                <PastTabPage key={route.id} examId={route.id} runId={route.run} config={config} />
+                <PastTabPage
+                  key={route.id}
+                  examId={route.id}
+                  runId={route.run}
+                  questionId={route.question}
+                  config={config}
+                />
               )}
               {route.page === 'remarks' && <RemarksPage key={route.id} id={route.id} config={config} />}
               {route.page === 'course-exam' && <CourseExamPage key={route.id} id={route.id} config={config} />}
