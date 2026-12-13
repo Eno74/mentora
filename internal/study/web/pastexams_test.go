@@ -986,3 +986,35 @@ func TestPastExamsWaitTheirTurnToBeRead(t *testing.T) {
 		t.Errorf("read in the order %v", read)
 	}
 }
+
+// The marking is written in Korean whatever the language of the question
+// (the owner's English exams), and marking again keeps the newer model
+// answer: one written in English before is replaced by the Korean one.
+func TestPastExamMarkingIsInKorean(t *testing.T) {
+	p := newPastEnv(t)
+	p.model.read = func(string) any {
+		return found{Questions: []foundQuestion{{Number: "1", Kind: "essay", Body: "Explain a deadlock.", FromLine: 2, ToLine: 3}}}
+	}
+	exam := expect[pastExamView](t, p.alice.pastUpload(p.course, map[string]string{"year": "2023"}, "os.pdf", examPDF()), http.StatusCreated)
+	question := p.alice.pastRead(exam.ID, "deepseek").Questions[0]
+	run := p.alice.pastRun(p.course, map[string]any{"mode": "set", "exam_id": exam.ID})
+	answer := func(modelAnswer string) pastAnswerBody {
+		t.Helper()
+		p.model.grade = func(string) any { return graded{"partial", 50, "피드백", modelAnswer} }
+		return expect[pastAnswerBody](t, p.alice.pastAnswer(question.ID, map[string]any{"run_id": run.ID, "answer": "It stops.", "provider": "deepseek"}), http.StatusCreated)
+	}
+	if first := answer("Processes wait for each other forever."); first.Question.EstAnswer != "Processes wait for each other forever." {
+		t.Fatalf("first marking: %+v", first.Question)
+	}
+	calls := p.model.calls()
+	if system := calls[len(calls)-1].System; !strings.Contains(system, "Write in Korean, whatever the language of the question") {
+		t.Errorf("the marking is not asked in Korean:\n%s", system)
+	}
+	again := answer("교착 상태(deadlock): 프로세스들이 서로의 자원을 영원히 기다린다.")
+	if again.Question.EstAnswer != "교착 상태(deadlock): 프로세스들이 서로의 자원을 영원히 기다린다." {
+		t.Errorf("marking again kept the older model answer: %+v", again.Question)
+	}
+	if kept := p.alice.pastExam(exam.ID).Questions[0]; kept.EstAnswer != again.Question.EstAnswer {
+		t.Errorf("the question keeps %q", kept.EstAnswer)
+	}
+}
