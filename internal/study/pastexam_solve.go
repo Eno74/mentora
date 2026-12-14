@@ -281,7 +281,9 @@ type PastAnswerInput struct {
 	// the student has none.
 	Provider string
 	// Model asks for a model's marking of an answer that could be compared:
-	// a short answer worded differently from the exam's.
+	// a short answer worded differently from the exam's. The answer last
+	// given to the question in the sitting, when it is this one, is marked
+	// again in place: no new try.
 	Model bool
 	// Allow, when set, is asked before a model is called; its error refuses
 	// the answer (the account's limit of model calls).
@@ -319,6 +321,16 @@ func (s *Service) AnswerPast(ctx context.Context, us *store.UserStore, questionI
 		return fail(problem(http.StatusBadRequest, "answer_too_long", "An answer may be at most %d characters.", MaxPastAnswer))
 	}
 	a := store.PastAttempt{RunID: run.ID, QuestionID: q.ID, Answer: cleanText(answer, MaxPastAnswer), Refs: []store.ChatRef{}}
+	var again int64
+	if in.Model {
+		last, err := us.LastPastAttemptIn(ctx, run.ID, q.ID)
+		switch {
+		case err == nil && last.Answer == a.Answer:
+			again = last.ID
+		case err != nil && !errors.Is(err, store.ErrNotFound):
+			return fail(err)
+		}
+	}
 	switch {
 	case a.Answer == "":
 		// Nothing to mark: wrong, whoever would have marked it.
@@ -355,7 +367,13 @@ func (s *Service) AnswerPast(ctx context.Context, us *store.UserStore, questionI
 			q.EstAnswer = a.ModelAnswer
 		}
 	}
-	saved, err := us.AddPastAttempt(ctx, a)
+	var saved store.PastAttempt
+	if again != 0 {
+		a.ID = again
+		saved, err = us.MarkPastAttemptAgain(ctx, a)
+	} else {
+		saved, err = us.AddPastAttempt(ctx, a)
+	}
 	if err != nil {
 		return fail(storeError(err))
 	}
@@ -408,20 +426,37 @@ func withRecord(ctx context.Context, us *store.UserStore, attempts []store.PastA
 
 // pastSolved says how a right answer stands among the answers given to its
 // question (tries, in the order they were given): made right by an appeal
-// ("appeal"); right at the first try, no answer before it being anything but
-// right ("first"); or right after answers that were not ("retry"), on the
-// try that first got it right after the last of those, counted from 1. An
-// answer that is not right is "", with its own try.
+// ("appeal"); right at the first try, no try before it being anything but
+// right ("first"); or right after tries that were not ("retry"), on the try
+// that first got it right after the last of those, counted from 1. An answer
+// that is not right is "", with its own try.
+//
+// A try is the answers given one after another in a sitting that say the
+// same: the same answer marked again (by a model, say, after comparing found
+// it wrong, as answers were kept before they were marked again in place) is
+// not another try. A try stands as the last of them is marked.
 func pastSolved(a store.PastAttempt, tries []store.PastTry) (string, int) {
-	own, lastMissed := len(tries)+1, 0
+	sameTry := func(i int) bool {
+		return i > 0 && tries[i].RunID == tries[i-1].RunID && tries[i].Answer == tries[i-1].Answer
+	}
+	own, try, lastMissed := 0, 0, 0
 	for i, t := range tries {
+		if !sameTry(i) {
+			if own != 0 {
+				break
+			}
+			try++
+		}
 		if t.ID == a.ID {
-			own = i + 1
-			break
+			own = try
 		}
-		if t.Result != "correct" {
-			lastMissed = i + 1
+		// The try's last answer, before a's try: a miss when not right.
+		if own == 0 && (i+1 == len(tries) || !sameTry(i+1)) && t.Result != "correct" {
+			lastMissed = try
 		}
+	}
+	if own == 0 {
+		own = try + 1
 	}
 	switch {
 	case a.Result != "correct":

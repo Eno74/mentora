@@ -11,14 +11,26 @@ import (
 	"harness/internal/study/store"
 )
 
-// A right answer is right at the first try while no answer before it was
+// A right answer is right at the first try while no try before it was
 // anything but right; else on the try that first got it right after the last
-// answer that was not; an appeal that made it right is apart from both.
+// try that was not; an appeal that made it right is apart from both. The
+// same answer given again in a sitting (marked again) is the same try.
 func TestPastSolved(t *testing.T) {
+	// Each a different answer, in one sitting.
 	tries := func(results ...string) []store.PastTry {
 		out := make([]store.PastTry, len(results))
 		for i, r := range results {
-			out[i] = store.PastTry{ID: int64(i + 1), Result: r}
+			out[i] = store.PastTry{ID: int64(i + 1), RunID: 1, Answer: fmt.Sprint("answer ", i), Result: r}
+		}
+		return out
+	}
+	// Answers given as "sitting/answer=result".
+	given := func(answers ...string) []store.PastTry {
+		out := make([]store.PastTry, len(answers))
+		for i, s := range answers {
+			run, rest, _ := strings.Cut(s, "/")
+			answer, result, _ := strings.Cut(rest, "=")
+			out[i] = store.PastTry{ID: int64(i + 1), RunID: int64(run[0] - '0'), Answer: answer, Result: result}
 		}
 		return out
 	}
@@ -39,6 +51,16 @@ func TestPastSolved(t *testing.T) {
 		{"not right", store.PastAttempt{ID: 2, Result: "partial"}, tries("wrong", "partial"), "", 2},
 		{"made right by an appeal", store.PastAttempt{ID: 2, Result: "correct", GradedBy: "model", Appeals: accepted}, tries("wrong", "correct"), "appeal", 2},
 		{"an appeal, then marked by the student", store.PastAttempt{ID: 1, Result: "correct", GradedBy: "self", Appeals: accepted}, tries("correct"), "first", 1},
+		{"wrong by comparing, then right by a model: kept apart before", store.PastAttempt{ID: 2, Result: "correct", GradedBy: "model"},
+			given("1/fork()=wrong", "1/fork()=correct"), "first", 1},
+		{"that answer as kept, wrong", store.PastAttempt{ID: 1, Result: "wrong"}, given("1/fork()=wrong", "1/fork()=correct"), "", 1},
+		{"a miss, then marked again and right", store.PastAttempt{ID: 3, Result: "correct", GradedBy: "model"},
+			given("1/exec=wrong", "1/fork()=wrong", "1/fork()=correct"), "retry", 2},
+		{"another answer after it was marked again", store.PastAttempt{ID: 4, Result: "correct"},
+			given("1/exec=wrong", "1/exec=wrong", "1/vfork=wrong", "1/fork=correct"), "retry", 3},
+		{"the same answer in another sitting", store.PastAttempt{ID: 2, Result: "correct", GradedBy: "model"},
+			given("1/fork()=wrong", "2/fork()=correct"), "retry", 2},
+		{"not right, marked again", store.PastAttempt{ID: 3, Result: "wrong"}, given("1/exec=wrong", "1/fork()=wrong", "1/fork()=wrong"), "", 2},
 	} {
 		if solved, n := pastSolved(c.answer, c.tries); solved != c.solved || n != c.attempt {
 			t.Errorf("%s: %q on try %d, want %q on try %d", c.name, solved, n, c.solved, c.attempt)

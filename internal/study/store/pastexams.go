@@ -923,9 +923,12 @@ type PastAttempt struct {
 	Tries  int
 }
 
-// PastTry is one answer given to a question: which, and how it is marked now.
+// PastTry is one answer given to a question: which, in which sitting, what
+// it says and how it is marked now.
 type PastTry struct {
 	ID     int64
+	RunID  int64
+	Answer string
 	Result string
 }
 
@@ -936,7 +939,7 @@ func (u *UserStore) PastTries(ctx context.Context, questionIDs []int64) (map[int
 	if len(questionIDs) == 0 {
 		return out, nil
 	}
-	rows, err := u.db.Query(ctx, `SELECT id, question_id, result FROM past_attempts
+	rows, err := u.db.Query(ctx, `SELECT id, run_id, question_id, answer, result FROM past_attempts
 		WHERE user_id = ?1 AND question_id IN (SELECT value FROM json_each(?2)) ORDER BY id`, toJSON(questionIDs))
 	if err != nil {
 		return nil, err
@@ -945,7 +948,7 @@ func (u *UserStore) PastTries(ctx context.Context, questionIDs []int64) (map[int
 	for rows.Next() {
 		var t PastTry
 		var question int64
-		if err := rows.Scan(&t.ID, &question, &t.Result); err != nil {
+		if err := rows.Scan(&t.ID, &t.RunID, &question, &t.Answer, &t.Result); err != nil {
 			return nil, err
 		}
 		out[question] = append(out[question], t)
@@ -974,6 +977,32 @@ func (u *UserStore) AddPastAttempt(ctx context.Context, a PastAttempt) (PastAtte
 		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) RETURNING `+pastAttemptColumns,
 		a.RunID, a.QuestionID, a.Answer, a.Result, a.Score, a.GradedBy, a.Estimated, a.Feedback, a.ModelAnswer,
 		toJSON(a.Refs), a.Provider, a.Model, a.InputTokens, a.OutputTokens, now()))
+}
+
+// LastPastAttemptIn returns the last answer given to the user's question in
+// one of their sittings; ErrNotFound when there is none.
+func (u *UserStore) LastPastAttemptIn(ctx context.Context, runID, questionID int64) (PastAttempt, error) {
+	a, err := scanPastAttempt(u.db.QueryRow(ctx, `SELECT `+pastAttemptColumns+` FROM past_attempts WHERE user_id = ?1 AND run_id = ?2 AND question_id = ?3
+		ORDER BY id DESC LIMIT 1`, runID, questionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PastAttempt{}, ErrNotFound
+	}
+	return a, err
+}
+
+// MarkPastAttemptAgain keeps a's marking (its result, score, grader, model
+// answer, feedback and what the model took) in place of the one the user's
+// answer a.ID had: the same answer marked again, not another one given. The
+// tokens add to those its earlier marking took.
+func (u *UserStore) MarkPastAttemptAgain(ctx context.Context, a PastAttempt) (PastAttempt, error) {
+	out, err := scanPastAttempt(u.db.QueryRow(ctx, `UPDATE past_attempts SET result = ?3, score = ?4, graded_by = ?5, estimated = ?6, feedback = ?7,
+			model_answer = ?8, refs = ?9, provider = ?10, model = ?11, input_tokens = input_tokens + ?12, output_tokens = output_tokens + ?13
+		WHERE user_id = ?1 AND id = ?2 RETURNING `+pastAttemptColumns,
+		a.ID, a.Result, a.Score, a.GradedBy, a.Estimated, a.Feedback, a.ModelAnswer, toJSON(a.Refs), a.Provider, a.Model, a.InputTokens, a.OutputTokens))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PastAttempt{}, ErrNotFound
+	}
+	return out, err
 }
 
 // RemarkPastAttempt changes how one of the user's answers is marked to what
