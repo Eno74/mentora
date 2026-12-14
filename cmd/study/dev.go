@@ -103,6 +103,9 @@ func fakeProvider(key string) llm.Provider {
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"similar"`) {
 			return predictQuestions(req.Messages[0].Text), nil
 		}
+		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"decision"`) {
+			return pastAppeal(req.Messages[0].Text), nil
+		}
 		if len(req.Tools) == 1 && strings.Contains(string(req.Tools[0].Schema), `"model_answer"`) {
 			return pastMark(req.Messages[0].Text), nil
 		}
@@ -485,6 +488,34 @@ func predictQuestions(task string) *llm.Response {
 		}
 	}
 	return fake.Reply("", fake.Call("submit", agent.SubmitTool, map[string]any{"questions": questions}))
+}
+
+var (
+	devAppealMarking = regexp.MustCompile(`=== the marking, [^:]*: (correct|partial|wrong), (\d+)/100 ===`)
+	devAppealReason  = regexp.MustCompile(`(?s)=== the student's appeal ===\n(.*?)\n=== end of the student's appeal ===`)
+)
+
+// pastAppeal looks again at a marking the way a model that gives in to a
+// reason would: an appeal with a reason makes the answer right, one without
+// keeps the marking, citing the first excerpt it was given.
+func pastAppeal(task string) *llm.Response {
+	result, score := "wrong", 0
+	if m := devAppealMarking.FindStringSubmatch(task); m != nil {
+		result = m[1]
+		score, _ = strconv.Atoi(m[2])
+	}
+	cite := ""
+	if m := devExcerpt.FindStringSubmatch(task); m != nil {
+		cite = " " + m[1]
+	}
+	out := map[string]any{"decision": "keep", "result": result, "score": score, "feedback": "", "model_answer": "",
+		"reply": "개발용 가짜 제공자의 재검토입니다. 이유가 없어 처음 채점을 유지합니다. 실제 모델은 수업자료의 해당 쪽을 근거로 왜 유지하는지 설명합니다" + cite + "."}
+	if m := devAppealReason.FindStringSubmatch(task); m != nil && m[1] != "(nothing written)" {
+		out = map[string]any{"decision": "revise", "result": "correct", "score": 100, "model_answer": "",
+			"reply":    "개발용 가짜 제공자의 재검토입니다. 이의 내용을 받아들여 정답으로 고칩니다" + cite + ".",
+			"feedback": "개발용 가짜 제공자가 이의 제기 뒤 다시 쓴 피드백입니다. 실제 모델은 무엇이 맞았는지 다시 설명합니다."}
+	}
+	return fake.Reply("", fake.Call("submit", agent.SubmitTool, out))
 }
 
 // pastMark marks an answer by comparing it with the exam's own, word for

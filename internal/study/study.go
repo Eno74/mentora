@@ -75,6 +75,9 @@ type Service struct {
 	chat      chatRuns
 	lmsLogins lmsLogins
 	models    modelCache
+	// appealing holds the answers being appealed (pastexam_appeal.go), by
+	// user and answer: one appeal of an answer at a time.
+	appealing sync.Map
 }
 
 // Problem is a refusal the user can act on. Message is fixed English text for

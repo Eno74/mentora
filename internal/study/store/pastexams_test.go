@@ -187,7 +187,7 @@ func TestPastExamMigrationAndRollback(t *testing.T) {
 		t.Fatalf("a quote of a past exam question: %v", err)
 	}
 	// Going back before 027 undoes the migrations after it first.
-	for _, name := range []string{"033_past_predict.sql", "030_past_figures.sql", "029_past_extract_wait.sql", "027_past_exams.sql"} {
+	for _, name := range []string{"034_past_appeals.sql", "033_past_predict.sql", "030_past_figures.sql", "029_past_extract_wait.sql", "027_past_exams.sql"} {
 		rollback, err := os.ReadFile("rollback/" + name)
 		if err != nil {
 			t.Fatal(err)
@@ -304,7 +304,7 @@ func TestPastExtractWaitRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Rollbacks undo the migrations after it first.
-	for _, name := range []string{"033_past_predict.sql", "030_past_figures.sql", "029_past_extract_wait.sql"} {
+	for _, name := range []string{"034_past_appeals.sql", "033_past_predict.sql", "030_past_figures.sql", "029_past_extract_wait.sql"} {
 		rollback, err := os.ReadFile("rollback/" + name)
 		if err != nil {
 			t.Fatal(err)

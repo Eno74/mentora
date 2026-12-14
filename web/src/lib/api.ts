@@ -544,6 +544,12 @@ export const api = {
   /** Changes the mark of an answer to the student's own. */
   remarkPast: (attemptId: number, result: PastResult) =>
     json<PastAttempt>('PATCH', `/api/past-attempts/${attemptId}`, { result }),
+  /**
+   * Has the model that marked an answer (else the one of `provider`, for an answer marked by comparing) look again at
+   * its marking: it changes it or keeps it and says why.
+   */
+  appealPast: (attemptId: number, appeal: { reason: string; provider?: string }) =>
+    json<{ attempt: PastAttempt; question: PastQuestion }>('POST', `/api/past-attempts/${attemptId}/appeals`, appeal),
   pastWrong: (courseId: number) => send<{ items: PastWrongItem[] }>('GET', `/api/courses/${courseId}/past-wrong`),
 
   tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),

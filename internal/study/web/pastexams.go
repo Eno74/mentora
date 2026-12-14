@@ -45,6 +45,7 @@ func (s *Server) pastExamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/past-questions/{id}/refs", s.authed(s.pastQuestionRefs))
 	mux.HandleFunc("POST /api/past-questions/{id}/attempts", s.authed(s.answerPastQuestion))
 	mux.HandleFunc("PATCH /api/past-attempts/{id}", s.authed(s.remarkPastAttempt))
+	mux.HandleFunc("POST /api/past-attempts/{id}/appeals", s.authed(s.appealPastAttempt))
 }
 
 type pastFileView struct {
@@ -211,15 +212,41 @@ type pastAttemptView struct {
 	Feedback     string        `json:"feedback"`
 	ModelAnswer  string        `json:"model_answer"`
 	Refs         []chatRefView `json:"refs"`
+	Provider     string        `json:"provider,omitempty"`
 	Model        string        `json:"model,omitempty"`
 	InputTokens  int           `json:"input_tokens"`
 	OutputTokens int           `json:"output_tokens"`
 	CreatedAt    int64         `json:"created_at"`
+	// Appeals are the student's appeals of its marking, the oldest first.
+	Appeals []pastAppealView `json:"appeals"`
 }
 
 func viewPastAttempt(a store.PastAttempt) pastAttemptView {
-	return pastAttemptView{a.ID, a.RunID, a.QuestionID, a.Answer, a.Result, a.Score, a.GradedBy, a.Estimated, a.Feedback, a.ModelAnswer,
-		viewChatRefs(a.Refs), a.Model, a.InputTokens, a.OutputTokens, a.CreatedAt}
+	v := pastAttemptView{a.ID, a.RunID, a.QuestionID, a.Answer, a.Result, a.Score, a.GradedBy, a.Estimated, a.Feedback, a.ModelAnswer,
+		viewChatRefs(a.Refs), a.Provider, a.Model, a.InputTokens, a.OutputTokens, a.CreatedAt, make([]pastAppealView, len(a.Appeals))}
+	for i, p := range a.Appeals {
+		v.Appeals[i] = pastAppealView{p.ID, p.Reason, p.Outcome, p.BeforeResult, p.BeforeScore, p.AfterResult, p.AfterScore, p.Reply,
+			p.AnswerBefore, p.AnswerAfter, viewChatRefs(p.Refs), p.Model, p.InputTokens, p.OutputTokens, p.CreatedAt}
+	}
+	return v
+}
+
+type pastAppealView struct {
+	ID           int64         `json:"id"`
+	Reason       string        `json:"reason"`
+	Outcome      string        `json:"outcome"`
+	BeforeResult string        `json:"before_result"`
+	BeforeScore  int           `json:"before_score"`
+	AfterResult  string        `json:"after_result"`
+	AfterScore   int           `json:"after_score"`
+	Reply        string        `json:"reply"`
+	AnswerBefore string        `json:"answer_before"`
+	AnswerAfter  string        `json:"answer_after"`
+	Refs         []chatRefView `json:"refs"`
+	Model        string        `json:"model,omitempty"`
+	InputTokens  int           `json:"input_tokens"`
+	OutputTokens int           `json:"output_tokens"`
+	CreatedAt    int64         `json:"created_at"`
 }
 
 type pastRunView struct {
@@ -824,15 +851,8 @@ func (s *Server) answerPastQuestion(w http.ResponseWriter, r *http.Request, a ac
 	}
 	// Marking by a model is a model call on the student's key, counted with
 	// the chat's questions; marking by comparing is not.
-	allow := func() error {
-		if ok, wait := s.chatLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
-			return &study.Problem{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "Too many requests. Try again later."}
-		}
-		return nil
-	}
 	attempt, q, err := s.svc.AnswerPast(r.Context(), a.us, id, study.PastAnswerInput{RunID: in.RunID, Answer: in.Answer, Provider: in.Provider,
-		Model: in.Model, Allow: allow})
+		Model: in.Model, Allow: s.modelCallAllowed(w, a)})
 	if err != nil {
 		fail(w, "answer past question", err)
 		return
@@ -841,6 +861,43 @@ func (s *Server) answerPastQuestion(w http.ResponseWriter, r *http.Request, a ac
 		Attempt  pastAttemptView  `json:"attempt"`
 		Question pastQuestionView `json:"question"`
 	}{viewPastAttempt(attempt), viewPastQuestion(q, true)})
+}
+
+// appealPastAttempt has a model look again at how an answer was marked, at
+// the student's appeal: a model call, counted like a chat question.
+func (s *Server) appealPastAttempt(w http.ResponseWriter, r *http.Request, a account) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in struct {
+		Reason   string `json:"reason"`
+		Provider string `json:"provider"`
+	}
+	if !readJSONUpTo(w, r, &in, 64<<10) {
+		return
+	}
+	attempt, q, err := s.svc.AppealPast(r.Context(), a.us, id, study.PastAppealInput{Reason: in.Reason, Provider: in.Provider, Allow: s.modelCallAllowed(w, a)})
+	if err != nil {
+		fail(w, "appeal past attempt", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		Attempt  pastAttemptView  `json:"attempt"`
+		Question pastQuestionView `json:"question"`
+	}{viewPastAttempt(attempt), viewPastQuestion(q, true)})
+}
+
+// modelCallAllowed is asked before a model marks a past exam answer: such a
+// call on the student's key is counted with the chat's questions.
+func (s *Server) modelCallAllowed(w http.ResponseWriter, a account) func() error {
+	return func() error {
+		if ok, wait := s.chatLimit.allow(strconv.FormatInt(a.user.ID, 10)); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+			return &study.Problem{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: "Too many requests. Try again later."}
+		}
+		return nil
+	}
 }
 
 func (s *Server) remarkPastAttempt(w http.ResponseWriter, r *http.Request, a account) {

@@ -92,6 +92,7 @@ type MemoryState struct {
 	Auto        bool  // the AI keeps it by itself
 	ChatSeen    int64 // the last chat message it reviewed
 	AttemptSeen int64 // the last past exam answer it reviewed
+	AppealSeen  int64 // the last appeal of a marking it reviewed
 }
 
 // courseRef is a course ID as stored: NULL for every course.
@@ -242,7 +243,7 @@ func (u *UserStore) DeleteMemory(ctx context.Context, id int64) error {
 // MemoryState returns how the AI keeps the user's memory.
 func (u *UserStore) MemoryState(ctx context.Context) (MemoryState, error) {
 	st := MemoryState{Auto: true}
-	err := u.db.QueryRow(ctx, `SELECT auto, chat_seen, attempt_seen FROM memory_state WHERE user_id = ?1`).Scan(&st.Auto, &st.ChatSeen, &st.AttemptSeen)
+	err := u.db.QueryRow(ctx, `SELECT auto, chat_seen, attempt_seen, appeal_seen FROM memory_state WHERE user_id = ?1`).Scan(&st.Auto, &st.ChatSeen, &st.AttemptSeen, &st.AppealSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, nil
 	}
@@ -252,22 +253,26 @@ func (u *UserStore) MemoryState(ctx context.Context) (MemoryState, error) {
 // SetMemoryAuto turns the AI's keeping of the memory on or off. Turned on, it
 // starts from what is said and answered from then on.
 func (u *UserStore) SetMemoryAuto(ctx context.Context, on bool) error {
-	_, err := u.db.Exec(ctx, `INSERT INTO memory_state (user_id, auto, chat_seen, attempt_seen, updated_at)
-		VALUES (?1, ?2, (SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE user_id = ?1), (SELECT COALESCE(MAX(id), 0) FROM past_attempts WHERE user_id = ?1), ?3)
+	_, err := u.db.Exec(ctx, `INSERT INTO memory_state (user_id, auto, chat_seen, attempt_seen, appeal_seen, updated_at)
+		VALUES (?1, ?2, (SELECT COALESCE(MAX(id), 0) FROM chat_messages WHERE user_id = ?1), (SELECT COALESCE(MAX(id), 0) FROM past_attempts WHERE user_id = ?1),
+			(SELECT COALESCE(MAX(id), 0) FROM past_appeals WHERE user_id = ?1), ?3)
 		ON CONFLICT (user_id) DO UPDATE SET auto = excluded.auto, updated_at = excluded.updated_at,
 			chat_seen = CASE WHEN excluded.auto AND NOT memory_state.auto THEN excluded.chat_seen ELSE memory_state.chat_seen END,
-			attempt_seen = CASE WHEN excluded.auto AND NOT memory_state.auto THEN excluded.attempt_seen ELSE memory_state.attempt_seen END
+			attempt_seen = CASE WHEN excluded.auto AND NOT memory_state.auto THEN excluded.attempt_seen ELSE memory_state.attempt_seen END,
+			appeal_seen = CASE WHEN excluded.auto AND NOT memory_state.auto THEN excluded.appeal_seen ELSE memory_state.appeal_seen END
 		WHERE user_id = ?1`, on, now())
 	return err
 }
 
-// MemoryRead notes that the AI reviewed the user's chat messages up to chat
-// and past exam answers up to attempt. It never goes back.
-func (u *UserStore) MemoryRead(ctx context.Context, chat, attempt int64) error {
-	_, err := u.db.Exec(ctx, `INSERT INTO memory_state (user_id, chat_seen, attempt_seen, updated_at) VALUES (?1, ?2, ?3, ?4)
+// MemoryRead notes that the AI reviewed the user's chat messages up to chat,
+// past exam answers up to attempt and appeals of their marking up to appeal.
+// It never goes back.
+func (u *UserStore) MemoryRead(ctx context.Context, chat, attempt, appeal int64) error {
+	_, err := u.db.Exec(ctx, `INSERT INTO memory_state (user_id, chat_seen, attempt_seen, appeal_seen, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
 		ON CONFLICT (user_id) DO UPDATE SET chat_seen = MAX(memory_state.chat_seen, excluded.chat_seen),
-			attempt_seen = MAX(memory_state.attempt_seen, excluded.attempt_seen), updated_at = excluded.updated_at
-		WHERE user_id = ?1`, chat, attempt, now())
+			attempt_seen = MAX(memory_state.attempt_seen, excluded.attempt_seen),
+			appeal_seen = MAX(memory_state.appeal_seen, excluded.appeal_seen), updated_at = excluded.updated_at
+		WHERE user_id = ?1`, chat, attempt, appeal, now())
 	return err
 }
 
@@ -331,8 +336,8 @@ func (u *UserStore) MemoryAttempts(ctx context.Context, after int64, limit int) 
 }
 
 // MemoryDue is a user with something for the AI keeping the memory to read:
-// chat messages of a conversation that ended (Chat), past exam answers no
-// more are being added to (Exam).
+// chat messages of a conversation that ended (Chat), past exam answers or
+// accepted appeals of their marking no more are being added to (Exam).
 type MemoryDue struct {
 	UserID     int64
 	Chat, Exam bool
@@ -340,15 +345,17 @@ type MemoryDue struct {
 
 // DueMemories lists the users whose memory the AI keeps and who have
 // something it has not read, all of which is over: chat messages, the last of
-// them before chatQuiet, or past exam answers, the last before examQuiet.
-// Times are Unix milliseconds.
+// them before chatQuiet, or past exam answers and accepted appeals of their
+// marking, the last of either before examQuiet. Times are Unix milliseconds.
 func (s *Store) DueMemories(ctx context.Context, chatQuiet, examQuiet int64) ([]MemoryDue, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, chat, exam FROM (
 			SELECT u.id,
 				EXISTS (SELECT 1 FROM chat_messages c WHERE c.user_id = u.id AND c.id > COALESCE(st.chat_seen, 0) AND c.role = 'assistant')
 					AND (SELECT MAX(created_at) FROM chat_messages c WHERE c.user_id = u.id) < ?1 AS chat,
-				EXISTS (SELECT 1 FROM past_attempts a WHERE a.user_id = u.id AND a.id > COALESCE(st.attempt_seen, 0))
-					AND (SELECT MAX(created_at) FROM past_attempts a WHERE a.user_id = u.id) < ?2 AS exam
+				(EXISTS (SELECT 1 FROM past_attempts a WHERE a.user_id = u.id AND a.id > COALESCE(st.attempt_seen, 0))
+					OR EXISTS (SELECT 1 FROM past_appeals p WHERE p.user_id = u.id AND p.id > COALESCE(st.appeal_seen, 0) AND p.outcome = 'accepted'))
+					AND MAX(COALESCE((SELECT MAX(created_at) FROM past_attempts a WHERE a.user_id = u.id), 0),
+						COALESCE((SELECT MAX(created_at) FROM past_appeals p WHERE p.user_id = u.id), 0)) < ?2 AS exam
 			FROM users u LEFT JOIN memory_state st ON st.user_id = u.id
 			WHERE COALESCE(st.auto, 1) = 1)
 		WHERE chat OR exam ORDER BY id`, chatQuiet, examQuiet)

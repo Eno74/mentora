@@ -324,3 +324,18 @@ func citedRefs(text string, given []store.ChatRef) []store.ChatRef {
 	}
 	return out
 }
+
+// namedCitations writes the marks in text that cite excerpts given to the
+// model as the student reads them, "(자료명 p.3)"; a mark of nothing given
+// goes.
+func namedCitations(text string, given []store.ChatRef) string {
+	return refCitation.ReplaceAllStringFunc(text, func(mark string) string {
+		for _, r := range citedRefs(mark, given) {
+			if r.Page == 0 {
+				return "(" + r.Name + ")"
+			}
+			return fmt.Sprintf("(%s p.%d)", r.Name, r.Page)
+		}
+		return ""
+	})
+}
