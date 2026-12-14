@@ -96,6 +96,38 @@ describe('highlight', () => {
     const html = render('지구는 ==구형==이다. a == b, `==x==`');
     expect(html).toContain('지구는 <mark>구형</mark>이다. a == b, <code>==x==</code>');
   });
+
+  it('leaves comparisons as text', () => {
+    for (const text of [
+      'pid == 0이면 자신과 같은 그룹의 모든 프로세스, pid == -1이면 모든 프로세스',
+      'pid==0이면 같은 그룹, pid==-1이면 모두',
+      'a == b',
+      'x !== y 이고 a === b',
+      'a <= b == c, d >= e',
+      'x ==> y ==> z',
+    ]) {
+      const html = render(text);
+      expect(html, text).not.toContain('<mark>');
+      expect(html, text).toContain(text.replaceAll('>', '&gt;').replaceAll('<', '&lt;'));
+    }
+  });
+
+  it('marks a highlight around other marks and next to Korean', () => {
+    expect(render('==중요== 개념')).toContain('<mark>중요</mark> 개념');
+    expect(render('==**굵게**== 쓴다')).toContain('<mark><strong>굵게</strong></mark> 쓴다');
+    expect(render('**==굵게==**')).toContain('<strong><mark>굵게</mark></strong>');
+    expect(render('이 ==단어==다')).toContain('이 <mark>단어</mark>다');
+    expect(render('pid == 0이면 ==중요==')).toContain('pid == 0이면 <mark>중요</mark>');
+  });
+
+  it('keeps a highlight on one line and leaves code and formulas alone', () => {
+    expect(render('==첫 줄\n둘째 줄==')).not.toContain('<mark>');
+    const html = render('`a ==b== c` 와 $x ==y== z$ 와 ==참==\n\n```\nif (a ==b==) {}\n```');
+    expect(html).toContain('<code>a ==b== c</code>');
+    expect(html).toContain('<mark>참</mark>');
+    expect(html.match(/<mark>/g)).toHaveLength(1);
+    expect(html).toContain('if (a ==b==) {}');
+  });
 });
 
 describe('Notes of a lecture', () => {
