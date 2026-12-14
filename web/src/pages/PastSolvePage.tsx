@@ -276,7 +276,7 @@ function ResultPanel({ question, attempt }: { question: PastSolveQuestion; attem
       {attempt.feedback && (
         <div className="past-answer">
           <p className="past-answer-label">피드백</p>
-          <Notes markdown={attempt.feedback} />
+          <Notes markdown={attempt.feedback} lines />
         </div>
       )}
       {attempt.appeals.map((appeal) => (
@@ -306,7 +306,7 @@ function AppealRecord({ appeal }: { appeal: PastAppeal }) {
         </span>
       </p>
       {appeal.reason && <p className="past-appeal-reason">내 이의: {appeal.reason}</p>}
-      <Notes markdown={appeal.reply} />
+      <Notes markdown={appeal.reply} lines />
       {appeal.answer_after && <p className="muted past-appeal-fixed">모범 답안을 고쳤습니다. 이전: {appeal.answer_before || '없음'}</p>}
       {appeal.refs.length > 0 && (
         <div className="actions past-refs past-appeal-refs">
