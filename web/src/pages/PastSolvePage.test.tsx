@@ -443,7 +443,7 @@ describe('a sitting', () => {
     ).toBeTruthy();
     const retried = screen.getByRole('button', { name: '2번째 문항 · 정답 · 2번째 시도에 정답' });
     expect(retried.className).toBe('past-pill past-pill-correct past-pill-retry');
-    expect(retried.textContent).toBe('2↻');
+    expect(retried.textContent).toBe('2');
     expect(screen.getByRole('button', { name: '1번째 문항 · 정답' }).className).toBe('past-pill past-pill-correct');
     fireEvent.click(retried);
     expect(await screen.findByText('↻ 2번째 시도에 정답')).toBeTruthy();
@@ -462,7 +462,30 @@ describe('a sitting', () => {
     const pill = screen.getByRole('button', { name: '1번째 문항 · 정답 · 이의 인정' });
     expect(pill.className).toBe('past-pill past-pill-correct past-pill-appeal');
     fireEvent.click(pill);
-    expect(await screen.findByText('이의 인정')).toBeTruthy();
+    expect(await screen.findByText('이의 인정', { selector: '.badge' })).toBeTruthy();
+  });
+
+  it('puts the number boxes in runs of ten, and a box still goes to its own question', async () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      question({ id: i + 1, position: i + 1, number: String(i + 1), body: `${i + 1}번 문제 본문` }),
+    );
+    vi.spyOn(api, 'pastRun').mockResolvedValue(sitting(many));
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    const first = await screen.findByRole('group', { name: '1–10번' });
+    const second = screen.getByRole('group', { name: '11–12번' });
+    expect(
+      within(first)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    expect(
+      within(second)
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['11', '12']);
+    fireEvent.click(within(second).getByRole('button', { name: '11번째 문항' }));
+    expect(await screen.findByText('11번 문제 본문')).toBeTruthy();
+    expect(within(second).getByRole('button', { name: '11번째 문항' }).getAttribute('aria-current')).toBe('true');
   });
 
   it('lists apart, to go over, the questions got right only on a later try', async () => {

@@ -520,10 +520,13 @@ export function PastRunPage({
   );
 }
 
+/** Number boxes go in runs of this many, with a wider gap between runs and a line break only between them. */
+const PILL_GROUP = 10;
+
 /**
- * The questions of a sitting, one at a time, with their pills to move between them and, once every one is answered,
- * how it went. Where it is (`at`, `done`) and the answers being written (`drafts`) are its owner's: a tab of the study
- * screen keeps them while another tab is on screen. `beside`: the original is shown beside the questions.
+ * The questions of a sitting, one at a time, with their number boxes to move between them and, once every one is
+ * answered, how it went. Where it is (`at`, `done`) and the answers being written (`drafts`) are its owner's: a tab of
+ * the study screen keeps them while another tab is on screen. `beside`: the original is shown beside the questions.
  */
 export function Sitting({
   courseId,
@@ -589,34 +592,56 @@ export function Sitting({
           {correct > 0 &&
             ` · 첫 시도 정답 ${solved.first} · 재시도 정답 ${solved.retry}${solved.appeal > 0 ? ` · 이의 인정 ${solved.appeal}` : ''}`}
         </span>
+        {correct > 0 && (
+          // What the number boxes below mean; the counts above and each box's label already say it in words.
+          <span className="past-key" aria-hidden="true">
+            <span>
+              <span className="past-key-box past-key-first" />첫 정답
+            </span>
+            <span>
+              <span className="past-key-box" />
+              재시도
+            </span>
+            {solved.appeal > 0 && (
+              <span>
+                <span className="past-key-box past-key-appeal" />
+                이의 인정
+              </span>
+            )}
+          </span>
+        )}
         <progress value={last.size} max={questions.length} />
       </div>
       <nav className="past-pills" aria-label="문항 이동">
-        {questions.map((q, i) => {
-          const answer = last.get(q.id);
-          const how =
-            answer?.solved === 'retry'
-              ? `${answer.tries}번째 시도에 정답`
-              : answer?.solved === 'appeal'
-                ? '이의 인정'
-                : '';
+        {Array.from({ length: Math.ceil(questions.length / PILL_GROUP) }, (_, g) => {
+          const from = g * PILL_GROUP;
+          const group = questions.slice(from, from + PILL_GROUP);
           return (
-            <button
-              key={q.id}
-              type="button"
-              className={`past-pill${answer ? ` past-pill-${answer.result}` : ''}${answer?.solved === 'retry' || answer?.solved === 'appeal' ? ` past-pill-${answer.solved}` : ''}`}
-              aria-current={!done && i === at ? 'true' : undefined}
-              aria-label={`${i + 1}번째 문항${answer ? ` · ${resultText(answer.result)}` : ''}${how ? ` · ${how}` : ''}`}
-              title={how || undefined}
-              onClick={() => go(i)}
-            >
-              {i + 1}
-              {answer?.solved === 'retry' && (
-                <span className="past-pill-mark" aria-hidden="true">
-                  ↻
-                </span>
-              )}
-            </button>
+            <fieldset key={from} className="past-pill-group" aria-label={`${from + 1}–${from + group.length}번`}>
+              {group.map((q, j) => {
+                const i = from + j;
+                const answer = last.get(q.id);
+                const how =
+                  answer?.solved === 'retry'
+                    ? `${answer.tries}번째 시도에 정답`
+                    : answer?.solved === 'appeal'
+                      ? '이의 인정'
+                      : '';
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    className={`past-pill${answer ? ` past-pill-${answer.result}` : ''}${answer?.solved === 'retry' || answer?.solved === 'appeal' ? ` past-pill-${answer.solved}` : ''}`}
+                    aria-current={!done && i === at ? 'true' : undefined}
+                    aria-label={`${i + 1}번째 문항${answer ? ` · ${resultText(answer.result)}` : ''}${how ? ` · ${how}` : ''}`}
+                    title={how || undefined}
+                    onClick={() => go(i)}
+                  >
+                    {i + 1}
+                  </button>
+                );
+              })}
+            </fieldset>
           );
         })}
       </nav>
