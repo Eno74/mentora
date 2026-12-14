@@ -169,6 +169,40 @@ describe('Notes of a lecture', () => {
   });
 });
 
+describe('Notes written line by line', () => {
+  const lines = (markdown: string) => renderToStaticMarkup(<Notes markdown={markdown} lines />);
+
+  it('shows each line of a model answer on a line of its own', () => {
+    // A program's output and the answers of several blanks, as a marking stores them: single line breaks.
+    expect(lines('child 1\nparent 1  \nparent 2')).toContain('<p>child 1<br/>\nparent 1<br/>\nparent 2</p>');
+    expect(lines('(A) fork()\n(B) **wait**(NULL)\n`exit(0)`')).toContain(
+      '<p>(A) fork()<br/>\n(B) <strong>wait</strong>(NULL)<br/>\n<code>exit(0)</code></p>',
+    );
+  });
+
+  it('keeps lists, code blocks and paragraphs as Markdown makes them', () => {
+    const html = lines(
+      '순서:\n1. fork\n2. exec\n\n- 부모\n- 자식\n\n```c\nint a;\n\nint b;\n```\n\n둘째 문단 ==강조==\n끝',
+    );
+    expect(html).toContain('<p>순서:</p>\n<ol>\n<li>fork</li>\n<li>exec</li>\n</ol>');
+    expect(html).toContain('<ul>\n<li>부모</li>\n<li>자식</li>\n</ul>');
+    expect(html).toContain('int a;\n\nint b;\n');
+    expect(html).toContain('<p>둘째 문단 <mark>강조</mark><br/>\n끝</p>');
+  });
+
+  it('shows the lines of a past exam question, and leaves a chat answer and a lecture note to Markdown', () => {
+    const question = renderToStaticMarkup(
+      <Notes markdown={'다음을 채우시오.\n⟦(A)⟧ 값\n⟦(B)⟧ 값'} figure={() => null} />,
+    );
+    expect(question.match(/<br\/>/g)).toHaveLength(2);
+    expect(question.match(/past-blank/g)).toHaveLength(2);
+    expect(render('첫 줄\n둘째 줄')).toContain('<p>첫 줄\n둘째 줄</p>');
+    expect(renderToStaticMarkup(<Notes markdown={'첫 줄\n둘째 줄'} onPage={() => {}} />)).toContain(
+      '<p>첫 줄\n둘째 줄</p>',
+    );
+  });
+});
+
 describe('Notes ranges', () => {
   it('keeps a range written with single tildes as text', () => {
     const html = render('24시간 %H (00~23)와 12시간 %I (01~12), ~~지움~~');

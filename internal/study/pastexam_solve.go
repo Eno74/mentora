@@ -66,6 +66,7 @@ The task gives the question, the answer and the explanation the exam itself give
 - Write in Korean, whatever the language of the question, the exam or the materials: the student reads Korean. A technical term goes in Korean with the English in parentheses the first time (교착 상태(deadlock)); code, identifiers, commands and a program's output stay exactly as they are.
 - feedback: for the student, in at most six sentences: what is right, what is wrong or missing, and why the answer is what it is. For a program, follow it line by line as far as needed. Markdown; formulas between $ signs. No HTML, no images.
 - model_answer: the answer the student should have given, as short as the question allows. The exam's own, as it is, when it gives one; else the one you worked out, in Korean as above (an answer that is itself a word of the question's language, a value, code or an output stays as it is).
+- Both are shown as Markdown in which every line break shows: put each step, each blank's answer and each line of a program's output on a line of its own, write several points as a numbered or bulleted list, and put code in a fenced code block.
 
 ` + memoryRule + ` Use it only in the feedback: name a mistake they keep making when this is one, explain the way they like explanations, at their level. It never changes the result or the score.`,
 	Result: agent.Schema{

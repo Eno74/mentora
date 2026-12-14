@@ -154,6 +154,30 @@ export function remarkBreakTags() {
   return (tree: MdNode) => visit(tree);
 }
 
+/**
+ * Shows every line of a paragraph on a line of its own. Markdown joins the lines of a paragraph with a space, but a
+ * model answer, a marking's feedback and a past exam question are written line by line: a program's output, the
+ * answers of several blanks, the steps of a working. Code and formulas keep their own lines anyway.
+ */
+export function remarkLineBreaks() {
+  const visit = (node: MdNode) => {
+    if (!node.children) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.type !== 'text' || !child.value?.includes('\n')) {
+        visit(child);
+        return [child];
+      }
+      return child.value
+        .split(/[ \t]*\r?\n[ \t]*/)
+        .flatMap((line, i): MdNode[] => [
+          ...(i > 0 ? [{ type: 'break' }] : []),
+          ...(line ? [{ type: 'text', value: line }] : []),
+        ]);
+    });
+  };
+  return (tree: MdNode) => visit(tree);
+}
+
 /** A page chip of a lecture note written by sections: [p.N], [p.N–M], or several in one, [p.N, p.M–K]. */
 const pageChip = /\[p\.\s?\d+(?:\s?[–-]\s?\d+)?(?:\s?,\s?p\.\s?\d+(?:\s?[–-]\s?\d+)?)*\]/g;
 const chipRef = /(\d+)(?:\s?[–-]\s?(\d+))?/g;
@@ -451,8 +475,9 @@ const lecture: Components = {
 /** GFM, with strikethrough only between double tildes: notes write ranges as 00~23. */
 const gfm: [typeof remarkGfm, { singleTilde: boolean }] = [remarkGfm, { singleTilde: false }];
 const plainPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags];
+const linePlugins = [...plainPlugins, remarkLineBreaks];
 const lecturePlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkNoteMarks];
-const pastPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkPastMarks];
+const pastPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkPastMarks, remarkLineBreaks];
 
 /**
  * Renders notes written by a model as Markdown (GitHub's: tables, task lists, strikethrough), with formulas between
@@ -460,6 +485,8 @@ const pastPlugins = [gfm, remarkMath, remarkHighlight, remarkBreakTags, remarkPa
  * `onPage` they are a lecture note: its page chips open the page of the original (onPage) and its answers are folded.
  *
  * With `figure` they are a past exam question: ⟦그림 N⟧ shows `figure(N)` there and ⟦(A)⟧ a blank box, in code too.
+ * A past exam question, and with `lines` any text, shows each line of a paragraph on a line of its own; a chat answer
+ * and a lecture note keep Markdown's way of joining them.
  *
  * The text is untrusted. It is turned into React elements, never into an HTML string: tags written in
  * the notes show up as the characters they are. Images are not loaded at all, because an image address
@@ -469,14 +496,16 @@ export function Notes({
   markdown,
   onPage,
   figure,
+  lines = false,
 }: {
   markdown: string;
   onPage?: (page: number) => void;
   figure?: (n: number) => ReactNode;
+  lines?: boolean;
 }) {
   const notes = (
     <Markdown
-      remarkPlugins={onPage ? lecturePlugins : figure ? pastPlugins : plainPlugins}
+      remarkPlugins={onPage ? lecturePlugins : figure ? pastPlugins : lines ? linePlugins : plainPlugins}
       urlTransform={safeUrl}
       components={onPage ? lecture : figure ? past : base}
     >

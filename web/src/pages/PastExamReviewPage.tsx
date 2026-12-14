@@ -428,7 +428,7 @@ export function AnswerBlock({ question, predicted = false }: { question: PastQue
       {question.has_answer ? (
         <>
           <p className="past-answer-label">{predicted ? '모범 답안' : '정답'}</p>
-          <Notes markdown={choice(question.answer)} />
+          <Notes markdown={choice(question.answer)} lines />
         </>
       ) : (
         question.est_answer && (
@@ -436,14 +436,14 @@ export function AnswerBlock({ question, predicted = false }: { question: PastQue
             <p className="past-answer-label">
               모범 답안 <span className="badge badge-warn">추정</span>
             </p>
-            <Notes markdown={question.est_answer} />
+            <Notes markdown={question.est_answer} lines />
           </>
         )
       )}
       {question.explanation && (
         <>
           <p className="past-answer-label">해설</p>
-          <Notes markdown={question.explanation} />
+          <Notes markdown={question.explanation} lines />
         </>
       )}
     </div>

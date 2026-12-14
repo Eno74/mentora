@@ -276,7 +276,7 @@ function ResultPanel({ question, attempt }: { question: PastSolveQuestion; attem
       {attempt.feedback && (
         <div className="past-answer">
           <p className="past-answer-label">피드백</p>
-          <Notes markdown={attempt.feedback} />
+          <Notes markdown={attempt.feedback} lines />
         </div>
       )}
       {attempt.appeals.map((appeal) => (
