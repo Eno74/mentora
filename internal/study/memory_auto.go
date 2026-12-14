@@ -70,7 +70,7 @@ What the memory holds:
 How to change it:
 - Keep only what will still hold and help in later sessions. A question asked once is not a preference; what the material says is not a memory; no guesses about the student's character.
 - One memory a concept: when the evidence shows more about a concept that has a memory, update that memory (its level, its text); never add a second one.
-- A wrong or partly right past exam answer makes its concept at least "confused"; a right answer may raise a concept that was "confused" or "unknown"; a concept the student explains correctly in a conversation is "known".
+- A wrong or partly right past exam answer makes its concept at least "confused"; a right answer may raise a concept that was "confused" or "unknown", but one right only on a later try, after wrong answers to the same question, leaves it "confused" (it is evidence of confusion, not of knowing it); a concept the student explains correctly in a conversation is "known".
 - Delete a memory only when the evidence shows it is wrong or no longer holds, or when the student asks to forget it.
 - Never change or delete a memory marked locked, even when the student asks: leave it. A memory marked off was turned off by the student: do not add it again.
 - text: Korean, one sentence of at most 150 characters about the student ("…을 …와 헷갈려 함", "코드 예시로 설명해 주는 것을 좋아함"). concept: the concept's name as the material writes it, at most 40 characters; "" for the other kinds. level: only for a concept, else "".
@@ -241,6 +241,19 @@ func (s *Service) ReviewMemory(ctx context.Context, us *store.UserStore, chat, e
 			prefer = append([]string{p.Provider}, prefer...)
 			r := read(e.CourseID)
 			r.attempts = append(r.attempts, memoryAttempt{PastAttempt: a, question: q, exam: e, appeal: &p})
+		}
+		// Whether a right answer came only after wrong ones.
+		for _, r := range reads {
+			list := make([]store.PastAttempt, len(r.attempts))
+			for i := range r.attempts {
+				list[i] = r.attempts[i].PastAttempt
+			}
+			if err := withRecord(ctx, us, list); err != nil {
+				return nil, usage, err
+			}
+			for i := range list {
+				r.attempts[i].PastAttempt = list[i]
+			}
 		}
 	}
 	// What was read is not read again, whatever comes of it: a failing key
@@ -491,6 +504,9 @@ func attemptEvidence(a memoryAttempt) (string, store.MemoryRef) {
 		fmt.Fprintf(&b, "first marked %s, %d/100; the student appealed the marking (%s) and a model marked it again:\n", p.BeforeResult, p.BeforeScore, firstRunes(orNone(p.Reason), memoryNoteChars))
 	}
 	fmt.Fprintf(&b, "marked %s: %s, %d/100\n", gradedBy[a.GradedBy], a.Result, a.Score)
+	if a.Solved == "retry" {
+		fmt.Fprintf(&b, "right only on try %d, after answers to this question that were wrong or partly right\n", a.Tries)
+	}
 	if a.Feedback != "" {
 		fmt.Fprintf(&b, "feedback: %s\n", firstRunes(a.Feedback, memoryNoteChars))
 	}

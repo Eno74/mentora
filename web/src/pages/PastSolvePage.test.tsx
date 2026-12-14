@@ -14,7 +14,7 @@ import type {
   StoredKey,
 } from '../lib/model.ts';
 import { PastExamSection, pastUploads } from './PastExams.tsx';
-import { PastRunPage } from './PastSolvePage.tsx';
+import { PastRunPage, PastWrongPage } from './PastSolvePage.tsx';
 
 const providers = [{ name: 'deepseek', label: 'DeepSeek' }];
 const key: StoredKey = {
@@ -76,6 +76,8 @@ function attempt(over: Partial<PastAttempt>): PastAttempt {
     output_tokens: 0,
     created_at: 0,
     appeals: [],
+    solved: 'first',
+    tries: 1,
     ...over,
   };
 }

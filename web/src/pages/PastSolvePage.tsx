@@ -249,6 +249,20 @@ function ResultPanel({ question, attempt }: { question: PastSolveQuestion; attem
     <div className={`past-result past-result-${attempt.result}`}>
       <p className="past-result-head">
         <span className={`badge ${resultClass[attempt.result]}`}>{resultText(attempt.result)}</span>{' '}
+        {attempt.solved === 'retry' && (
+          <>
+            <span className="badge badge-warn" title="앞서 틀렸거나 부분 정답이었던 문항을 다시 풀어 맞혔습니다">
+              ↻ {attempt.tries}번째 시도에 정답
+            </span>{' '}
+          </>
+        )}
+        {attempt.solved === 'appeal' && (
+          <>
+            <span className="badge badge-ok" title="이의 제기로 정답이 됐습니다">
+              이의 인정
+            </span>{' '}
+          </>
+        )}
         {attempt.estimated && (
           <span className="badge badge-warn" title="자료에 정답이 없어 AI가 수업자료를 참고해 쓴 답으로 채점했습니다">
             추정
@@ -548,6 +562,8 @@ export function Sitting({
   const last = new Map<number, PastAttempt>();
   for (const a of [...attempts].sort((x, y) => x.id - y.id)) last.set(a.question_id, a);
   const correct = [...last.values()].filter((a) => a.result === 'correct').length;
+  const solved = { first: 0, retry: 0, appeal: 0 };
+  for (const a of last.values()) if (a.solved !== '') solved[a.solved]++;
   const question = questions[Math.min(at, questions.length - 1)];
   if (question === undefined) {
     return (
@@ -566,22 +582,36 @@ export function Sitting({
       <div className="past-progress">
         <span>
           {last.size} / {questions.length}문항 풂 · {accuracyText(correct, last.size)}
+          {correct > 0 &&
+            ` · 첫 시도 정답 ${solved.first} · 재시도 정답 ${solved.retry}${solved.appeal > 0 ? ` · 이의 인정 ${solved.appeal}` : ''}`}
         </span>
         <progress value={last.size} max={questions.length} />
       </div>
       <nav className="past-pills" aria-label="문항 이동">
         {questions.map((q, i) => {
-          const result = last.get(q.id)?.result;
+          const answer = last.get(q.id);
+          const how =
+            answer?.solved === 'retry'
+              ? `${answer.tries}번째 시도에 정답`
+              : answer?.solved === 'appeal'
+                ? '이의 인정'
+                : '';
           return (
             <button
               key={q.id}
               type="button"
-              className={`past-pill${result ? ` past-pill-${result}` : ''}`}
+              className={`past-pill${answer ? ` past-pill-${answer.result}` : ''}${answer?.solved === 'retry' || answer?.solved === 'appeal' ? ` past-pill-${answer.solved}` : ''}`}
               aria-current={!done && i === at ? 'true' : undefined}
-              aria-label={`${i + 1}번째 문항${result ? ` · ${resultText(result)}` : ''}`}
+              aria-label={`${i + 1}번째 문항${answer ? ` · ${resultText(answer.result)}` : ''}${how ? ` · ${how}` : ''}`}
+              title={how || undefined}
               onClick={() => go(i)}
             >
               {i + 1}
+              {answer?.solved === 'retry' && (
+                <span className="past-pill-mark" aria-hidden="true">
+                  ↻
+                </span>
+              )}
             </button>
           );
         })}
@@ -916,15 +946,15 @@ function QuestionCard({
 /** The questions of the course last answered wrong or partly right, each with that answer, to read and to do again. */
 export function PastWrongPage({ id }: { id: number }) {
   const { course, error: courseError } = useCourseDetail(id);
-  const [items, setItems] = useState<PastWrongItem[] | null>(null);
+  const [lists, setLists] = useState<{ items: PastWrongItem[]; retried: PastWrongItem[] } | null>(null);
+  // The wrong ones, or those got right only on a later try, to go over.
+  const [retried, setRetried] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    api.pastWrong(id).then(
-      (out) => setItems(out.items),
-      (failure) => setError(problemText(failure)),
-    );
+    api.pastWrong(id).then(setLists, (failure) => setError(problemText(failure)));
   }, [id]);
+  const items = lists ? (retried ? lists.retried : lists.items) : null;
   if (!course) return <CourseLoading error={courseError} />;
   const again = async () => {
     setBusy(true);
@@ -943,14 +973,39 @@ export function PastWrongPage({ id }: { id: number }) {
         <a href={`#/courses/${id}/exam`}>← 시험 대비</a>
       </p>
       {error && <p className="error">{error}</p>}
-      {items === null && !error && <p className="muted">불러오는 중…</p>}
-      {items !== null && items.length === 0 && <p className="muted">마지막으로 푼 답이 틀린 문항이 없습니다.</p>}
-      {items !== null && items.length > 0 && (
+      {lists === null && !error && <p className="muted">불러오는 중…</p>}
+      {lists !== null && (
+        <div className="actions past-wrong-filter">
+          <button type="button" className="chip" aria-pressed={!retried} onClick={() => setRetried(false)}>
+            아직 틀린 문제 {lists.items.length}
+          </button>
+          <button
+            type="button"
+            className="chip"
+            aria-pressed={retried}
+            title="틀렸다가 다시 풀어 맞힌 문항: 복습용"
+            onClick={() => setRetried(true)}
+          >
+            ↻ 재시도로 맞힌 문제 {lists.retried.length}
+          </button>
+        </div>
+      )}
+      {items !== null && items.length === 0 && (
+        <p className="muted">
+          {retried ? '틀렸다가 다시 풀어 맞힌 문항이 없습니다.' : '마지막으로 푼 답이 틀린 문항이 없습니다.'}
+        </p>
+      )}
+      {items !== null && items.length > 0 && !retried && (
         <p className="past-stats">
           <span>마지막으로 푼 답이 틀렸거나 부분 정답인 문항 {items.length}개</span>
           <button type="button" className="button button-primary" disabled={busy} onClick={() => void again()}>
             {items.length}문항 다시 풀기
           </button>
+        </p>
+      )}
+      {items !== null && items.length > 0 && retried && (
+        <p className="past-stats">
+          <span>틀렸다가 다시 풀어 맞힌 문항 {items.length}개: 한 번 더 확인해 보세요</span>
         </p>
       )}
       {items?.map(({ question, attempt }) => (

@@ -6142,6 +6142,33 @@ details.past-original > summary {
   color: var(--danger);
 }
 
+/* Right only on a later try: orange ring and ↻; made right by an appeal: dashed accent ring. */
+.past-pill-retry {
+  position: relative;
+  border-color: var(--warn);
+}
+
+.past-pill-mark {
+  position: absolute;
+  top: -0.375rem;
+  right: -0.25rem;
+  min-width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 999px;
+  background: var(--warn);
+  color: var(--surface);
+  font-size: 0.625rem;
+  line-height: 0.875rem;
+}
+
+.past-pill-appeal {
+  border: 1px dashed var(--accent);
+}
+
+.past-wrong-filter {
+  margin: 0 0 0.75rem;
+}
+
 .past-pill[aria-current="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);

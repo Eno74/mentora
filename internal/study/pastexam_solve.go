@@ -267,7 +267,7 @@ func (s *Service) PastRunOf(ctx context.Context, us *store.UserStore, runID int6
 	if out.Attempts, err = us.PastAttempts(ctx, runID); err != nil {
 		return PastSitting{}, err
 	}
-	if err := withAppeals(ctx, us, out.Attempts); err != nil {
+	if err := withRecord(ctx, us, out.Attempts); err != nil {
 		return PastSitting{}, err
 	}
 	return out, nil
@@ -359,7 +359,11 @@ func (s *Service) AnswerPast(ctx context.Context, us *store.UserStore, questionI
 	if err != nil {
 		return fail(storeError(err))
 	}
-	return saved, q, nil
+	one := []store.PastAttempt{saved}
+	if err := withRecord(ctx, us, one); err != nil {
+		return fail(err)
+	}
+	return one[0], q, nil
 }
 
 // RemarkPast changes the mark of one of the user's answers to the student's
@@ -374,8 +378,60 @@ func (s *Service) RemarkPast(ctx context.Context, us *store.UserStore, attemptID
 		return a, storeError(err)
 	}
 	one := []store.PastAttempt{a}
-	err = withAppeals(ctx, us, one)
+	err = withRecord(ctx, us, one)
 	return one[0], err
+}
+
+// withRecord fills in what the user's answers are read with: their appeals,
+// and how each stands among the answers given to its question.
+func withRecord(ctx context.Context, us *store.UserStore, attempts []store.PastAttempt) error {
+	ids := make([]int64, len(attempts))
+	questions := make([]int64, len(attempts))
+	for i, a := range attempts {
+		ids[i], questions[i] = a.ID, a.QuestionID
+	}
+	appeals, err := us.PastAppeals(ctx, ids)
+	if err != nil {
+		return err
+	}
+	tries, err := us.PastTries(ctx, questions)
+	if err != nil {
+		return err
+	}
+	for i := range attempts {
+		a := &attempts[i]
+		a.Appeals = appeals[a.ID]
+		a.Solved, a.Tries = pastSolved(*a, tries[a.QuestionID])
+	}
+	return nil
+}
+
+// pastSolved says how a right answer stands among the answers given to its
+// question (tries, in the order they were given): made right by an appeal
+// ("appeal"); right at the first try, no answer before it being anything but
+// right ("first"); or right after answers that were not ("retry"), on the
+// try that first got it right after the last of those, counted from 1. An
+// answer that is not right is "", with its own try.
+func pastSolved(a store.PastAttempt, tries []store.PastTry) (string, int) {
+	own, lastMissed := len(tries)+1, 0
+	for i, t := range tries {
+		if t.ID == a.ID {
+			own = i + 1
+			break
+		}
+		if t.Result != "correct" {
+			lastMissed = i + 1
+		}
+	}
+	switch {
+	case a.Result != "correct":
+		return "", own
+	case a.GradedBy == "model" && slices.ContainsFunc(a.Appeals, func(p store.PastAppeal) bool { return p.Outcome == "accepted" && p.AfterResult == "correct" }):
+		return "appeal", own
+	case lastMissed == 0:
+		return "first", 1
+	}
+	return "retry", lastMissed + 1
 }
 
 // markExact compares an answer with the question's own: right says whether
@@ -716,39 +772,46 @@ func (s *Service) PastRefs(ctx context.Context, us *store.UserStore, questionID 
 }
 
 // PastWrong is a question the student last answered wrong, or partly right,
-// with that answer.
+// or got right only after that, with that last answer.
 type PastWrong struct {
 	store.PastStanding
 	Attempt store.PastAttempt
 }
 
 // PastWrongOf lists the questions of the user's course whose last answer was
-// wrong or partly right, the newest exam first.
-func (s *Service) PastWrongOf(ctx context.Context, us *store.UserStore, courseID int64) ([]PastWrong, error) {
+// wrong or partly right (wrong), and those whose last answer is right after
+// answers that were not (retried, to go over again), the newest exam first.
+func (s *Service) PastWrongOf(ctx context.Context, us *store.UserStore, courseID int64) (wrong, retried []PastWrong, err error) {
 	if _, err := us.Course(ctx, courseID); err != nil {
-		return nil, storeError(err)
+		return nil, nil, storeError(err)
 	}
 	standings, err := us.PastStandings(ctx, courseID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	last, err := us.LastPastAttempts(ctx, courseID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []PastWrong{}
+	var answered []store.PastStanding
 	var attempts []store.PastAttempt
 	for _, st := range standings {
-		if st.Last == "wrong" || st.Last == "partial" {
-			out = append(out, PastWrong{PastStanding: st})
+		if st.Last != "" {
+			answered = append(answered, st)
 			attempts = append(attempts, last[st.ID])
 		}
 	}
-	if err := withAppeals(ctx, us, attempts); err != nil {
-		return nil, err
+	if err := withRecord(ctx, us, attempts); err != nil {
+		return nil, nil, err
 	}
-	for i := range out {
-		out[i].Attempt = attempts[i]
+	wrong, retried = []PastWrong{}, []PastWrong{}
+	for i, st := range answered {
+		switch a := attempts[i]; {
+		case a.Result != "correct":
+			wrong = append(wrong, PastWrong{st, a})
+		case a.Solved == "retry":
+			retried = append(retried, PastWrong{st, a})
+		}
 	}
-	return out, nil
+	return wrong, retried, nil
 }
