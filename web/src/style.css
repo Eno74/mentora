@@ -6125,6 +6125,11 @@ details.past-original > summary {
   background: var(--ok);
 }
 
+.past-key-retry {
+  border: 2px solid var(--warn);
+  background: var(--ok);
+}
+
 .past-key-appeal {
   border-style: dashed;
 }
@@ -6164,8 +6169,9 @@ details.past-original > summary {
   cursor: pointer;
 }
 
-/* Answered: filled with the result's colour. Right only on a later try: green border, empty inside;
-   made right by an appeal: the same, dashed. */
+/* Answered: filled with the result's colour. Right only on a later try: green fill with a yellow
+   border (partial is yellow fill, so the two stay apart); made right by an appeal: green border,
+   empty inside, dashed. */
 .past-pill.past-pill-correct {
   border-color: var(--ok);
   background: var(--ok);
@@ -6184,14 +6190,16 @@ details.past-original > summary {
   color: var(--pill-ink);
 }
 
-.past-pill.past-pill-retry,
-.past-pill.past-pill-appeal {
-  background: transparent;
-  color: var(--ok);
+.past-pill.past-pill-retry {
+  border: 2px solid var(--warn);
+  background: var(--ok);
+  color: var(--pill-ink);
 }
 
 .past-pill.past-pill-appeal {
   border-style: dashed;
+  background: transparent;
+  color: var(--ok);
 }
 
 .past-pill-correct {
@@ -6218,8 +6226,9 @@ details.past-original > summary {
 
 /* The current question: a thick blue ring outside the box, so it shows over any fill or border. */
 .past-pill[aria-current="true"] {
+  /* Offset clears the retry pill's yellow border so ring and border never touch. */
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .past-score {
