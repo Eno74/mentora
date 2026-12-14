@@ -599,8 +599,8 @@ export function Sitting({
               <span className="past-key-box past-key-first" />첫 정답
             </span>
             <span>
-              <span className="past-key-box" />
-              재시도
+              <span className="past-key-box past-key-retry" />
+              노란 테두리=재시도 정답
             </span>
             {solved.appeal > 0 && (
               <span>
