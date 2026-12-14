@@ -21,30 +21,117 @@ interface MdNode {
   data?: { hName?: string; hProperties?: Record<string, unknown> };
 }
 
-const highlight = /==([^=\n]+)==/g;
+/** A piece of a node's children while its highlights are found: a node kept whole, text, or a `==` sign. */
+type HighlightPiece =
+  | { node: MdNode }
+  | { text: string }
+  | { sign: true; line: number; open: boolean; close: boolean; pair?: boolean };
+
+// Signs that make `==` part of an operator (`!==`, `<=`, `==>`, `===`) rather than a highlight.
+const OPERATOR = /[=!<>]/;
+const SPACE = /\s/;
+// A letter or digit of code just outside a sign: `pid==0` is a comparison, not the start of a highlight.
+const WORD = /[A-Za-z0-9_]/;
+
+/** The character next to a child on one side: its own text's, or a stand-in for any other node ('' at the edge). */
+function edgeChar(child: MdNode | undefined, last: boolean): string {
+  if (child === undefined) return '';
+  if (child.type === 'break') return '\n';
+  if (child.type !== 'text') return '\u0001';
+  return (last ? child.value?.at(-1) : child.value?.[0]) ?? '';
+}
+
+/** Whether a node's text runs over more than one line (bold written over a line break). */
+function spansLines(node: MdNode): boolean {
+  return node.value?.includes('\n') === true || (node.children ?? []).some(spansLines);
+}
 
 /**
- * Turns `==text==` into a highlight (<mark>). In a lecture note it marks a real blank of the handout that was filled
- * in by guessing, which a reader must be able to tell from the handout's own text. Code keeps the characters.
+ * The highlights among the children of one node, or null when there is none. A sign opens when the next character is
+ * not a space and closes when the one before is not; neither side may be `=`, `!`, `<` or `>`; the text before an
+ * opening sign and after a closing one is not a letter or digit of code; a highlight ends on the line it starts.
+ */
+function withHighlights(children: MdNode[]): MdNode[] | null {
+  const pieces: HighlightPiece[] = [];
+  let line = 0;
+  children.forEach((child, i) => {
+    if (child.type === 'break') line++;
+    const value = child.type === 'text' ? child.value : undefined;
+    if (value === undefined || !value.includes('==')) {
+      pieces.push(value === undefined ? { node: child } : { text: value });
+      if (value?.includes('\n')) line += value.split('\n').length - 1;
+      else if (value === undefined && spansLines(child)) line++;
+      return;
+    }
+    let last = 0;
+    for (const run of value.matchAll(/=+|\n/g)) {
+      if (run[0] === '\n') {
+        line++;
+        continue;
+      }
+      if (run[0].length !== 2) continue;
+      const at = run.index;
+      const before = value[at - 1] ?? edgeChar(children[i - 1], true);
+      const after = value[at + 2] ?? edgeChar(children[i + 1], false);
+      if (OPERATOR.test(before) || OPERATOR.test(after)) continue;
+      const open = after !== '' && !SPACE.test(after) && !WORD.test(before);
+      const close = before !== '' && !SPACE.test(before) && !WORD.test(after);
+      if (!open && !close) continue;
+      if (at > last) pieces.push({ text: value.slice(last, at) });
+      pieces.push({ sign: true, line, open, close });
+      last = at + 2;
+    }
+    if (last < value.length) pieces.push({ text: value.slice(last) });
+  });
+
+  let opening: (HighlightPiece & { sign: true }) | null = null;
+  let found = false;
+  for (const piece of pieces) {
+    if (!('sign' in piece)) continue;
+    if (opening !== null && opening.line === piece.line && piece.close) {
+      opening.pair = true;
+      piece.pair = true;
+      opening = null;
+      found = true;
+    } else if (piece.open) {
+      opening = piece;
+    }
+  }
+  if (!found) return null;
+
+  const out: MdNode[] = [];
+  let into = out;
+  for (const piece of pieces) {
+    if ('node' in piece) {
+      into.push(piece.node);
+    } else if ('sign' in piece && piece.pair) {
+      if (into === out) {
+        const mark: MdNode = { type: 'highlight', data: { hName: 'mark' }, children: [] };
+        out.push(mark);
+        into = mark.children as MdNode[];
+      } else {
+        into = out;
+      }
+    } else {
+      const text = 'text' in piece ? piece.text : '==';
+      const prev = into.at(-1);
+      if (prev?.type === 'text') prev.value += text;
+      else into.push({ type: 'text', value: text });
+    }
+  }
+  return out;
+}
+
+/**
+ * Turns `==text==` into a highlight (<mark>), as Obsidian reads it, so that a comparison (`pid == 0`, `a <= b`,
+ * `x !== y`) stays text. In a lecture note it marks a real blank of the handout that was filled in by guessing, which
+ * a reader must be able to tell from the handout's own text. Code and formulas keep the characters.
  */
 export function remarkHighlight() {
   const visit = (node: MdNode) => {
     if (!node.children) return;
-    node.children = node.children.flatMap((child): MdNode[] => {
-      if (child.type !== 'text' || !child.value?.includes('==')) {
-        visit(child);
-        return [child];
-      }
-      const out: MdNode[] = [];
-      let last = 0;
-      for (const match of child.value.matchAll(highlight)) {
-        if (match.index > last) out.push({ type: 'text', value: child.value.slice(last, match.index) });
-        out.push({ type: 'highlight', data: { hName: 'mark' }, children: [{ type: 'text', value: match[1] }] });
-        last = match.index + match[0].length;
-      }
-      if (last < child.value.length) out.push({ type: 'text', value: child.value.slice(last) });
-      return out;
-    });
+    for (const child of node.children) visit(child);
+    node.children = withHighlights(node.children) ?? node.children;
   };
   return (tree: MdNode) => visit(tree);
 }
