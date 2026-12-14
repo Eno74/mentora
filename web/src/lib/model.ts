@@ -1350,6 +1350,12 @@ export interface PastAttempt {
   created_at: number;
   /** The student's appeals of its marking ("이의 제기"), the oldest first. */
   appeals: PastAppeal[];
+  /**
+   * How a right answer was got, over every answer to its question: at the first try, on try `tries` after answers
+   * that were not right, or made right by an appeal; '' when it is not right.
+   */
+  solved: '' | 'first' | 'retry' | 'appeal';
+  tries: number;
 }
 
 /** An appeal of a marking: what the student wrote, and what a model made of it. */

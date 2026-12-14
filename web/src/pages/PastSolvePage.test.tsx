@@ -14,7 +14,7 @@ import type {
   StoredKey,
 } from '../lib/model.ts';
 import { PastExamSection, pastUploads } from './PastExams.tsx';
-import { PastRunPage } from './PastSolvePage.tsx';
+import { PastRunPage, PastWrongPage } from './PastSolvePage.tsx';
 
 const providers = [{ name: 'deepseek', label: 'DeepSeek' }];
 const key: StoredKey = {
@@ -76,6 +76,8 @@ function attempt(over: Partial<PastAttempt>): PastAttempt {
     output_tokens: 0,
     created_at: 0,
     appeals: [],
+    solved: 'first',
+    tries: 1,
     ...over,
   };
 }
@@ -268,7 +270,13 @@ describe('a sitting', () => {
   });
 
   it('appeals a marking: a reason (or none), the button off while the model looks again, then the record with the score before', async () => {
-    const essay = question({ kind: 'essay', body: '문맥 교환을 설명하시오.', choices: [], instant: false, has_answer: true });
+    const essay = question({
+      kind: 'essay',
+      body: '문맥 교환을 설명하시오.',
+      choices: [],
+      instant: false,
+      has_answer: true,
+    });
     const marked = attempt({
       answer: '레지스터를 저장하고 다음 것을 불러온다.',
       result: 'partial',
@@ -289,7 +297,9 @@ describe('a sitting', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^1번째 문항/ }));
     const button = await screen.findByRole<HTMLButtonElement>('button', { name: '이의 제기' });
     expect(button.title).toMatch(/점수를 고치거나, 그대로 두면 근거를 보여 줍니다/);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '내 답이 맞음' }).title).toMatch(/AI에게 묻지 않고 바로/);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '내 답이 맞음' }).title).toMatch(
+      /AI에게 묻지 않고 바로/,
+    );
     fireEvent.click(button);
     const reason = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '이의 내용 (비워도 됨)' });
     expect(reason.rows).toBe(4);
@@ -402,6 +412,75 @@ describe('a sitting', () => {
     fireEvent.click(screen.getByRole('button', { name: '보내기' }));
     expect(appeal).toHaveBeenCalledWith(11, { reason: '', provider: 'deepseek' });
     expect(await screen.findByText(/이미 보고 있습니다/)).toBeTruthy();
+  });
+
+  it('tells a question got right on a later try from one right at once, on its pill, its card and the count', async () => {
+    const first = question({ revealed: true, answer: '1' });
+    const second = question({
+      id: 2,
+      position: 2,
+      number: '2',
+      kind: 'ox',
+      choices: [],
+      body: '참인가?',
+      revealed: true,
+      answer: 'O',
+    });
+    const third = question({ id: 3, position: 3, number: '3', kind: 'ox', choices: [], body: '거짓인가?' });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(
+      sitting(
+        [first, second, third],
+        [
+          attempt({}),
+          attempt({ id: 12, question_id: 2, answer: 'X', result: 'wrong', score: 0, solved: '', tries: 1 }),
+          attempt({ id: 13, question_id: 2, answer: 'O', solved: 'retry', tries: 2 }),
+        ],
+      ),
+    );
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    expect(
+      await screen.findByText(/2 \/ 3문항 풂 · 정답률 100% \(2\/2\) · 첫 시도 정답 1 · 재시도 정답 1$/),
+    ).toBeTruthy();
+    const retried = screen.getByRole('button', { name: '2번째 문항 · 정답 · 2번째 시도에 정답' });
+    expect(retried.className).toBe('past-pill past-pill-correct past-pill-retry');
+    expect(retried.textContent).toBe('2↻');
+    expect(screen.getByRole('button', { name: '1번째 문항 · 정답' }).className).toBe('past-pill past-pill-correct');
+    fireEvent.click(retried);
+    expect(await screen.findByText('↻ 2번째 시도에 정답')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '1번째 문항 · 정답' }));
+    await screen.findByText('다음 중 스케줄러는?');
+    expect(screen.queryByText(/번째 시도에 정답/)).toBeNull();
+  });
+
+  it('keeps an appeal apart from a retry', async () => {
+    const first = question({ revealed: true, answer: '1' });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(
+      sitting([first], [attempt({ graded_by: 'model', solved: 'appeal', tries: 2 })]),
+    );
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    expect(await screen.findByText(/첫 시도 정답 0 · 재시도 정답 0 · 이의 인정 1$/)).toBeTruthy();
+    const pill = screen.getByRole('button', { name: '1번째 문항 · 정답 · 이의 인정' });
+    expect(pill.className).toBe('past-pill past-pill-correct past-pill-appeal');
+    fireEvent.click(pill);
+    expect(await screen.findByText('이의 인정')).toBeTruthy();
+  });
+
+  it('lists apart, to go over, the questions got right only on a later try', async () => {
+    const wrong = question({ revealed: true, answer: '1', body: '아직 틀린 문제' });
+    const fixed = question({ id: 2, number: '2', revealed: true, answer: '1', body: '다시 풀어 맞힌 문제' });
+    vi.spyOn(api, 'pastWrong').mockResolvedValue({
+      items: [{ question: wrong, attempt: attempt({ answer: '2', result: 'wrong', score: 0, solved: '', tries: 2 }) }],
+      retried: [{ question: fixed, attempt: attempt({ id: 12, question_id: 2, solved: 'retry', tries: 3 }) }],
+    });
+    render(<PastWrongPage id={2} />);
+    expect(await screen.findByText('아직 틀린 문제')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1문항 다시 풀기' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '↻ 재시도로 맞힌 문제 1' }));
+    expect(await screen.findByText('다시 풀어 맞힌 문제')).toBeTruthy();
+    expect(screen.queryByText('아직 틀린 문제')).toBeNull();
+    expect(screen.getByText('↻ 3번째 시도에 정답')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /다시 풀기/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '↻ 재시도로 맞힌 문제 1' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('says why a marking by a model failed, in the words of the provider failure', async () => {

@@ -915,6 +915,42 @@ type PastAttempt struct {
 	// Appeals are the student's appeals of its marking, the oldest first,
 	// where it is read with them (PastAppeals); nil elsewhere.
 	Appeals []PastAppeal
+	// Solved and Tries say how it stands among the answers given to its
+	// question, where it is read with them (study's pastSolved): right at the
+	// first try ("first"), right on try Tries after answers that were not
+	// ("retry"), made right by an appeal ("appeal"); "" when it is not right.
+	Solved string
+	Tries  int
+}
+
+// PastTry is one answer given to a question: which, and how it is marked now.
+type PastTry struct {
+	ID     int64
+	Result string
+}
+
+// PastTries lists every answer given to the user's questions named, by
+// question, in the order they were given, whatever sitting it was in.
+func (u *UserStore) PastTries(ctx context.Context, questionIDs []int64) (map[int64][]PastTry, error) {
+	out := map[int64][]PastTry{}
+	if len(questionIDs) == 0 {
+		return out, nil
+	}
+	rows, err := u.db.Query(ctx, `SELECT id, question_id, result FROM past_attempts
+		WHERE user_id = ?1 AND question_id IN (SELECT value FROM json_each(?2)) ORDER BY id`, toJSON(questionIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t PastTry
+		var question int64
+		if err := rows.Scan(&t.ID, &question, &t.Result); err != nil {
+			return nil, err
+		}
+		out[question] = append(out[question], t)
+	}
+	return out, rows.Err()
 }
 
 const pastAttemptColumns = `id, run_id, question_id, answer, result, score, graded_by, estimated, feedback, model_answer, refs, provider, model, input_tokens, output_tokens, created_at`

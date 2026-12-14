@@ -260,8 +260,11 @@ func (s *Service) AppealPast(ctx context.Context, us *store.UserStore, attemptID
 			return fail(storeError(err))
 		}
 	}
-	a.Appeals = append(appeals[a.ID], appeal)
-	return a, q, nil
+	one := []store.PastAttempt{a}
+	if err := withRecord(ctx, us, one); err != nil {
+		return fail(err)
+	}
+	return one[0], q, nil
 }
 
 func orNone(s string) string {
@@ -269,20 +272,4 @@ func orNone(s string) string {
 		return "(nothing written)"
 	}
 	return s
-}
-
-// withAppeals fills in the appeals of the user's answers.
-func withAppeals(ctx context.Context, us *store.UserStore, attempts []store.PastAttempt) error {
-	ids := make([]int64, len(attempts))
-	for i, a := range attempts {
-		ids[i] = a.ID
-	}
-	appeals, err := us.PastAppeals(ctx, ids)
-	if err != nil {
-		return err
-	}
-	for i := range attempts {
-		attempts[i].Appeals = appeals[attempts[i].ID]
-	}
-	return nil
 }

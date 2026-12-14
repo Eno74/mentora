@@ -11,6 +11,41 @@ import (
 	"harness/internal/study/store"
 )
 
+// A right answer is right at the first try while no answer before it was
+// anything but right; else on the try that first got it right after the last
+// answer that was not; an appeal that made it right is apart from both.
+func TestPastSolved(t *testing.T) {
+	tries := func(results ...string) []store.PastTry {
+		out := make([]store.PastTry, len(results))
+		for i, r := range results {
+			out[i] = store.PastTry{ID: int64(i + 1), Result: r}
+		}
+		return out
+	}
+	accepted := []store.PastAppeal{{Outcome: "accepted", AfterResult: "correct"}}
+	for _, c := range []struct {
+		name    string
+		answer  store.PastAttempt
+		tries   []store.PastTry
+		solved  string
+		attempt int
+	}{
+		{"right at once", store.PastAttempt{ID: 1, Result: "correct"}, tries("correct"), "first", 1},
+		{"right again", store.PastAttempt{ID: 2, Result: "correct"}, tries("correct", "correct"), "first", 1},
+		{"right on the second try", store.PastAttempt{ID: 2, Result: "correct"}, tries("wrong", "correct"), "retry", 2},
+		{"still the second try", store.PastAttempt{ID: 3, Result: "correct"}, tries("partial", "correct", "correct"), "retry", 2},
+		{"wrong after right, then right", store.PastAttempt{ID: 3, Result: "correct"}, tries("correct", "wrong", "correct"), "retry", 3},
+		{"an earlier answer, before the misses after it", store.PastAttempt{ID: 1, Result: "correct"}, tries("correct", "wrong"), "first", 1},
+		{"not right", store.PastAttempt{ID: 2, Result: "partial"}, tries("wrong", "partial"), "", 2},
+		{"made right by an appeal", store.PastAttempt{ID: 2, Result: "correct", GradedBy: "model", Appeals: accepted}, tries("wrong", "correct"), "appeal", 2},
+		{"an appeal, then marked by the student", store.PastAttempt{ID: 1, Result: "correct", GradedBy: "self", Appeals: accepted}, tries("correct"), "first", 1},
+	} {
+		if solved, n := pastSolved(c.answer, c.tries); solved != c.solved || n != c.attempt {
+			t.Errorf("%s: %q on try %d, want %q on try %d", c.name, solved, n, c.solved, c.attempt)
+		}
+	}
+}
+
 // An answer is marked without a model only where it can be compared with the
 // exam's own: a choice by its number however it is written, true or false in
 // any of its spellings, a short answer without regard to case and spacing.

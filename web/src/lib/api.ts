@@ -550,7 +550,9 @@ export const api = {
    */
   appealPast: (attemptId: number, appeal: { reason: string; provider?: string }) =>
     json<{ attempt: PastAttempt; question: PastQuestion }>('POST', `/api/past-attempts/${attemptId}/appeals`, appeal),
-  pastWrong: (courseId: number) => send<{ items: PastWrongItem[] }>('GET', `/api/courses/${courseId}/past-wrong`),
+  /** The questions last answered wrong or partly right (items), and those right only after that (retried). */
+  pastWrong: (courseId: number) =>
+    send<{ items: PastWrongItem[]; retried: PastWrongItem[] }>('GET', `/api/courses/${courseId}/past-wrong`),
 
   tokens: () => send<WidgetToken[]>('GET', '/api/tokens'),
   createToken: (name: string) => json<WidgetToken>('POST', '/api/tokens', { name }),

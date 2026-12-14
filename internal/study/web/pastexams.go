@@ -219,11 +219,17 @@ type pastAttemptView struct {
 	CreatedAt    int64         `json:"created_at"`
 	// Appeals are the student's appeals of its marking, the oldest first.
 	Appeals []pastAppealView `json:"appeals"`
+	// Solved is how a right answer stands among the answers to its
+	// question: first (right at the first try), retry (right on try Tries
+	// after ones that were not), appeal (made right by an appeal); "" when
+	// it is not right.
+	Solved string `json:"solved"`
+	Tries  int    `json:"tries"`
 }
 
 func viewPastAttempt(a store.PastAttempt) pastAttemptView {
 	v := pastAttemptView{a.ID, a.RunID, a.QuestionID, a.Answer, a.Result, a.Score, a.GradedBy, a.Estimated, a.Feedback, a.ModelAnswer,
-		viewChatRefs(a.Refs), a.Provider, a.Model, a.InputTokens, a.OutputTokens, a.CreatedAt, make([]pastAppealView, len(a.Appeals))}
+		viewChatRefs(a.Refs), a.Provider, a.Model, a.InputTokens, a.OutputTokens, a.CreatedAt, make([]pastAppealView, len(a.Appeals)), a.Solved, a.Tries}
 	for i, p := range a.Appeals {
 		v.Appeals[i] = pastAppealView{p.ID, p.Reason, p.Outcome, p.BeforeResult, p.BeforeScore, p.AfterResult, p.AfterScore, p.Reply,
 			p.AnswerBefore, p.AnswerAfter, viewChatRefs(p.Refs), p.Model, p.InputTokens, p.OutputTokens, p.CreatedAt}
@@ -920,13 +926,14 @@ func (s *Server) remarkPastAttempt(w http.ResponseWriter, r *http.Request, a acc
 }
 
 // listPastWrong returns the questions of a course last answered wrong or
-// partly right, each with that answer and its set.
+// partly right (items), and those last answered right only after that
+// (retried), each with that answer and its set.
 func (s *Server) listPastWrong(w http.ResponseWriter, r *http.Request, a account) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
 		return
 	}
-	wrong, err := s.svc.PastWrongOf(r.Context(), a.us, id)
+	wrong, retried, err := s.svc.PastWrongOf(r.Context(), a.us, id)
 	if err != nil {
 		fail(w, "list wrong past questions", err)
 		return
@@ -935,20 +942,32 @@ func (s *Server) listPastWrong(w http.ResponseWriter, r *http.Request, a account
 		Question pastSolveQuestion `json:"question"`
 		Attempt  pastAttemptView   `json:"attempt"`
 	}
-	out := struct {
-		Items []item `json:"items"`
-	}{Items: []item{}}
 	sources := map[int64]store.PastExam{}
-	for _, x := range wrong {
-		exam, ok := sources[x.Exam.ID]
-		if !ok {
-			if exam, err = a.us.PastExamSources(r.Context(), x.Exam.ID); err != nil {
-				fail(w, fmt.Sprintf("read past exam %d", x.Exam.ID), err)
-				return
+	items := func(list []study.PastWrong) ([]item, error) {
+		out := []item{}
+		for _, x := range list {
+			exam, ok := sources[x.Exam.ID]
+			if !ok {
+				var err error
+				if exam, err = a.us.PastExamSources(r.Context(), x.Exam.ID); err != nil {
+					return nil, fmt.Errorf("read past exam %d: %w", x.Exam.ID, err)
+				}
+				sources[x.Exam.ID] = exam
 			}
-			sources[x.Exam.ID] = exam
+			out = append(out, item{solveQuestion(x.PastQuestion, exam, true), viewPastAttempt(x.Attempt)})
 		}
-		out.Items = append(out.Items, item{solveQuestion(x.PastQuestion, exam, true), viewPastAttempt(x.Attempt)})
+		return out, nil
+	}
+	var out struct {
+		Items   []item `json:"items"`
+		Retried []item `json:"retried"`
+	}
+	if out.Items, err = items(wrong); err == nil {
+		out.Retried, err = items(retried)
+	}
+	if err != nil {
+		fail(w, "list wrong past questions", err)
+		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }
