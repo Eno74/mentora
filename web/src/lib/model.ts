@@ -1342,6 +1342,34 @@ export interface PastAttempt {
   feedback: string;
   model_answer: string;
   refs: ChatRef[];
+  /** The provider whose model marked it; an appeal is looked at by that model. */
+  provider?: string;
+  model?: string;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: number;
+  /** The student's appeals of its marking ("이의 제기"), the oldest first. */
+  appeals: PastAppeal[];
+}
+
+/** An appeal of a marking: what the student wrote, and what a model made of it. */
+export interface PastAppeal {
+  id: number;
+  /** What the student wrote; '' when nothing. */
+  reason: string;
+  /** accepted: the marking was changed ("인정"); upheld: it holds ("유지"). */
+  outcome: 'accepted' | 'upheld';
+  before_result: PastResult;
+  before_score: number;
+  after_result: PastResult;
+  after_score: number;
+  /** What the model said of the appeal, citing pages as "(자료명 p.N)". */
+  reply: string;
+  /** The model answer it corrected, before and after; both '' when it stood. */
+  answer_before: string;
+  answer_after: string;
+  /** The pages of the course's materials the reply cites. */
+  refs: ChatRef[];
   model?: string;
   input_tokens: number;
   output_tokens: number;

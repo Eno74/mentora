@@ -35,7 +35,9 @@ type pastModel struct {
 	memory func(task string) []map[string]any
 	// predict answers a run that writes expected questions.
 	predict func(task string) any
-	other   reader
+	// appeal answers a run that looks again at an appealed marking.
+	appeal func(task string) any
+	other  reader
 }
 
 func (m *pastModel) provider(name, key string) (llm.Provider, error) {
@@ -55,6 +57,8 @@ func (m *pastModel) provider(name, key string) (llm.Provider, error) {
 			result = map[string]any{"changes": changes}
 		case strings.Contains(req.System, "You write practice questions"):
 			result = m.predict(req.Messages[0].Text)
+		case strings.HasPrefix(req.System, "You look again at how"):
+			result = m.appeal(req.Messages[0].Text)
 		default:
 			return fallback.Complete(ctx, req)
 		}
@@ -871,6 +875,7 @@ func TestIsolationPastExams(t *testing.T) {
 		{"answer alice's question in his sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", q), map[string]any{"run_id": bobRun.ID, "answer": "x", "provider": "deepseek"}},
 		{"answer his question in alice's sitting", http.MethodPost, fmt.Sprintf("/api/past-questions/%d/attempts", bobQuestion.ID), map[string]any{"run_id": run.ID, "answer": "O"}},
 		{"mark alice's answer again", http.MethodPatch, fmt.Sprintf("/api/past-attempts/%d", attempt.ID), map[string]string{"result": "correct"}},
+		{"appeal alice's marking", http.MethodPost, fmt.Sprintf("/api/past-attempts/%d/appeals", attempt.ID), map[string]string{"reason": "planted", "provider": "deepseek"}},
 	}
 	for _, probe := range probes {
 		rec := bob.do(probe.method, probe.path, probe.body)
@@ -916,7 +921,7 @@ func TestIsolationPastExams(t *testing.T) {
 		t.Errorf("alice's exam changed: %+v", got)
 	}
 	sitting := expect[pastRunBody](t, p.alice.do(http.MethodGet, fmt.Sprintf("/api/past-runs/%d", run.ID), nil), http.StatusOK)
-	if len(sitting.Attempts) != 1 || sitting.Attempts[0].Result != "wrong" || sitting.Attempts[0].Answer != "X" {
+	if len(sitting.Attempts) != 1 || sitting.Attempts[0].Result != "wrong" || sitting.Attempts[0].Answer != "X" || len(sitting.Attempts[0].Appeals) != 0 {
 		t.Errorf("alice's answers changed: %+v", sitting.Attempts)
 	}
 	if o := p.alice.pastOverview(p.course); len(o.Exams) != 1 || o.Questions != 2 || len(o.Runs) != 1 {

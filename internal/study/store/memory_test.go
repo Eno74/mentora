@@ -54,8 +54,9 @@ func databaseBefore(t *testing.T, prefixes ...string) *sql.DB {
 // rules it was started with, in the form the model now reads.
 func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
 	ctx := context.Background()
-	// 032 rebuilds the table 007 makes: it comes after it.
-	db := databaseBefore(t, "007", "032")
+	// 032 rebuilds the table 007 makes: it comes after it, and 034 adds to
+	// the table 032 makes.
+	db := databaseBefore(t, "007", "032", "034")
 	old := &Store{db: db}
 	alice, bob := account(t, old, "alice@example.com"), account(t, old, "bob@example.com")
 	stats, _ := alice.CreateCourse(ctx, "Statistics")
@@ -123,7 +124,8 @@ func TestMigrationMakesMemoriesOfCourseSettings(t *testing.T) {
 // every memory in a kind that build knows.
 func TestMigrationLocksTheMemoriesThereAreAndRollsBack(t *testing.T) {
 	ctx := context.Background()
-	db := databaseBefore(t, "032")
+	// 034 adds to the table 032 makes: it comes after it.
+	db := databaseBefore(t, "032", "034")
 	old := &Store{db: db}
 	alice, bob := account(t, old, "alice@example.com"), account(t, old, "bob@example.com")
 	stats, _ := alice.CreateCourse(ctx, "Statistics")
@@ -407,13 +409,13 @@ func TestDueMemories(t *testing.T) {
 	if chats, err := bob.MemoryChats(ctx, 0, 10); err != nil || len(chats) != 0 {
 		t.Fatalf("bob reads: %+v %v", chats, err)
 	}
-	if err := alice.MemoryRead(ctx, answer.ID, 0); err != nil {
+	if err := alice.MemoryRead(ctx, answer.ID, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := due(later, later); got != "[]" {
 		t.Fatalf("after reading: %s", got)
 	}
-	if err := alice.MemoryRead(ctx, 1, 0); err != nil {
+	if err := alice.MemoryRead(ctx, 1, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := alice.MemoryState(ctx); st.ChatSeen != answer.ID {

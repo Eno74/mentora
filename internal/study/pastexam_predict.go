@@ -632,15 +632,7 @@ func checkPredicted(list []predictWritten, batch map[string]int) error {
 // explanation as the student reads them ("자료명 p.3").
 func (src *predictSources) question(w predictWritten, n int) (store.PastQuestion, bool) {
 	refs := citedRefs(strings.Join(w.Refs, " ")+" "+w.Explanation, src.refs)
-	explanation := refCitation.ReplaceAllStringFunc(w.Explanation, func(mark string) string {
-		for _, r := range citedRefs(mark, src.refs) {
-			if r.Page == 0 {
-				return "(" + r.Name + ")"
-			}
-			return fmt.Sprintf("(%s p.%d)", r.Name, r.Page)
-		}
-		return ""
-	})
+	explanation := namedCitations(w.Explanation, src.refs)
 	similar := []store.PastSimilar{}
 	for _, tag := range w.Similar {
 		if p, ok := src.past[strings.Trim(strings.TrimSpace(tag), "[]")]; ok && !slices.Contains(similar, p) && len(similar) < predictSimilar {

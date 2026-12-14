@@ -145,6 +145,9 @@ type memoryAttempt struct {
 	store.PastAttempt
 	question store.PastQuestion
 	exam     store.PastExam
+	// appeal is the accepted appeal that marked it again, if it is read for
+	// that.
+	appeal *store.PastAppeal
 }
 
 // ReviewMemory has the AI read the user's chat messages (with chat) and past
@@ -163,7 +166,7 @@ func (s *Service) ReviewMemory(ctx context.Context, us *store.UserStore, chat, e
 		}
 		return reads[course]
 	}
-	chatSeen, attemptSeen := state.ChatSeen, state.AttemptSeen
+	chatSeen, attemptSeen, appealSeen := state.ChatSeen, state.AttemptSeen, state.AppealSeen
 	var prefer []string
 	if chat {
 		list, err := us.MemoryChats(ctx, state.ChatSeen, memoryChats)
@@ -206,11 +209,44 @@ func (s *Service) ReviewMemory(ctx context.Context, us *store.UserStore, chat, e
 			r := read(e.CourseID)
 			r.attempts = append(r.attempts, memoryAttempt{PastAttempt: a, question: q, exam: e})
 		}
+		// An accepted appeal marked an answer again: it is read as it is
+		// marked now, with the appeal; once, with its last appeal.
+		appeals, err := us.MemoryAppeals(ctx, state.AppealSeen, memoryAttempts)
+		if err != nil {
+			return nil, usage, err
+		}
+		for _, p := range appeals {
+			appealSeen = p.ID
+			if p.Outcome != "accepted" {
+				continue
+			}
+			if at := appealedAttempt(reads, p.AttemptID); at != nil {
+				at.appeal = &p
+				continue
+			}
+			a, err := us.PastAttempt(ctx, p.AttemptID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, usage, err
+			}
+			q, e, err := us.PastQuestion(ctx, a.QuestionID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return nil, usage, err
+			}
+			prefer = append([]string{p.Provider}, prefer...)
+			r := read(e.CourseID)
+			r.attempts = append(r.attempts, memoryAttempt{PastAttempt: a, question: q, exam: e, appeal: &p})
+		}
 	}
 	// What was read is not read again, whatever comes of it: a failing key
 	// does not make every review call again.
 	defer func() {
-		if err := us.MemoryRead(context.WithoutCancel(ctx), chatSeen, attemptSeen); err != nil {
+		if err := us.MemoryRead(context.WithoutCancel(ctx), chatSeen, attemptSeen, appealSeen); err != nil {
 			log.Printf("study: user %d: memory read: %v", us.UserID(), err)
 		}
 	}()
@@ -238,6 +274,19 @@ func (s *Service) ReviewMemory(ctx context.Context, us *store.UserStore, chat, e
 	}
 	log.Printf("study: user %d: memory reviewed: %d changes, %d input and %d output tokens", us.UserID(), len(changes), usage.InputTokens, usage.OutputTokens)
 	return changes, usage, nil
+}
+
+// appealedAttempt is the answer called id among those a review reads, if it
+// is.
+func appealedAttempt(reads map[int64]*memoryRead, id int64) *memoryAttempt {
+	for _, r := range reads {
+		for i := range r.attempts {
+			if r.attempts[i].ID == id {
+				return &r.attempts[i]
+			}
+		}
+	}
+	return nil
 }
 
 // memoryModel is the small model the AI keeping the user's memory calls: of
@@ -438,6 +487,9 @@ func attemptEvidence(a memoryAttempt) (string, store.MemoryRef) {
 		answer = "(empty)"
 	}
 	fmt.Fprintf(&b, "the student's answer: %s\n", firstRunes(answer, memoryExamChars))
+	if p := a.appeal; p != nil {
+		fmt.Fprintf(&b, "first marked %s, %d/100; the student appealed the marking (%s) and a model marked it again:\n", p.BeforeResult, p.BeforeScore, firstRunes(orNone(p.Reason), memoryNoteChars))
+	}
 	fmt.Fprintf(&b, "marked %s: %s, %d/100\n", gradedBy[a.GradedBy], a.Result, a.Score)
 	if a.Feedback != "" {
 		fmt.Fprintf(&b, "feedback: %s\n", firstRunes(a.Feedback, memoryNoteChars))

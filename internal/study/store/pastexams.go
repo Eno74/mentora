@@ -912,6 +912,9 @@ type PastAttempt struct {
 	// InputTokens and OutputTokens are what marking it by a model took.
 	InputTokens, OutputTokens int
 	CreatedAt                 int64
+	// Appeals are the student's appeals of its marking, the oldest first,
+	// where it is read with them (PastAppeals); nil elsewhere.
+	Appeals []PastAppeal
 }
 
 const pastAttemptColumns = `id, run_id, question_id, answer, result, score, graded_by, estimated, feedback, model_answer, refs, provider, model, input_tokens, output_tokens, created_at`

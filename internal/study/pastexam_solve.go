@@ -266,6 +266,9 @@ func (s *Service) PastRunOf(ctx context.Context, us *store.UserStore, runID int6
 	if out.Attempts, err = us.PastAttempts(ctx, runID); err != nil {
 		return PastSitting{}, err
 	}
+	if err := withAppeals(ctx, us, out.Attempts); err != nil {
+		return PastSitting{}, err
+	}
 	return out, nil
 }
 
@@ -366,7 +369,12 @@ func (s *Service) RemarkPast(ctx context.Context, us *store.UserStore, attemptID
 		return store.PastAttempt{}, problem(http.StatusBadRequest, "invalid_request", "A mark is correct, partial or wrong.")
 	}
 	a, err := us.RemarkPastAttempt(ctx, attemptID, result, score)
-	return a, storeError(err)
+	if err != nil {
+		return a, storeError(err)
+	}
+	one := []store.PastAttempt{a}
+	err = withAppeals(ctx, us, one)
+	return one[0], err
 }
 
 // markExact compares an answer with the question's own: right says whether
@@ -495,14 +503,7 @@ func oxOf(answer string) int {
 // A refusal the student can act on (no key, the provider's failure) comes
 // back as a problem; nothing is saved then.
 func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam store.PastExam, q store.PastQuestion, a store.PastAttempt, provider string) (store.PastAttempt, error) {
-	if _, ok := s.provider(provider); !ok {
-		return a, problem(http.StatusBadRequest, "unknown_provider", "This provider is not available.")
-	}
-	m, err := s.jobModel(ctx, us, "past exam marking", provider)
-	var f *queue.Failure
-	if errors.As(err, &f) {
-		return a, problem(http.StatusConflict, f.Code, "%s", f.Message)
-	}
+	m, err := s.markingModel(ctx, us, provider)
 	if err != nil {
 		return a, err
 	}
@@ -510,31 +511,12 @@ func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam sto
 	if err != nil {
 		return a, storeError(err)
 	}
-	heading, _ := json.Marshal(map[string]any{"course": course.Name, "exam": PastLabel(exam), "number": q.Number, "kind": q.Kind, "points": q.Points})
 	var b strings.Builder
-	b.Write(heading)
-	b.WriteString("\n=== question ===\n")
-	b.WriteString(q.Body)
-	for i, c := range q.Choices {
-		fmt.Fprintf(&b, "\n(%d) %s", i+1, c)
-	}
-	b.WriteString("\n=== end of question ===\n")
+	b.WriteString(pastQuestionText(course.Name, exam, q))
 	a.Estimated = strings.TrimSpace(q.Answer) == ""
-	switch {
-	case !a.Estimated && exam.Origin == store.PastGenerated:
-		// A question a model wrote for practice, with its answer.
-		fmt.Fprintf(&b, "=== the model answer written with the question, by a model (check it) ===\n%s\n=== end of the model answer ===\n", q.Answer)
-		if q.Explanation != "" {
-			fmt.Fprintf(&b, "=== its explanation ===\n%s\n=== end of its explanation ===\n", q.Explanation)
-		}
-	case !a.Estimated:
-		fmt.Fprintf(&b, "=== the exam's own answer ===\n%s\n=== end of the exam's own answer ===\n", q.Answer)
-		if q.Explanation != "" {
-			fmt.Fprintf(&b, "=== the exam's own explanation ===\n%s\n=== end of the exam's own explanation ===\n", q.Explanation)
-		}
-	case q.EstAnswer != "":
-		fmt.Fprintf(&b, "The exam gives no answer.\n=== a model answer written earlier by a model, not by the exam ===\n%s\n=== end of the model answer ===\n", q.EstAnswer)
-	default:
+	if key := pastKey(exam, q); key != "" {
+		b.WriteString(key)
+	} else {
 		b.WriteString("The exam gives no answer.\n")
 		block, refs, err := s.pastExcerpts(ctx, us, exam.CourseID, q, pastExcerptTokens)
 		if err != nil {
@@ -546,20 +528,6 @@ func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam sto
 			a.Refs = refs
 		}
 	}
-	given := a.Answer
-	if q.Kind == "choice" {
-		if set, ok := choiceSet(a.Answer, q.Choices); ok {
-			var named []string
-			for _, n := range set {
-				if n <= len(q.Choices) {
-					named = append(named, fmt.Sprintf("(%d) %s", n, q.Choices[n-1]))
-				} else {
-					named = append(named, fmt.Sprintf("(%d)", n))
-				}
-			}
-			given = strings.Join(named, "\n")
-		}
-	}
 	memory, err := s.memory(ctx, us, exam.CourseID, q.Topic+"\n"+q.Body, gradeMemoryChars, "profile", "style", "concept", "mistake", "exam")
 	if err != nil {
 		return a, err
@@ -567,7 +535,7 @@ func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam sto
 	if memory != "" {
 		b.WriteString(memory + "\n")
 	}
-	fmt.Fprintf(&b, "=== student's answer ===\n%s\n=== end of student's answer ===", given)
+	fmt.Fprintf(&b, "=== student's answer ===\n%s\n=== end of student's answer ===", givenAnswer(q, a.Answer))
 
 	in := m.input(agent.Input{Kind: PastGrade, Task: b.String(), Check: func(raw json.RawMessage) error {
 		var out struct{ Score int }
@@ -578,23 +546,13 @@ func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam sto
 	}})
 	// The answer is short: the cap is this kind's, not the model's.
 	in.Kind.Limits.MaxOutputTokens = min(in.Kind.Limits.MaxOutputTokens, pastGradeOutput)
-	res, err := agent.Run(ctx, in)
+	res, err := s.runMarking(ctx, us, provider, "marking a past exam answer", in)
 	if res != nil {
 		a.InputTokens, a.OutputTokens = res.Usage.InputTokens, res.Usage.OutputTokens
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return a, ctx.Err()
-		}
-		code, message := agent.Describe(err)
-		var perr *llm.Error
-		if errors.As(err, &perr) || code == "internal" {
-			log.Printf("study: marking a past exam answer failed: %v", err)
-		}
-		s.noteKey(ctx, us, provider, code)
-		return a, problem(http.StatusBadGateway, code, "%s", message)
+		return a, err
 	}
-	s.noteKey(ctx, us, provider, "")
 	var out struct {
 		Result      string `json:"result"`
 		Score       int    `json:"score"`
@@ -610,6 +568,102 @@ func (s *Service) markByModel(ctx context.Context, us *store.UserStore, exam sto
 		a.ModelAnswer = cleanText(out.ModelAnswer, maxPastAnswer)
 	}
 	return a, nil
+}
+
+// markingModel is the model that marks the user's answers with their key
+// for provider. Why it cannot (no key, a provider not offered) comes back as
+// a problem.
+func (s *Service) markingModel(ctx context.Context, us *store.UserStore, provider string) (jobModel, error) {
+	if _, ok := s.provider(provider); !ok {
+		return jobModel{}, problem(http.StatusBadRequest, "unknown_provider", "This provider is not available.")
+	}
+	m, err := s.jobModel(ctx, us, "past exam marking", provider)
+	var f *queue.Failure
+	if errors.As(err, &f) {
+		return jobModel{}, problem(http.StatusConflict, f.Code, "%s", f.Message)
+	}
+	return m, err
+}
+
+// runMarking runs a model on a student's answer while they wait, with the
+// key for provider, and notes how the key fared. A failure comes back as a
+// problem the student can act on; what names the work in the log. The result
+// is returned when the run has one, failed or not, for what it took.
+func (s *Service) runMarking(ctx context.Context, us *store.UserStore, provider, what string, in agent.Input) (*agent.Result, error) {
+	res, err := agent.Run(ctx, in)
+	if err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		code, message := agent.Describe(err)
+		var perr *llm.Error
+		if errors.As(err, &perr) || code == "internal" {
+			log.Printf("study: %s failed: %v", what, err)
+		}
+		s.noteKey(ctx, us, provider, code)
+		return res, problem(http.StatusBadGateway, code, "%s", message)
+	}
+	s.noteKey(ctx, us, provider, "")
+	return res, nil
+}
+
+// pastQuestionText is a question as a model marking an answer to it reads it.
+func pastQuestionText(course string, exam store.PastExam, q store.PastQuestion) string {
+	heading, _ := json.Marshal(map[string]any{"course": course, "exam": PastLabel(exam), "number": q.Number, "kind": q.Kind, "points": q.Points})
+	var b strings.Builder
+	b.Write(heading)
+	b.WriteString("\n=== question ===\n")
+	b.WriteString(q.Body)
+	for i, c := range q.Choices {
+		fmt.Fprintf(&b, "\n(%d) %s", i+1, c)
+	}
+	b.WriteString("\n=== end of question ===\n")
+	return b.String()
+}
+
+// pastKey is the answer to compare with, as a model marking an answer reads
+// it: the exam's own with its explanation, the model answer a model wrote
+// with a practice question, or one written earlier where the exam gives
+// none; "" when there is none.
+func pastKey(exam store.PastExam, q store.PastQuestion) string {
+	var b strings.Builder
+	switch {
+	case strings.TrimSpace(q.Answer) != "" && exam.Origin == store.PastGenerated:
+		// A question a model wrote for practice, with its answer.
+		fmt.Fprintf(&b, "=== the model answer written with the question, by a model (check it) ===\n%s\n=== end of the model answer ===\n", q.Answer)
+		if q.Explanation != "" {
+			fmt.Fprintf(&b, "=== its explanation ===\n%s\n=== end of its explanation ===\n", q.Explanation)
+		}
+	case strings.TrimSpace(q.Answer) != "":
+		fmt.Fprintf(&b, "=== the exam's own answer ===\n%s\n=== end of the exam's own answer ===\n", q.Answer)
+		if q.Explanation != "" {
+			fmt.Fprintf(&b, "=== the exam's own explanation ===\n%s\n=== end of the exam's own explanation ===\n", q.Explanation)
+		}
+	case q.EstAnswer != "":
+		fmt.Fprintf(&b, "The exam gives no answer.\n=== a model answer written earlier by a model, not by the exam ===\n%s\n=== end of the model answer ===\n", q.EstAnswer)
+	}
+	return b.String()
+}
+
+// givenAnswer is the student's answer as a model reads it: the choices it
+// names with their text.
+func givenAnswer(q store.PastQuestion, answer string) string {
+	if q.Kind != "choice" {
+		return answer
+	}
+	set, ok := choiceSet(answer, q.Choices)
+	if !ok {
+		return answer
+	}
+	var named []string
+	for _, n := range set {
+		if n <= len(q.Choices) {
+			named = append(named, fmt.Sprintf("(%d) %s", n, q.Choices[n-1]))
+		} else {
+			named = append(named, fmt.Sprintf("(%d)", n))
+		}
+	}
+	return strings.Join(named, "\n")
 }
 
 // pastSearch finds the pages of the course's materials a question is about.
@@ -682,10 +736,18 @@ func (s *Service) PastWrongOf(ctx context.Context, us *store.UserStore, courseID
 		return nil, err
 	}
 	out := []PastWrong{}
+	var attempts []store.PastAttempt
 	for _, st := range standings {
 		if st.Last == "wrong" || st.Last == "partial" {
-			out = append(out, PastWrong{PastStanding: st, Attempt: last[st.ID]})
+			out = append(out, PastWrong{PastStanding: st})
+			attempts = append(attempts, last[st.ID])
 		}
+	}
+	if err := withAppeals(ctx, us, attempts); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Attempt = attempts[i]
 	}
 	return out, nil
 }

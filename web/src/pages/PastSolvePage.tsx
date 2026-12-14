@@ -8,6 +8,7 @@ import {
   type ChatRef,
   type CourseHomeDetail,
   type DraftAttachment,
+  type PastAppeal,
   type PastAttempt,
   type PastQuestion,
   type PastRegion,
@@ -276,6 +277,53 @@ function ResultPanel({ question, attempt }: { question: PastSolveQuestion; attem
         <div className="past-answer">
           <p className="past-answer-label">피드백</p>
           <Notes markdown={attempt.feedback} />
+        </div>
+      )}
+      {attempt.appeals.map((appeal) => (
+        <AppealRecord key={appeal.id} appeal={appeal} />
+      ))}
+    </div>
+  );
+}
+
+/** A mark as the record of an appeal says it: "부분 정답 · 50점". */
+function markText(result: PastResult, score: number): string {
+  return `${resultText(result)} · ${score}점`;
+}
+
+/** What came of an appeal: accepted or upheld, the marking before it, what the student wrote and what the model replied. */
+function AppealRecord({ appeal }: { appeal: PastAppeal }) {
+  const accepted = appeal.outcome === 'accepted';
+  return (
+    <div className={`past-appeal past-appeal-${appeal.outcome}`}>
+      <p className="past-appeal-head">
+        <span className={`badge ${accepted ? 'badge-ok' : 'badge-muted'}`}>이의 제기 → {accepted ? '인정' : '유지'}</span>{' '}
+        <span className="muted">
+          {accepted
+            ? `이전 ${markText(appeal.before_result, appeal.before_score)} → ${markText(appeal.after_result, appeal.after_score)}`
+            : `${markText(appeal.before_result, appeal.before_score)} 그대로`}
+          {appeal.model ? ` · ${modelText(appeal.model)}` : ''}
+        </span>
+      </p>
+      {appeal.reason && <p className="past-appeal-reason">내 이의: {appeal.reason}</p>}
+      <Notes markdown={appeal.reply} />
+      {appeal.answer_after && <p className="muted past-appeal-fixed">모범 답안을 고쳤습니다. 이전: {appeal.answer_before || '없음'}</p>}
+      {appeal.refs.length > 0 && (
+        <div className="actions past-refs past-appeal-refs">
+          <span className="muted">근거</span>
+          {appeal.refs.map((r) => (
+            <a
+              key={`${r.material_id}/${r.page}`}
+              className="button chat-ref"
+              href={refHref(r)}
+              target="_blank"
+              rel="noopener"
+              title={`${refTitle(r)} · 새 탭에서 열기`}
+            >
+              <Glyph name="file" size={14} />
+              <span>{refLabel(r)}</span>
+            </a>
+          ))}
         </div>
       )}
     </div>
@@ -645,6 +693,17 @@ function QuestionCard({
   const byModel = !question.instant;
   // A model marks what cannot be compared: without a key it cannot be marked.
   const markable = !byModel || provider !== '';
+  // An appeal ("이의 제기") is looked at by the model that marked the answer, else (marked by comparing) by the one picked.
+  const [appealOpen, setAppealOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [appealing, setAppealing] = useState(false);
+  const appealable =
+    attempt !== null &&
+    attempt.answer.trim() !== '' &&
+    attempt.graded_by !== 'self' &&
+    (attempt.result !== 'correct' || attempt.graded_by === 'model');
+  const appealProvider = attempt?.graded_by === 'model' && attempt.provider ? attempt.provider : provider;
+  const appealKey = appealProvider !== '' && keys.some((k) => k.provider === appealProvider);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -674,6 +733,24 @@ function QuestionCard({
       setBusy(false);
     }
   };
+  const appeal = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!attempt || !appealKey) return;
+    setBusy(true);
+    setAppealing(true);
+    setError('');
+    try {
+      const out = await api.appealPast(attempt.id, { reason, provider: appealProvider });
+      onAnswered(out.attempt, out.question);
+      setReason('');
+      setAppealOpen(false);
+    } catch (failure) {
+      setError(modelProblemText(failure));
+    } finally {
+      setBusy(false);
+      setAppealing(false);
+    }
+  };
 
   return (
     <section className="card past-question" aria-label={`${question.number || question.position}번 문항`}>
@@ -691,11 +768,28 @@ function QuestionCard({
           />
           {error && <p className="error">{error}</p>}
           <div className="actions past-next">
+            {appealable && (
+              <button
+                type="button"
+                className="button button-quiet"
+                disabled={busy || !appealKey}
+                aria-expanded={appealOpen}
+                title={
+                  appealKey
+                    ? 'AI가 문제·내 답·모범 답안·기존 피드백·수업자료를 다시 보고 점수를 고치거나, 그대로 두면 근거를 보여 줍니다(채점한 모델, 내 API 키로 한 번 호출)'
+                    : '이의 제기는 AI가 다시 봐서 API 키가 있어야 합니다'
+                }
+                onClick={() => setAppealOpen((open) => !open)}
+              >
+                {appealing ? '재검토 중…' : '이의 제기'}
+              </button>
+            )}
             {attempt.result !== 'correct' && (
               <button
                 type="button"
                 className="button button-quiet"
                 disabled={busy}
+                title="AI에게 묻지 않고 바로 정답으로 고칩니다(직접 채점으로 남습니다)"
                 onClick={() => void remark('correct')}
               >
                 내 답이 맞음
@@ -751,6 +845,37 @@ function QuestionCard({
               {isLast ? '결과 보기' : '다음 문제 →'}
             </button>
           </div>
+          {appealable && !appealKey && (
+            <p className="muted help past-appeal-key">
+              {attempt.graded_by === 'model' && attempt.provider
+                ? `이의 제기는 채점한 모델(${providerLabel(attempt.provider)})이 다시 봅니다. 그 API 키가 없습니다.`
+                : '이의 제기는 AI가 다시 봐서 API 키가 있어야 합니다.'}{' '}
+              <a href="#/settings">설정에서 키를 저장</a>하세요.
+            </p>
+          )}
+          {appealOpen && appealKey && (
+            <form className="past-appeal-form" onSubmit={(event) => void appeal(event)}>
+              <label className="field">
+                <span>이의 내용 (비워도 됨)</span>
+                <AutoTextarea
+                  rows={4}
+                  value={reason}
+                  disabled={busy}
+                  maxLength={2000}
+                  placeholder="채점이 어디서 왜 틀렸다고 보는지 적으세요"
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </label>
+              <div className="actions past-next">
+                <button type="button" className="button" disabled={busy} onClick={() => setAppealOpen(false)}>
+                  취소
+                </button>
+                <button type="submit" className="button button-primary" disabled={busy}>
+                  {appealing ? '재검토 중…' : '보내기'}
+                </button>
+              </div>
+            </form>
+          )}
         </>
       ) : (
         <form className="past-answer-form" onSubmit={(event) => void submit(event)}>

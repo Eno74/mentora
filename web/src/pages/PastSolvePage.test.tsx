@@ -75,6 +75,7 @@ function attempt(over: Partial<PastAttempt>): PastAttempt {
     input_tokens: 0,
     output_tokens: 0,
     created_at: 0,
+    appeals: [],
     ...over,
   };
 }
@@ -264,6 +265,143 @@ describe('a sitting', () => {
     const link = await screen.findByRole('link', { name: '그림: 원문 p.2' });
     expect(link.getAttribute('href')).toBe('#/past/5/q/1');
     expect(screen.queryByRole('img', { name: /그림 1/ })).toBeNull();
+  });
+
+  it('appeals a marking: a reason (or none), the button off while the model looks again, then the record with the score before', async () => {
+    const essay = question({ kind: 'essay', body: '문맥 교환을 설명하시오.', choices: [], instant: false, has_answer: true });
+    const marked = attempt({
+      answer: '레지스터를 저장하고 다음 것을 불러온다.',
+      result: 'partial',
+      score: 50,
+      graded_by: 'model',
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      feedback: '불러오는 것이 빠졌습니다.',
+    });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(
+      sitting([revealed(essay, { answer: '상태를 저장하고 불러온다.' }) as PastSolveQuestion], [marked]),
+    );
+    const looked = Promise.withResolvers<{ attempt: PastAttempt; question: PastQuestion }>();
+    const appeal = vi.spyOn(api, 'appealPast').mockReturnValue(looked.promise);
+    const remark = vi.spyOn(api, 'remarkPast');
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    // Every question answered: the sitting opens on how it went.
+    fireEvent.click(await screen.findByRole('button', { name: /^1번째 문항/ }));
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: '이의 제기' });
+    expect(button.title).toMatch(/점수를 고치거나, 그대로 두면 근거를 보여 줍니다/);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '내 답이 맞음' }).title).toMatch(/AI에게 묻지 않고 바로/);
+    fireEvent.click(button);
+    const reason = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '이의 내용 (비워도 됨)' });
+    expect(reason.rows).toBe(4);
+    fireEvent.change(reason, { target: { value: '불러온다고 썼습니다.' } });
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+    expect(appeal).toHaveBeenCalledWith(11, { reason: '불러온다고 썼습니다.', provider: 'deepseek' });
+    // While the model looks again, nothing can be sent or marked.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '재검토 중…', expanded: true }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '내 답이 맞음' }).disabled).toBe(true);
+    await act(async () =>
+      looked.resolve({
+        attempt: {
+          ...marked,
+          result: 'correct',
+          score: 100,
+          feedback: '저장과 불러오기를 다 썼습니다.',
+          appeals: [
+            {
+              id: 1,
+              reason: '불러온다고 썼습니다.',
+              outcome: 'accepted',
+              before_result: 'partial',
+              before_score: 50,
+              after_result: 'correct',
+              after_score: 100,
+              reply: '불러온다는 말이 있으므로 정답입니다 (week3.pdf p.4).',
+              answer_before: '',
+              answer_after: '',
+              refs: [{ material_id: 40, name: 'week3.pdf', page: 4, source: 'material' }],
+              model: 'deepseek-flash',
+              input_tokens: 900,
+              output_tokens: 300,
+              created_at: 1,
+            },
+          ],
+        },
+        question: revealed(essay, { answer: '상태를 저장하고 불러온다.' }),
+      }),
+    );
+    expect(screen.getByText('이의 제기 → 인정')).toBeTruthy();
+    expect(screen.getByText(/이전 부분 정답 · 50점 → 정답 · 100점/)).toBeTruthy();
+    expect(screen.getByText('내 이의: 불러온다고 썼습니다.')).toBeTruthy();
+    expect(screen.getByText('저장과 불러오기를 다 썼습니다.')).toBeTruthy();
+    expect(screen.getByText(/1 \/ 1문항 풂 · 정답률 100% \(1\/1\)/)).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: '이의 내용 (비워도 됨)' })).toBeNull();
+    // Right now, still appealable: the model's mark can be looked at again.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '이의 제기' }).disabled).toBe(false);
+    expect(remark).not.toHaveBeenCalled();
+  });
+
+  it('turns appealing off without the key of the model that marked the answer, and says where to put it', async () => {
+    const essay = question({ kind: 'essay', body: '설명하시오.', choices: [], instant: false });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(
+      sitting(
+        [revealed(essay, {}) as PastSolveQuestion],
+        [attempt({ answer: '답', result: 'wrong', score: 0, graded_by: 'model', provider: 'openai', model: 'gpt' })],
+      ),
+    );
+    const appeal = vi.spyOn(api, 'appealPast');
+    render(<PastRunPage id={2} runId={3} providers={[...providers, { name: 'openai', label: 'OpenAI' }]} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^1번째 문항/ }));
+    const button = await screen.findByRole<HTMLButtonElement>('button', { name: '이의 제기' });
+    expect(button.disabled).toBe(true);
+    expect(screen.getByText(/채점한 모델\(OpenAI\)이 다시 봅니다/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: '설정에서 키를 저장' }).getAttribute('href')).toBe('#/settings');
+    expect(appeal).not.toHaveBeenCalled();
+  });
+
+  it('keeps the record of an upheld appeal: the score stays, with the reply', async () => {
+    const choice = question({ revealed: true, answer: '1' });
+    vi.spyOn(api, 'pastRun').mockResolvedValue(
+      sitting(
+        [choice],
+        [
+          attempt({
+            answer: '2',
+            result: 'wrong',
+            score: 0,
+            appeals: [
+              {
+                id: 2,
+                reason: '',
+                outcome: 'upheld',
+                before_result: 'wrong',
+                before_score: 0,
+                after_result: 'wrong',
+                after_score: 0,
+                reply: '자료는 FIFO를 스케줄링 방식으로 듭니다.',
+                answer_before: '',
+                answer_after: '',
+                refs: [],
+                input_tokens: 0,
+                output_tokens: 0,
+                created_at: 1,
+              },
+            ],
+          }),
+        ],
+      ),
+    );
+    render(<PastRunPage id={2} runId={3} providers={providers} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^1번째 문항/ }));
+    expect(await screen.findByText('이의 제기 → 유지')).toBeTruthy();
+    expect(screen.getByText(/오답 · 0점 그대로/)).toBeTruthy();
+    expect(screen.getByText('자료는 FIFO를 스케줄링 방식으로 듭니다.')).toBeTruthy();
+    expect(screen.queryByText(/내 이의:/)).toBeNull();
+    // Marked by comparing: the model picked for marking looks at it.
+    fireEvent.click(screen.getByRole('button', { name: '이의 제기' }));
+    const appeal = vi.spyOn(api, 'appealPast').mockRejectedValue(new ApiError(409, 'appeal_running'));
+    fireEvent.click(screen.getByRole('button', { name: '보내기' }));
+    expect(appeal).toHaveBeenCalledWith(11, { reason: '', provider: 'deepseek' });
+    expect(await screen.findByText(/이미 보고 있습니다/)).toBeTruthy();
   });
 
   it('says why a marking by a model failed, in the words of the provider failure', async () => {
