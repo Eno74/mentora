@@ -311,7 +311,9 @@ function AppealRecord({ appeal }: { appeal: PastAppeal }) {
   return (
     <div className={`past-appeal past-appeal-${appeal.outcome}`}>
       <p className="past-appeal-head">
-        <span className={`badge ${accepted ? 'badge-ok' : 'badge-muted'}`}>이의 제기 → {accepted ? '인정' : '유지'}</span>{' '}
+        <span className={`badge ${accepted ? 'badge-ok' : 'badge-muted'}`}>
+          이의 제기 → {accepted ? '인정' : '유지'}
+        </span>{' '}
         <span className="muted">
           {accepted
             ? `이전 ${markText(appeal.before_result, appeal.before_score)} → ${markText(appeal.after_result, appeal.after_score)}`
@@ -321,7 +323,9 @@ function AppealRecord({ appeal }: { appeal: PastAppeal }) {
       </p>
       {appeal.reason && <p className="past-appeal-reason">내 이의: {appeal.reason}</p>}
       <Notes markdown={appeal.reply} lines />
-      {appeal.answer_after && <p className="muted past-appeal-fixed">모범 답안을 고쳤습니다. 이전: {appeal.answer_before || '없음'}</p>}
+      {appeal.answer_after && (
+        <p className="muted past-appeal-fixed">모범 답안을 고쳤습니다. 이전: {appeal.answer_before || '없음'}</p>
+      )}
       {appeal.refs.length > 0 && (
         <div className="actions past-refs past-appeal-refs">
           <span className="muted">근거</span>
