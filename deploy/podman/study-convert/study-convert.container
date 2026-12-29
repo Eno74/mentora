@@ -5,7 +5,7 @@
 # apps account without a network: what it converts comes in on a Unix socket
 # in %h/study/convert, shared with study.container, and the PDF goes back the
 # same way. It sees nothing else of the host: not the database, not the stored
-# files, not the keys. deploy/podman/deploy.sh installs it. README.md,
+# files, not the keys. deploy/podman/deploy.sh installs it. docs/features.md,
 # "원래 모양으로 보기".
 
 [Unit]

@@ -7,7 +7,7 @@
 #
 # deploy/podman/deploy.sh study-convert builds it, moves it to the apps account
 # and restarts the Quadlet unit study-convert.container. It runs without a
-# network; README.md, "원래 모양으로 보기".
+# network; docs/features.md, "원래 모양으로 보기".
 #
 # Everything from outside is pinned: the base images by digest (those of
 # Eno74/contest-harness, which converts the same way), rhwp by version and

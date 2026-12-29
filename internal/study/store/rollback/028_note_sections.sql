@@ -1,6 +1,6 @@
 -- Undoes migrations/028_note_sections.sql. Not applied by the server: run it
 -- by hand on a stopped server's database, after a backup, when going back to
--- a build before it (README "강의 노트와 원문 전환"):
+-- a build before it (docs/features.md "강의 노트와 원문 전환"):
 --
 --   sqlite3 data/study.db < internal/study/store/rollback/028_note_sections.sql
 --
