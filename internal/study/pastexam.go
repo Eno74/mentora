@@ -16,7 +16,7 @@ import (
 	"harness/internal/study/store"
 )
 
-// Past exams of a course ("기출문제", README): the student uploads exams of
+// Past exams of a course ("기출문제", docs/features.md): the student uploads exams of
 // earlier years (a PDF, an HWP document, pictures of the pages, a text or
 // Markdown file, or text pasted in), a model takes the questions out of them
 // with the student's key (pastexam_extract.go), the student checks and

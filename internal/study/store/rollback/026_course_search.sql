@@ -1,6 +1,6 @@
 -- Undoes migrations/026_course_search.sql. Not applied by the server: run it
 -- by hand on a stopped server's database, after a backup, when going back to
--- a build before it (README "AI 대화와 세션 트리", 과목 전체 참고):
+-- a build before it (docs/features.md "AI 대화와 세션 트리", 과목 전체 참고):
 --
 --   sqlite3 data/study.db < internal/study/store/rollback/026_course_search.sql
 --

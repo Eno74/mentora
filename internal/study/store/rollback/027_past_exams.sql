@@ -1,6 +1,6 @@
 -- Undoes migrations/027_past_exams.sql. Not applied by the server: run it by
 -- hand on a stopped server's database, after a backup, when going back to a
--- build before it (README "기출문제"):
+-- build before it (docs/features.md "기출문제"):
 --
 --   sqlite3 data/study.db < internal/study/store/rollback/027_past_exams.sql
 --
